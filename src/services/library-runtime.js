@@ -943,6 +943,7 @@
     pendingPostImportTracks.length=0;pendingImportHistorySync=false;
     await settleImportProgress(stats);
     sweepRetiredArtworkUrls();
+    saveMusicManifestFromPlaylist();
     // 7.3.2 aggressive: the dialog is already closed here; heavy spectrum
     // decoding continues in the background slot and refreshes Daily Mix when
     // done, so large imports no longer block the modal.
@@ -952,6 +953,103 @@
       throw error;
     }
   }
+
+  function saveMusicManifestFromPlaylist(){
+    if(!globalThis.glassAPI?.music?.saveManifest)return;
+    const entries={};
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i];
+      if(!track?.file?.gpUrl||!track.contentKey)continue;
+      const key=track.file.webkitRelativePath||track.relativePath||track.name;
+      if(!key)continue;
+      entries[key]={size:Number(track.file.size)||0,lastModified:Number(track.file.lastModified)||0,contentKey:track.contentKey};
+    }
+    Promise.resolve(globalThis.glassAPI.music.get?.()).catch(()=>"").then(folder=>{
+      return globalThis.glassAPI.music.saveManifest({folder:folder||"",entries});
+    }).catch(()=>{});
+  }
+
+  async function hydrateStartupLibrary(fileList,options={}){
+    const all=Array.from(fileList||[]);
+    const audioFiles=all.filter(f=>f.type.startsWith("audio/")||/\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i.test(f.name));
+    if(audioFiles.length===0)return;
+    const [folder,manifest,allCaches,allFeatures]=await Promise.all([
+      Promise.resolve(globalThis.glassAPI?.music?.get?.()).catch(()=>null),
+      Promise.resolve(globalThis.glassAPI?.music?.getManifest?.()).catch(()=>null),
+      GPDatabase.getAllTrackCaches?.().catch(()=>null),
+      GPDatabase.getAllTrackFeatures?.().catch(()=>[])
+    ]);
+    if(!Array.isArray(allCaches)||allCaches.length===0){
+      return addFiles(audioFiles,{quiet:false,pickTrack:options.pickTrack});
+    }
+    const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
+    for(let i=0;i<allCaches.length;i++){
+      const rec=allCaches[i];
+      if(!rec?.contentKey||!rec.metadata)continue;
+      cacheByKey.set(rec.contentKey,rec);
+      if(rec.fileIdentity)cacheByFileId.set(rec.fileIdentity,rec);
+    }
+    if(Array.isArray(allFeatures)){
+      for(let i=0;i<allFeatures.length;i++){
+        const feat=allFeatures[i];
+        if(feat?.contentKey&&feat.schemaVersion===GP_FEATURE_SCHEMA_VERSION&&feat.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION&&feat.spectrumStatus==="complete"){
+          featuresByKey.set(feat.contentKey,feat);
+        }
+      }
+    }
+    const manifestValid=manifest&&typeof manifest.entries==="object"&&(!manifest.folder||!folder||manifest.folder===folder);
+    playlist.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));if(track.contentKey)reservedAudioFingerprints.add(track.contentKey);});
+    const hydratedTracks=[],changedFiles=[];
+    for(let i=0;i<audioFiles.length;i++){
+      const file=audioFiles[i],relKey=file.webkitRelativePath||file.name;
+      let cached=null;
+      if(manifestValid){
+        const entry=manifest.entries[relKey];
+        if(entry?.contentKey&&Number(entry.size)===Number(file.size)&&Number(entry.lastModified)===Number(file.lastModified||0)){
+          cached=cacheByKey.get(entry.contentKey)||null;
+        }
+      }
+      if(!cached){
+        const byId=cacheByFileId.get(fileCacheIdentity(file));
+        if(byId&&byId.fileName===file.name&&Number(byId.fileSize)===Number(file.size)&&Number(byId.fileLastModified)===Number(file.lastModified||0)){
+          cached=byId;
+        }
+      }
+      if(!cached?.metadata){changedFiles.push(file);continue;}
+      const contentKey=cached.contentKey;
+      const track=trackFromCache(file,contentKey,file.gpUrl||URL.createObjectURL(file),cached,cached.recognition);
+      applyPersistentTrackSnapshot(track,cached);
+      if(!(track.spectrumStatus==="complete"&&track.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION)){
+        const feat=featuresByKey.get(contentKey);
+        if(feat)applySpectrumRecordToTrack(track,feat);
+      }
+      const songKey=songIdentity(track.artist,track.title);
+      if(reservedSongIdentities.has(songKey)||reservedAudioFingerprints.has(contentKey))continue;
+      reservedSongIdentities.add(songKey);reservedAudioFingerprints.add(contentKey);
+      hydratedTracks.push(track);
+    }
+    if(hydratedTracks.length>0){
+      insertImportedTracksInLibrary(hydratedTracks);
+      invalidateHistoryTrackIndex();
+      await renderLibraryIncrementally(searchInputSafe(),32);
+      if(currentIndex===-1&&playlist.length>0&&options.pickTrack!==false&&changedFiles.length===0){
+        const startIndex=playMode==="shuffle"?Math.floor(Math.random()*playlist.length):0;
+        loadTrack(startIndex,false);
+      }
+      await renderMiniQueue({instantPosition:true,incremental:true});
+      syncHistoryMetadataForPlaylist();persistHistoryStoreNow();
+      await refreshUserModel();
+      await finalizeDailyMixForImport();
+      await Promise.all([updateAmbient(),applyAdaptiveAccent()]);
+      if(playlist[currentIndex])updateTrackInfoCard(playlist[currentIndex]);
+      saveMusicManifestFromPlaylist();
+      queueSpectrumAnalysis(hydratedTracks,{foreground:false});
+    }
+    if(changedFiles.length>0){
+      await addFiles(changedFiles,{quiet:false,pickTrack:options.pickTrack&&hydratedTracks.length===0});
+    }
+  }
+
 
   let metadataRescanRunning=false;
   const retiredArtworkUrls=new Set();
@@ -1131,6 +1229,7 @@
         updateTrackInfoCard(current);updateArtDisplay();updateAmbient();applyAdaptiveAccent();
       }
       sweepRetiredArtworkUrls();
+      saveMusicManifestFromPlaylist();
       stats.durationMs=Math.round(performance.now()-startedAt);GP.performance.lastMetadataRescan=Object.freeze({...stats});return stats;
     }finally{
       metadataRescanRunning=false;

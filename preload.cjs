@@ -31,7 +31,9 @@ const glassAPI = Object.freeze({
   music: Object.freeze({
     get: () => ipcRenderer.invoke('music-folder-get'),
     choose: () => ipcRenderer.invoke('music-folder-choose'),
-    scan: () => ipcRenderer.invoke('music-folder-scan')
+    scan: () => ipcRenderer.invoke('music-folder-scan'),
+    getManifest: () => ipcRenderer.invoke('music-manifest-get'),
+    saveManifest: (payload) => ipcRenderer.invoke('music-manifest-save', payload)
   }),
 
   // Platform and environment information

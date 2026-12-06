@@ -812,6 +812,19 @@
       updatePlayIcon(); updateArtDisplay(); updateAmbient();
     } else if(idx < currentIndex){ currentIndex--; }
     if(overrideQueue){ overrideQueue = overrideQueue.filter(i => i !== idx).map(i => i > idx ? i-1 : i); if(!overrideQueue.length) overrideQueue = null; }
+    if(Array.isArray(shuffleTimeline)&&shuffleTimeline.length){
+      let nextCursor=-1;
+      const remapped=[];
+      for(let i=0;i<shuffleTimeline.length;i++){
+        const entry=shuffleTimeline[i];
+        if(entry===idx)continue;
+        remapped.push(entry>idx?entry-1:entry);
+        if(i<=shuffleTimelineCursor)nextCursor=remapped.length-1;
+      }
+      shuffleTimeline=remapped;
+      shuffleTimelineCursor=nextCursor;
+      shuffleHistory=shuffleTimelineCursor>0?shuffleTimeline.slice(0,shuffleTimelineCursor):[];
+    }
     for(let i=playQueue.length-1;i>=0;i--){ if(playQueue[i] === removedTrack.id) playQueue.splice(i,1); }
     if(playQueue.length===0){manualQueueActive=false;releaseQueuePlaybackContext();}
     const removedKey=playlistTrackKey(removedTrack);

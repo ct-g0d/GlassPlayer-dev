@@ -129,10 +129,15 @@
       if(nextIdx!==null){beginQueuedPlayback();pendingSelectionSource="queue";}
       if(overrideQueue){
         if(nextIdx === null){
-          const pos = overrideQueue.indexOf(currentIndex);
-          nextIdx = (pos !== -1 && pos+1 < overrideQueue.length) ? overrideQueue[pos+1] : null;
-          if(nextIdx!==null)pendingSelectionSource="recommendation";
-          if(nextIdx === null) overrideQueue = null;
+          if(playMode === "shuffle" && overrideQueue.length > 1){
+            pendingSelectionSource="shuffle";
+            nextIdx = nextShuffleIndex(currentIndex, overrideQueue);
+          }else{
+            const pos = overrideQueue.indexOf(currentIndex);
+            nextIdx = (pos !== -1 && pos+1 < overrideQueue.length) ? overrideQueue[pos+1] : null;
+            if(nextIdx!==null)pendingSelectionSource="recommendation";
+            if(nextIdx === null) overrideQueue = null;
+          }
         }
       }
       if(nextIdx === null){pendingSelectionSource=playMode === "shuffle"?"shuffle":"sequential";nextIdx = playMode === "shuffle" ? nextShuffleIndex() : (currentIndex+1) % playlist.length;}
@@ -145,6 +150,7 @@
     const chosen=playlist[idx],query=searchInputSafe().trim(),source=sourceOverride||(query?"search_select":"manual_select");
     const eventType=sourceOverride==="queue"?"manual_select":sourceOverride?null:source;
     if(chosen&&eventType)recordBehaviorEvent(eventType,chosen,{query:query||null,surface:sourceOverride||"library"});
+    else if(chosen&&typeof anchorFlowSession==="function")anchorFlowSession(chosen,"manual");
     if(chosen)pendingSelectionSource=source;
     if(currentIndex !== -1 && idx !== currentIndex) judgeAndRecordTransition("manual-selection");
     if(playMode === "shuffle" && idx !== currentIndex){
@@ -252,10 +258,14 @@
     if(baseIndex<0)return;
     if(shuffleTimelineCursor<0||shuffleTimeline[shuffleTimelineCursor]!==baseIndex){shuffleTimeline=[baseIndex];shuffleTimelineCursor=0;}
   }
-  function nextShuffleIndex(baseIndex=currentIndex){
+  function nextShuffleIndex(baseIndex=currentIndex,pool=null){
     ensureShuffleTimeline(baseIndex);
-    if(shuffleTimelineCursor>=0&&shuffleTimelineCursor<shuffleTimeline.length-1)return shuffleTimeline[++shuffleTimelineCursor];
-    const next=weightedPickIndex(baseIndex);
+    if(shuffleTimelineCursor>=0&&shuffleTimelineCursor<shuffleTimeline.length-1){
+      const forward=shuffleTimeline[shuffleTimelineCursor+1];
+      if(!Array.isArray(pool)||pool.includes(forward)){shuffleTimelineCursor++;return forward;}
+      shuffleTimeline.length=shuffleTimelineCursor+1;
+    }
+    const next=weightedPickIndex(baseIndex,pool);
     shuffleTimeline.push(next);shuffleTimelineCursor=shuffleTimeline.length-1;
     if(shuffleTimeline.length>21){const removed=shuffleTimeline.length-21;shuffleTimeline.splice(0,removed);shuffleTimelineCursor-=removed;}
     shuffleHistory=shuffleTimeline.slice(0,shuffleTimelineCursor);
@@ -274,6 +284,7 @@
     if(queuedIdx !== null){ beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx, true); return; }
     if(resumeAfterQueue())return;
     if(overrideQueue){
+      if(playMode === "shuffle" && overrideQueue.length > 1){ pendingSelectionSource="shuffle";loadTrack(nextShuffleIndex(currentIndex, overrideQueue), true); return; }
       const pos = overrideQueue.indexOf(currentIndex);
       if(pos !== -1 && pos+1 < overrideQueue.length){ pendingSelectionSource="recommendation";loadTrack(overrideQueue[pos+1], true); return; }
       overrideQueue = null;
@@ -288,13 +299,13 @@
     reserveAmbientTransitionWindow(340);reserveTrackDetailWindow(330);
     if(audio.currentTime>3){settleBehaviorProgress();recordBehaviorEvent("replay",playlist[currentIndex],{position:audio.currentTime,duration:audio.duration,selectionSource:behaviorRuntime.source});audio.currentTime=0;resetBehaviorMediaClock();return;}
     judgeAndRecordTransition();
-    if(overrideQueue){
-      const pos = overrideQueue.indexOf(currentIndex);
-      if(pos > 0){ loadTrack(overrideQueue[pos-1], true); return; }
-    }
     if(playMode==="shuffle"){
       const previous=previousShuffleIndex();
       if(previous!==null){pendingSelectionSource="shuffle-history";loadTrack(previous,true);return;}
+    }
+    if(overrideQueue){
+      const pos = overrideQueue.indexOf(currentIndex);
+      if(pos > 0){ loadTrack(overrideQueue[pos-1], true); return; }
     }
     let idx = currentIndex-1; if(idx<0) idx = playlist.length-1;
     loadTrack(idx, true);
@@ -311,6 +322,7 @@
     if(queuedIdx !== null){ beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx, true); return; }
     if(resumeAfterQueue())return;
     if(overrideQueue){
+      if(playMode === "shuffle" && overrideQueue.length > 1){pendingSelectionSource="shuffle";loadTrack(nextShuffleIndex(currentIndex, overrideQueue), true); return; }
       const pos = overrideQueue.indexOf(currentIndex);
       if(pos !== -1 && pos+1 < overrideQueue.length){pendingSelectionSource="recommendation";loadTrack(overrideQueue[pos+1], true); return; }
       overrideQueue = null;
