@@ -423,27 +423,31 @@ async function testMainProcessHotkeysAndLifecycle() {
   assert.equal(registered.has("F9"), true, "F9 registered globally");
   assert.equal(registered.has("F10"), true, "F10 registered globally");
   assert.equal(registered.has("F11"), false, "failed F11 registration not falsely tracked");
-  assert.equal(registered.has("MediaPreviousTrack"), true, "MediaPreviousTrack registered globally");
-  assert.equal(registered.has("MediaPlayPause"), true, "MediaPlayPause registered globally");
-  assert.equal(registered.has("MediaNextTrack"), true, "MediaNextTrack registered globally");
+  assert.equal(registered.has("MediaPreviousTrack"), false, "MediaPreviousTrack left to Windows SMTC / AVRCP");
+  assert.equal(registered.has("MediaPlayPause"), false, "MediaPlayPause left to Windows SMTC / AVRCP");
+  assert.equal(registered.has("MediaNextTrack"), false, "MediaNextTrack left to Windows SMTC / AVRCP");
 
-  // Trigger global F9 and MediaPlayPause
+  // Trigger global F9 and F10
   registered.get("F9")();
-  registered.get("MediaPlayPause")();
+  registered.get("F10")();
   assert.deepEqual(sent.slice(0, 2), [["gp-media-control", "prev"], ["gp-media-control", "toggle"]]);
 
-  // Fallback before-input-event handles bare F11 when global F11 was unavailable
+  // Fallback before-input-event handles bare F11 when global F11 was unavailable,
+  // and does NOT swallow hardware Media* keys (those belong to Chromium Media Session / SMTC)
   const beforeInput = wcHandlers.get("before-input-event")[0];
   let prevented = false;
   beforeInput({ preventDefault: () => { prevented = true; } }, { type: "keyDown", key: "F11", isAutoRepeat: false });
   assert.equal(prevented, true);
   assert.deepEqual(sent[2], ["gp-media-control", "next"]);
+  let mediaPrevented = false;
+  beforeInput({ preventDefault: () => { mediaPrevented = true; } }, { type: "keyDown", key: "MediaPlayPause", isAutoRepeat: false });
+  assert.equal(mediaPrevented, false, "before-input-event must not swallow hardware media keys");
 
   // Minimize/restore IPC fires and keeps global shortcuts registered
   winHandlers.get("minimize").forEach((fn) => fn());
   winHandlers.get("restore").forEach((fn) => fn());
   assert.deepEqual(sent.slice(3, 5), [["gp-window-minimized", true], ["gp-window-minimized", false]]);
-  assert.equal(registered.has("MediaPlayPause"), true, "hotkeys stay registered across minimize/restore");
+  assert.equal(registered.has("F10"), true, "hotkeys stay registered across minimize/restore");
 
   // Power save blocker activates during playback and stops on pause/close
   const onPlayback = ipcOnHandlers.get("gp-playback-state");
@@ -457,10 +461,10 @@ async function testMainProcessHotkeysAndLifecycle() {
   // Closing window unregisters ONLY our keys (never unregisterAll) and releases powerSaveBlocker
   winHandlers.get("closed").forEach((fn) => fn());
   assert.equal(unregisterAllCalled, false, "must never call globalShortcut.unregisterAll()");
-  assert.deepEqual(unregistered.sort(), ["F10", "F9", "MediaNextTrack", "MediaPlayPause", "MediaPreviousTrack"]);
+  assert.deepEqual(unregistered.sort(), ["F10", "F9"]);
   assert.equal(powerState.activeIds.size, 0);
 
-  console.log("  PASS: Main-process 6-key globalShortcut, fallback F11, minimize IPC, and powerSaveBlocker");
+  console.log("  PASS: Main-process F9/F10/F11 globalShortcut (SMTC/AVRCP untouched), fallback F11, minimize IPC, and powerSaveBlocker");
 }
 
 (async () => {

@@ -64,24 +64,21 @@ const MIME_TYPES = {
 
 let mainWindow = null;
 
-// Global F9 / F10 / F11 and hardware media key transport hotkeys (work everywhere: before first manual
-// play, after pausing, unfocused, minimized to taskbar, or hidden to tray/background).
+// Global F9 / F10 / F11 transport hotkeys (work everywhere: before first manual play, after pausing,
+// unfocused, minimized to taskbar, or hidden to tray/background).
+// Leave hardware/Bluetooth media keys (MediaPlayPause / MediaNextTrack / MediaPreviousTrack) unclaimed
+// by Win32 RegisterHotKey so Windows SMTC and Bluetooth AVRCP (e.g. Bose QC earbuds) route cleanly
+// through Chromium's navigator.mediaSession instead of being swallowed or conflicting with SMTC.
 // Track only keys we successfully registered so closing Glass Player never disturbs other apps' shortcuts.
 const MEDIA_HOTKEYS = [
   ['F9', 'prev'],
   ['F10', 'toggle'],
-  ['F11', 'next'],
-  ['MediaPreviousTrack', 'prev'],
-  ['MediaPlayPause', 'toggle'],
-  ['MediaNextTrack', 'next']
+  ['F11', 'next']
 ];
 const INPUT_KEY_TO_MEDIA = {
   F9: { accelerator: 'F9', action: 'prev' },
   F10: { accelerator: 'F10', action: 'toggle' },
-  F11: { accelerator: 'F11', action: 'next' },
-  MediaTrackPrevious: { accelerator: 'MediaPreviousTrack', action: 'prev' },
-  MediaPlayPause: { accelerator: 'MediaPlayPause', action: 'toggle' },
-  MediaTrackNext: { accelerator: 'MediaNextTrack', action: 'next' }
+  F11: { accelerator: 'F11', action: 'next' }
 };
 const MEDIA_HOTKEY_DEBOUNCE_MS = 120;
 const registeredMediaHotkeys = new Set();
@@ -476,7 +473,7 @@ function createMainWindow() {
 
   registerMediaHotkeys();
 
-  // Fallback when a global F9/F10/F11 or hardware media shortcut could not be claimed: intercept bare keys
+  // Fallback when a global F9/F10/F11 shortcut could not be claimed: intercept bare keys
   // on the focused window before Electron's application menu (e.g. F11 togglefullscreen) handles them.
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (!input || input.type !== 'keyDown') return;

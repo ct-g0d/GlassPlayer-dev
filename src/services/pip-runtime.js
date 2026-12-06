@@ -275,13 +275,14 @@
   bindImmediateMotion($("#nextBtn"),"gp-skip-motion",300);
   bindImmediateMotion($("#prevBtn"),"gp-skip-motion",300);
 
-  /* Global F9 / F10 / F11 and hardware media key transport control:
-     - In Electron, globalShortcut registers both bare F9/F10/F11 and hardware MediaPreviousTrack /
-       MediaPlayPause / MediaNextTrack so transport works globally at all times (before first manual
-       play, after pausing, unfocused, minimized to taskbar, or hidden to tray/background), delivered
-       via glassAPI.onMediaControl.
-     - Focused keydown handles bare keys as a fallback (browser mode or if another app owns the global
-       hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  /* Global F9 / F10 / F11 hotkeys + native SMTC / Bluetooth AVRCP Media Session transport control:
+     - In Electron, globalShortcut registers only bare F9/F10/F11 so those custom shortcuts work
+       globally at all times (before first manual play, after pausing, unfocused, minimized, or hidden),
+       delivered via glassAPI.onMediaControl.
+     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) are left unclaimed by Win32
+       RegisterHotKey so Windows SMTC routes play/pause/next/previous natively into navigator.mediaSession.
+     - Focused keydown handles bare F9/F10/F11 as a fallback (browser mode or if another app owns the
+       global hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
   const functionKeyAction={F9:"prev",F10:"toggle",F11:"next",MediaTrackPrevious:"prev",MediaPlayPause:"toggle",MediaTrackNext:"next"};
   const playbackControlHandlers={prev:prevTrack,toggle:togglePlay,next:nextTrack,play:playAudio,pause:pauseAudio};
   const playbackControlBucket={prev:"prev",next:"next",toggle:"playState",play:"playState",pause:"playState"};
