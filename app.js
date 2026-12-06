@@ -49,7 +49,7 @@
   const deckGains = [null, null];
   function ensureAudioCtx(){
     if(audioCtx) { if(audioCtx.state === "suspended") audioCtx.resume(); return; }
-    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)({ latencyHint: "playback" });
     mixBus = audioCtx.createGain();
     masterGain = audioCtx.createGain();
     masterGain.gain.value = parseFloat($("#vol").value)||0.7;

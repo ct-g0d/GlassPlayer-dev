@@ -756,16 +756,29 @@
   function releaseImportBackgroundWork(){
     pendingPostImportTracks.length=0;pendingImportHistorySync=false;
   }
-  /* Imports run in the background: no dialog, nothing closed or blocked. The library fills in when the import commits, and
-     a toast says how it went (the start-up load of the remembered music folder says nothing unless it fails). */
+  /* Imports you start (Add Files, Add Folder, drop) show the progress window, as in 7.7.1. The start-up load of the
+     remembered music folder stays quiet in the background and says nothing unless it fails. */
   let importQuiet=false;
   function openImportProgress(total){
     clearTimeout(importCompletionTimer);
     importRunning=true;
+    if(importQuiet)return;
+    closeAllMotionPopovers();
+    rescanModalMode="importRunning";
+    $("#rescanModal").classList.add("is-scanning");
+    $("#rescanModalTitle").textContent=tr("正在导入音乐","Importing Music");
+    $("#rescanModalMessage").textContent=total===null
+      ?tr("正在查找文件夹中的音乐…","Finding music in the folder…")
+      :tr(`正在准备识别 ${total} 首歌曲…`,`Preparing to identify ${total} songs…`);
+    $("#rescanProgress").classList.add("show");$("#rescanProgressFill").style.width="0%";
+    $("#rescanCancelBtn").style.display="none";
+    $("#rescanConfirmBtn").disabled=true;$("#rescanConfirmBtn").textContent=tr("导入中…","Importing…");
+    $("#rescanModal").classList.add("show");
+    startImportSpinner();
   }
   let importProgressFrame=0,importProgressState=null;
   function paintImportProgress(){
-    importProgressFrame=0;const state=importProgressState;if(!state||rescanModalMode!=="importRunning")return;   // no import dialog any more: nothing to paint
+    importProgressFrame=0;const state=importProgressState;if(!state||rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog to paint
     $("#rescanProgressFill").style.width=`${state.safe}%`;
     $("#rescanModalMessage").textContent=state.phase==="identity"
       ?tr(`正在识别歌曲身份 ${state.completed} / ${state.total}…`,`Identifying songs ${state.completed} / ${state.total}…`)
@@ -777,7 +790,7 @@
   }
   const yieldImportFrame=()=>yieldToInputPriority();
   function updateImportCommitProgress(percent,phase){
-    if(rescanModalMode!=="importRunning")return;   // no import dialog any more
+    if(rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog
     $("#rescanProgressFill").style.width=`${percent}%`;
     $("#rescanModalMessage").textContent=phase==="render"
       ?tr("正在更新歌单与界面…","Updating library and interface…")
@@ -795,11 +808,20 @@
     if(importProgressFrame)cancelAnimationFrame(importProgressFrame);importProgressFrame=0;importProgressState=null;
     importRunning=false;
     const quiet=importQuiet;importQuiet=false;
+    if(!quiet){
+      rescanModalMode=error?"importError":"importDone";
+      stopImportSpinner();
+      $("#rescanModal").classList.remove("is-scanning");
+      $("#rescanProgressFill").style.width="100%";
+      $("#rescanModalTitle").textContent=error?tr("导入未完成","Import Incomplete"):tr("导入完成","Import Complete");
+      $("#rescanModalMessage").textContent=error
+        ?tr("导入过程中出现错误；已经成功加入的歌曲会保留。","An error interrupted the import. Songs already added remain available.")
+        :tr(`已处理 ${stats?.files||0} 首歌曲，缓存命中 ${stats?.cacheHits||0} 首，新增 ${stats?.cacheMisses||0} 首${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}。`,`Processed ${stats?.files||0} songs, restored ${stats?.cacheHits||0} from cache, added ${stats?.cacheMisses||0}${stats?.duplicates?`, and skipped ${stats.duplicates} duplicates`:""}.`);
+      $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=tr("完成","Done");
+      return;   // closing the dialog repositions the queue and releases the background work
+    }
     requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();
-    if(error){showToast(tr("导入未完成：已经成功加入的歌曲会保留","Import incomplete: songs already added remain available"));return;}
-    const added=stats?.cacheMisses||0,restored=stats?.cacheHits||0;
-    if(quiet||!(added+restored))return;
-    showToast(tr(`已加入 ${added+restored} 首歌曲${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}`,`Added ${added+restored} songs${stats?.duplicates?`, skipped ${stats.duplicates} duplicates`:""}`));
+    if(error)showToast(tr("导入未完成：已经成功加入的歌曲会保留","Import incomplete: songs already added remain available"));
   }
   async function settleImportProgress(stats,error=null){
     if(rescanModalMode==="importRunning")$("#rescanProgressFill").style.width="100%";
@@ -828,8 +850,8 @@
   async function addFiles(fileList,options={}){   // options.quiet: the start-up load of the music folder, no toast; options.pickTrack:false leaves the choice to the resumed session
     const all = Array.from(fileList);
     const audioFiles = all.filter(f => f.type.startsWith("audio/") || /\.(mp3|wav|m4a|flac|ogg|aac|wma)$/i.test(f.name));
-    if(audioFiles.length === 0) return;
-    if(importRunning||metadataRescanRunning)return;
+    if(audioFiles.length === 0){if(options.prepared)finishImportProgress({files:0});return;}
+    if((importRunning&&!options.prepared)||metadataRescanRunning)return;
     importQuiet=options.quiet===true;
     openImportProgress(audioFiles.length);
 
@@ -906,10 +928,107 @@
     pendingPostImportTracks.length=0;pendingImportHistorySync=false;
     await settleImportProgress(stats);
     sweepRetiredArtworkUrls();
+    saveMusicManifestFromPlaylist();
     // 7.3.2 aggressive: the dialog is already closed here; heavy spectrum
     // decoding continues in the background slot and refreshes Daily Mix when
     // done, so large imports no longer block the modal.
     queueSpectrumAnalysis(tracks,{foreground:false});
+  }
+
+  function saveMusicManifestFromPlaylist(){
+    if(!globalThis.glassAPI?.music?.saveManifest)return;
+    const entries={};
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i];
+      if(!track?.file?.gpUrl||!track.contentKey)continue;
+      const key=track.file.webkitRelativePath||track.relativePath||track.name;
+      if(!key)continue;
+      entries[key]={size:Number(track.file.size)||0,lastModified:Number(track.file.lastModified)||0,contentKey:track.contentKey};
+    }
+    Promise.resolve(globalThis.glassAPI.music.get?.()).catch(()=>"").then(folder=>{
+      return globalThis.glassAPI.music.saveManifest({folder:folder||"",entries});
+    }).catch(()=>{});
+  }
+
+  async function hydrateStartupLibrary(fileList,options={}){
+    const all=Array.from(fileList||[]);
+    const audioFiles=all.filter(f=>f.type.startsWith("audio/")||/\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i.test(f.name));
+    if(audioFiles.length===0)return;
+    const [folder,manifest,allCaches,allFeatures]=await Promise.all([
+      Promise.resolve(globalThis.glassAPI?.music?.get?.()).catch(()=>null),
+      Promise.resolve(globalThis.glassAPI?.music?.getManifest?.()).catch(()=>null),
+      GPDatabase.getAllTrackCaches?.().catch(()=>null),
+      GPDatabase.getAllTrackFeatures?.().catch(()=>[])
+    ]);
+    if(!Array.isArray(allCaches)||allCaches.length===0){
+      return addFiles(audioFiles,{quiet:false,pickTrack:options.pickTrack});
+    }
+    const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
+    for(let i=0;i<allCaches.length;i++){
+      const rec=allCaches[i];
+      if(!rec?.contentKey||!rec.metadata)continue;
+      cacheByKey.set(rec.contentKey,rec);
+      if(rec.fileIdentity)cacheByFileId.set(rec.fileIdentity,rec);
+    }
+    if(Array.isArray(allFeatures)){
+      for(let i=0;i<allFeatures.length;i++){
+        const feat=allFeatures[i];
+        if(feat?.contentKey&&feat.schemaVersion===GP_FEATURE_SCHEMA_VERSION&&feat.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION&&feat.spectrumStatus==="complete"){
+          featuresByKey.set(feat.contentKey,feat);
+        }
+      }
+    }
+    const manifestValid=manifest&&typeof manifest.entries==="object"&&(!manifest.folder||!folder||manifest.folder===folder);
+    playlist.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));if(track.contentKey)reservedAudioFingerprints.add(track.contentKey);});
+    const hydratedTracks=[],changedFiles=[];
+    for(let i=0;i<audioFiles.length;i++){
+      const file=audioFiles[i],relKey=file.webkitRelativePath||file.name;
+      let cached=null;
+      if(manifestValid){
+        const entry=manifest.entries[relKey];
+        if(entry?.contentKey&&Number(entry.size)===Number(file.size)&&Number(entry.lastModified)===Number(file.lastModified||0)){
+          cached=cacheByKey.get(entry.contentKey)||null;
+        }
+      }
+      if(!cached){
+        const byId=cacheByFileId.get(fileCacheIdentity(file));
+        if(byId&&byId.fileName===file.name&&Number(byId.fileSize)===Number(file.size)&&Number(byId.fileLastModified)===Number(file.lastModified||0)){
+          cached=byId;
+        }
+      }
+      if(!cached?.metadata){changedFiles.push(file);continue;}
+      const contentKey=cached.contentKey;
+      const track=trackFromCache(file,contentKey,file.gpUrl||URL.createObjectURL(file),cached,cached.recognition);
+      applyPersistentTrackSnapshot(track,cached);
+      if(!(track.spectrumStatus==="complete"&&track.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION)){
+        const feat=featuresByKey.get(contentKey);
+        if(feat)applySpectrumRecordToTrack(track,feat);
+      }
+      const songKey=songIdentity(track.artist,track.title);
+      if(reservedSongIdentities.has(songKey)||reservedAudioFingerprints.has(contentKey))continue;
+      reservedSongIdentities.add(songKey);reservedAudioFingerprints.add(contentKey);
+      hydratedTracks.push(track);
+    }
+    if(hydratedTracks.length>0){
+      insertImportedTracksInLibrary(hydratedTracks);
+      invalidateHistoryTrackIndex();
+      await renderLibraryIncrementally(searchInputSafe(),32);
+      if(currentIndex===-1&&playlist.length>0&&options.pickTrack!==false&&changedFiles.length===0){
+        const startIndex=playMode==="shuffle"?Math.floor(Math.random()*playlist.length):0;
+        loadTrack(startIndex,false);
+      }
+      await renderMiniQueue({instantPosition:true,incremental:true});
+      syncHistoryMetadataForPlaylist();persistHistoryStoreNow();
+      await refreshUserModel();
+      await finalizeDailyMixForImport();
+      await Promise.all([updateAmbient(),applyAdaptiveAccent()]);
+      if(playlist[currentIndex])updateTrackInfoCard(playlist[currentIndex]);
+      saveMusicManifestFromPlaylist();
+      queueSpectrumAnalysis(hydratedTracks,{foreground:false});
+    }
+    if(changedFiles.length>0){
+      await addFiles(changedFiles,{quiet:false,pickTrack:options.pickTrack&&hydratedTracks.length===0});
+    }
   }
 
   let metadataRescanRunning=false;
@@ -1052,6 +1171,7 @@
     track.sourceKey=songIdentity(artist,title);track.fileSize=file.size;track.fileLastModified=file.lastModified||0;track.mimeType=file.type||"";
     track.relativePath=file.webkitRelativePath||track.relativePath||"";track.format=audioFormatFromName(file.name);track.bitrateKbps=estimateTrackBitrate(file.size,track.duration);
     replaceTrackArtwork(track,coverBlob,thumbBlob);
+    if(playlist[currentIndex]===track&&typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
     const base=previous||createPersistentTrackSnapshot(track,null),spectrumId=track.spectrumId||track.audioEssenceKey||track.contentKey;
     const aliases=Array.from(new Set([...(base.identityLinks?.artistAliases||[]),beforeVersion.metadata.artist,artist].filter(Boolean)));
     const titleAliases=Array.from(new Set([...(base.identityLinks?.titleAliases||[]),beforeVersion.metadata.title,title].filter(Boolean)));
@@ -1090,6 +1210,7 @@
         updateTrackInfoCard(current);updateArtDisplay();updateAmbient();applyAdaptiveAccent();
       }
       sweepRetiredArtworkUrls();
+      saveMusicManifestFromPlaylist();
       stats.durationMs=Math.round(performance.now()-startedAt);GP.performance.lastMetadataRescan=Object.freeze({...stats});return stats;
     }finally{
       metadataRescanRunning=false;

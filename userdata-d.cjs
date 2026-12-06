@@ -9,6 +9,7 @@ const path = require('node:path');
 
 const ROOT = process.env.NEXUS_USERDATA || 'D:/Dev/Nexus/UserData';   // movable like NEXUS_DATA (a test run uses its own)
 const DOWNLOADS = process.env.NEXUS_DOWNLOADS || path.join(path.dirname(ROOT), 'Downloads');
+const RUNTIME = process.env.MACX_RUNTIME || ROOT;   // Planner's Runtime folder (on the drive it runs from), else beside the profiles
 const SKIP = /[\\/](Singleton\w*|lockfile|DevToolsActivePort)$/;   // per-run lock files, not data
 
 module.exports = function keepUserDataOnD(app, name) {
@@ -27,8 +28,8 @@ module.exports = function keepUserDataOnD(app, name) {
   app.setPath('userData', target);
 
   // Temp: set in the environment, so Chromium's own processes and every tool the app starts (they inherit it) use it too
-  const temp = path.join(ROOT, 'Temp');
-  const cache = path.join(ROOT, 'cache');   // yt-dlp and other tools keep their cache under XDG_CACHE_HOME (else ~/.cache on C)
+  const temp = path.join(RUNTIME, 'Temp');
+  const cache = path.join(RUNTIME, 'cache');   // yt-dlp and other tools keep their cache under XDG_CACHE_HOME (else ~/.cache on C)
   try { for (const dir of [temp, cache, DOWNLOADS]) fs.mkdirSync(dir, { recursive: true }); } catch {}
   process.env.TEMP = process.env.TMP = temp;
   process.env.XDG_CACHE_HOME = cache;

@@ -70,18 +70,17 @@
   defaultFolderButton?.addEventListener("click",async()=>{
     const chooseDefaultFolder=window.GP?.commands?.chooseDefaultMusicFolder;
     if(typeof chooseDefaultFolder!=="function"){
-      if(defaultFolderHint)defaultFolderHint.textContent=tr("当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
+      GP.i18n.setText(defaultFolderHint,"当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
       return;
     }
     defaultFolderButton.disabled=true;
     try{
       const count=Number(await chooseDefaultFolder())||0;
-      if(defaultFolderHint)defaultFolderHint.textContent=count
-        ?tr(`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found {count} audio files this time.`).replace("{count}",String(count))
-        :tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
+      if(count)GP.i18n.setText(defaultFolderHint,`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found ${count} audio files this time.`);
+      else GP.i18n.setText(defaultFolderHint,"默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
       showToast(count?tr("已保存默认文件夹；本次已完成导入。","Default folder saved; its music was imported this time."):tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder."));
     }catch(error){
-      if(error?.name!=="AbortError")showToast(tr("默认文件夹未保存。","The default folder was not saved."));
+      if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));
     }finally{defaultFolderButton.disabled=false;}
   });
 
@@ -288,10 +287,11 @@
   function renderDataVaultStatus({state,savedAt}){
     const hint=$("#dataVaultHint");
     if(!hint)return;
-    if(state==="unavailable")hint.textContent=tr("仅 localhost 可用","Only on localhost");
-    else if(state==="conflict")hint.textContent=tr("重新打开后合并","Reopen to merge");
-    else if(state==="failed")hint.textContent=tr("暂时无法保存","Couldn't save");
-    else hint.textContent=savedAt?tr(`上次保存：${new Date(savedAt).toLocaleString()}`,`Last saved: ${new Date(savedAt).toLocaleString()}`):tr("约每小时保存一次","Saves about hourly");
+    if(state==="unavailable")GP.i18n.setText(hint,"仅 localhost 可用","Only on localhost");
+    else if(state==="conflict")GP.i18n.setText(hint,"重新打开后合并","Reopen to merge");
+    else if(state==="failed")GP.i18n.setText(hint,"暂时无法保存","Couldn't save");
+    else if(savedAt)GP.i18n.setText(hint,`上次保存：${new Date(savedAt).toLocaleString()}`,`Last saved: ${new Date(savedAt).toLocaleString()}`);
+    else GP.i18n.setText(hint,"约每小时保存一次","Saves about hourly");
   }
   // Data import and export use the music import's progress window
   let dataTransferRunning=false;

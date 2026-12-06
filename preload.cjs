@@ -10,6 +10,17 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+function listen(channel, listener) {
+  if (typeof listener !== 'function') return () => {};
+  const wrapped = (_event, payload) => listener(payload);
+  ipcRenderer.on(channel, wrapped);
+  return () => {
+    if (typeof ipcRenderer.removeListener === 'function') {
+      ipcRenderer.removeListener(channel, wrapped);
+    }
+  };
+}
+
 const glassAPI = Object.freeze({
   // Window controls
   minimize: () => ipcRenderer.invoke('window-minimize'),
@@ -17,6 +28,9 @@ const glassAPI = Object.freeze({
   unmaximize: () => ipcRenderer.invoke('window-unmaximize'),
   close: () => ipcRenderer.invoke('window-close'),
   isMaximized: () => ipcRenderer.invoke('window-is-maximized'),
+  onMediaControl: (listener) => listen('gp-media-control', listener),
+  onWindowMinimized: (listener) => listen('gp-window-minimized', listener),
+  setPlaybackActive: (playing) => ipcRenderer.send('gp-playback-state', Boolean(playing)),
 
   // Vault methods
   vault: Object.freeze({
@@ -31,7 +45,9 @@ const glassAPI = Object.freeze({
   music: Object.freeze({
     get: () => ipcRenderer.invoke('music-folder-get'),
     choose: () => ipcRenderer.invoke('music-folder-choose'),
-    scan: () => ipcRenderer.invoke('music-folder-scan')
+    scan: () => ipcRenderer.invoke('music-folder-scan'),
+    getManifest: () => ipcRenderer.invoke('music-manifest-get'),
+    saveManifest: (payload) => ipcRenderer.invoke('music-manifest-save', payload)
   }),
 
   // Platform and environment information

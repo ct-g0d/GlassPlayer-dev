@@ -53,7 +53,7 @@
   }
   :root[data-font-profile="apple"]{ --gp-font-base:var(--gp-apple-base); --gp-font-display:var(--gp-apple-display); --gp-font-text:var(--gp-apple-text); --gp-font-mono:var(--gp-apple-mono); }
   *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body{ height:100%; text-rendering:geometricPrecision; }
+  html,body{ height:100%; text-rendering:auto; }
 
   /* Startup transition suppression (removed after real theme application) */
   body.gp-theme-prepaint,

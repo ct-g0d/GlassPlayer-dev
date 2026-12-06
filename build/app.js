@@ -46,6 +46,7 @@ window.GPModules.register = function register(name,factory){
   let currentIndex = -1;
   let isPlaying = false;
   let wantsPlayback = false;
+  let pendingAutoPlayOnReady = false;
   let playbackIntentToken = 0;
   let pendingPlayToken = 0;
   let playMode = "sequential";      // sequential | shuffle | repeatOne
@@ -63,6 +64,15 @@ window.GPModules.register = function register(name,factory){
   const deckA = new Audio(); deckA.preload = "auto";
   const deckB = new Audio(); deckB.preload = "auto";
   const decks = [deckA, deckB];
+  // Keep both audio decks attached in the live DOM so Chromium's MediaSession / Windows SMTC
+  // always tracks them reliably even while the window is minimized.
+  if (typeof document !== "undefined" && document.body) {
+    decks.forEach(deck => {
+      deck.hidden = true;
+      deck.setAttribute("aria-hidden", "true");
+      document.body.appendChild(deck);
+    });
+  }
   let activeIdx = 0;
   let audio = decks[activeIdx]; // always points at the currently "active" deck; reassigned on crossfade swap
 
@@ -87,6 +97,7 @@ window.GPModules.register = function register(name,factory){
   function applyPlaybackRate(rate,{syncSlider=true,persist=false}={}){
     playbackRate=Math.max(.5,Math.min(2,Number(rate)||1));
     decks.forEach(deck=>{deck.defaultPlaybackRate=playbackRate;deck.playbackRate=playbackRate;if("preservesPitch" in deck)deck.preservesPitch=true;});
+    if(typeof syncMediaSessionPosition==="function")syncMediaSessionPosition(true);
     if(syncSlider){const text=formatPlaybackRate(playbackRate),value=$("#playbackSpeedValue");if(value)value.textContent=text;$$("#playbackSpeedPop [data-rate]").forEach(button=>button.classList.toggle("active",Math.abs(Number(button.dataset.rate)-playbackRate)<.005));const presets=$(".playback-speed-presets");if(presets&&typeof updateGlider==="function")requestAnimationFrame(()=>updateGlider(presets,true));}
     if(persist)savePrefs();
   }
@@ -159,7 +170,7 @@ window.GPModules.register = function register(name,factory){
   }
   function ensureAudioCtx(options={}){
     const resume=options.resume!==false;
-    if(audioCtx) { if(resume&&audioCtx.state === "suspended") audioCtx.resume(); return; }
+    if(audioCtx) { if(resume&&audioCtx.state === "suspended") audioCtx.resume().catch(()=>{}); return; }
     const AudioContextConstructor=window.AudioContext||window.webkitAudioContext;
     /* Continuous local FLAC playback benefits from the browser's playback
        buffer instead of the smallest interactive buffer. This changes no PCM
@@ -348,7 +359,7 @@ window.GPModules.register = function register(name,factory){
     getTrackFeatures(contentKey){return this.requireAdapter().get("trackFeatures",contentKey);},
     saveTrackFeatures(record){return this.requireAdapter().put("trackFeatures",record);},
     deleteTrackFeatures(contentKey){return this.requireAdapter().delete("trackFeatures",contentKey);},
-    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},
+    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},getAllTrackCaches(){return this.requireAdapter().getAll("trackCache");},getAllTrackFeatures(){return this.requireAdapter().getAll("trackFeatures");},
     getTrackCacheByFileIdentity(fileIdentity){return this.requireAdapter().getByIndex("trackCache","fileIdentity",fileIdentity);},
     getTrackCacheByEssenceKey(audioEssenceKey){return this.requireAdapter().getByIndex("trackCache","audioEssenceKey",audioEssenceKey);},
     getTrackCacheBySpectrumId(spectrumId){return this.requireAdapter().getByIndex("trackCache","spectrumId",spectrumId);},
@@ -764,8 +775,8 @@ window.GPModules.register = function register(name,factory){
   const gpIndexedDB=new GPIndexedDBAdapter();
   GPDatabase.use(gpIndexedDB);
   const GP=window.GP={
-    generation:7,
-    version:"7.8.0",
+    generation:8,
+    version:"8.0.1",
     architecture:"Peregrine Lake",
     engines:{core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,recognition:"GP Bionic ID 1.0",neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`},
     paths:{core:["audio.js","database.js","analyzer.js","recognition.js"],ui:["timeline.js"],storage:["indexeddb.js"]},
@@ -833,7 +844,7 @@ window.GPModules.register = function register(name,factory){
     return Object.freeze({store:parts.store,bus:parts.bus,actions:parts.actions,selectors:parts.selectors,contracts:parts.contracts,adapters:Object.freeze({...parts.adapters}),engines:Object.freeze({...parts.engines}),services:Object.freeze({...parts.services})});
   });
   GPModules.register("createBrowserClockAdapter",function createBrowserClockAdapter(){return Object.freeze({now:()=>Date.now(),date:()=>new Date(),setTimeout:(fn,ms)=>window.setTimeout(fn,ms),clearTimeout:id=>window.clearTimeout(id),requestFrame:fn=>window.requestAnimationFrame(fn),cancelFrame:id=>window.cancelAnimationFrame(id)});});
-  GPModules.register("createBrowserMediaSessionAdapter",function createBrowserMediaSessionAdapter(){const session=navigator.mediaSession||null;return Object.freeze({supported:!!session,setMetadata:value=>{if(session)session.metadata=value;},setPlaybackState:value=>{if(session)session.playbackState=value;},setActionHandler:(name,handler)=>{if(session)session.setActionHandler(name,handler);}});});
+  GPModules.register("createBrowserMediaSessionAdapter",function createBrowserMediaSessionAdapter(){const session=navigator.mediaSession||null;return Object.freeze({supported:!!session,setMetadata:value=>{if(session)session.metadata=value;},setPlaybackState:value=>{if(session)session.playbackState=value;},setPositionState:value=>{if(session&&typeof session.setPositionState==="function")session.setPositionState(value);},setActionHandler:(name,handler)=>{if(session)session.setActionHandler(name,handler);}});});
   GPModules.register("createBrowserFileAdapter",function createBrowserFileAdapter({fileInput,folderInput,storage}){
     const DEFAULT_MUSIC_FOLDER_ID="defaultMusicFolder";
     function pick(input){return new Promise(resolve=>{if(!input){resolve([]);return;}const done=()=>{input.removeEventListener("change",done);resolve(Array.from(input.files||[]));};input.addEventListener("change",done,{once:true});input.click();});}
@@ -860,10 +871,11 @@ window.GPModules.register = function register(name,factory){
         arrayBuffer:()=>fetch(url).then(response=>response.arrayBuffer()),stream:()=>{const body=new TransformStream();fetch(url).then(response=>response.body.pipeTo(body.writable));return body.readable;}});
     }
     async function nativeFolderFiles(){const listing=await nativeMusic.scan();return listing?listing.files.map(entry=>diskFile(entry,listing.name)):[];}
-    async function pickAndRememberAudioFolder(){
-      if(nativeMusic){if(!await nativeMusic.choose())throw Object.assign(new Error("No folder chosen"),{name:"AbortError"});return nativeFolderFiles();}
+    async function pickAndRememberAudioFolder(onSelected=()=>{}){
+      if(nativeMusic){if(!await nativeMusic.choose())throw Object.assign(new Error("No folder chosen"),{name:"AbortError"});await onSelected();return nativeFolderFiles();}
       if(!supportsPersistedAudioFolder())return pick(folderInput);
       const handle=await globalThis.showDirectoryPicker({mode:"read"});
+      await onSelected();
       if(await hasReadPermission(handle))try{await storage.saveRecommendation({id:DEFAULT_MUSIC_FOLDER_ID,folderHandle:handle,savedAt:Date.now()});}catch(error){console.warn("Default music folder persistence failed",error);}
       return filesFromDirectory(handle);
     }
@@ -927,11 +939,15 @@ window.GPModules.register = function register(name,factory){
   
 
 
+  Object.assign(UI_EN,{"版本 8.0.1":"Ver. 8.0.1","当前版本 8.0.1 — VELVET DRIFT":"Current Version 8.0.1 — VELVET DRIFT","版本 8.0.1 — VELVET DRIFT":"Ver. 8.0.1 — VELVET DRIFT","VELVET DRIFT":"VELVET DRIFT"});
   Object.assign(UI_EN,{"版本 7.8.0":"Ver. 7.8.0","当前版本 7.8.0 — ENCORE UPDATE":"Current Version 7.8.0 — ENCORE UPDATE","版本 7.8.0 — ENCORE UPDATE":"Ver. 7.8.0 — ENCORE UPDATE","ENCORE UPDATE":"ENCORE UPDATE","FINAL PRESSING":"FINAL PRESSING"});
   Object.assign(UI_EN,{"版本 7.7.0":"Ver. 7.7.0","当前版本 7.7.0 — LOCALIZATION UPDATE":"Current Version 7.7.0 — LOCALIZATION UPDATE","版本 7.7.0 — LOCALIZATION UPDATE":"Ver. 7.7.0 — LOCALIZATION UPDATE","LOCALIZATION UPDATE":"LOCALIZATION UPDATE"});
   Object.assign(UI_EN,{"导出与导入":"Export and Import","约每小时保存一次":"Saves about hourly","磁盘数据库":"Disk Database","约每小时保存一次到 data/db，只写入有变化的内容。":"Saved to data/db about once an hour, writing only what changed.","导出数据":"Export Data","把听歌历史、偏好、分析缓存和封面保存为一个文件。":"Save your listening history, preferences, analysis cache and covers as one file.","导出":"Export","导入数据":"Import Data","从导出的文件恢复。只会添加和更新，不会删除现有记录；偏好会被文件中的设置替换。":"Restore from an exported file. It only adds and updates, never deletes records. Preferences are replaced by the ones in the file.","导入":"Import"});
   Object.assign(UI_EN,{"无损":"Lossless","播放全部":"Play All","新建歌单":"New Playlist","新建歌单…":"New Playlist…","新建歌单名称":"New playlist name","重命名":"Rename","删除歌单":"Delete playlist","未命名歌单":"Untitled Playlist","歌单：全部歌曲":"Playlists: All Songs","还没有自建歌单，先去歌单里新建一个吧":"No custom playlists yet — create one from Playlists","下载报告":"Download Report","高刷新率流动视觉":"Fluid 120Hz Motion","平滑连续播放":"Seamless Continuous Playback","按键播控":"Keyboard Controls","重置界面偏好":"Reset Interface Preferences","恢复默认":"Restore Defaults","已恢复默认设置":"Settings restored to defaults"});
   Object.assign(UI_EN,{"启用 120Hz 流畅动效与光斑流动":"Smooth 120Hz motion and flowing glow","基于硬件刷新率自适应调度，在支持高刷的显示设备上呈现丝滑的玻璃界面交互。":"Follows your display's refresh rate, so the glass interface moves smoothly on high-refresh screens."});
+  Object.assign(UI_EN,{"单曲播放结束时自动衔接下一首":"Move straight into the next song when one ends","保持队列连续过渡，并在切歌时保留自然的无缝播放体验。":"Keeps the queue flowing, with natural, gapless changes between songs.","启用键盘快捷键 (Space 暂停/播放, 方向键控制)":"Enable keyboard shortcuts (Space to play/pause, arrow keys to control)","支持使用空格键快速暂停/恢复播放，左右方向键快进快退，上下方向键微调音量。":"Space pauses and resumes, Left and Right skip back and forward, Up and Down adjust the volume.","将主题色、字体排版、背景效果与交叉淡入淡出恢复为出厂默认设置；不会删除听歌历史和导入歌曲。":"Restores the accent color, typography, background effect and crossfade to their defaults. Listening history and imported songs are kept.","播放速度快捷选项":"Playback speed presets","键盘快捷键":"Keyboard shortcuts","ZHAN G1 / Bang & Olufsen：温和扩展低频与高频，保持人声自然和宽阔声像":"ZHAN G1 / Bang & Olufsen: gently extends bass and treble while keeping vocals natural and the stage wide"});
+  // Text set from code in both languages (folder and save hints): kept on the element so a language switch can redo it
+  function setText(el,zh,en){if(!el)return;el.dataset.trZh=zh;el.dataset.trEn=en;el.textContent=tr(zh,en);}
   const i18nTextOriginal=new WeakMap();
   const i18nAttrOriginal=new WeakMap();
   function translatedValue(key){if(uiLanguage==="zh")return key;return UI_EN[key]||key;}
@@ -956,6 +972,7 @@ window.GPModules.register = function register(name,factory){
     if(typeof renderHistory==="function")renderHistory();
     if(typeof updateTrackInfoCard==="function"&&currentIndex>=0)updateTrackInfoCard(playlist[currentIndex]);
     GP.i18n.translateTree(document.body);
+    $$("[data-tr-zh]").forEach(el=>{el.textContent=tr(el.dataset.trZh,el.dataset.trEn);});
     if(typeof setEQPresetLabel==="function")setEQPresetLabel(eqPresetKey);
     if(typeof renderSpatialInfo==="function")renderSpatialInfo();
     if(typeof renderLoudnessInfo==="function")renderLoudnessInfo();
@@ -970,7 +987,7 @@ window.GPModules.register = function register(name,factory){
   }
     function getLanguage(){return uiLanguage;}
     function setLanguage(value){uiLanguage=value==="en"?"en":"zh";applyLanguage();}
-    return Object.freeze({tr,translateTree,applyLanguage,getLanguage,setLanguage});
+    return Object.freeze({tr,setText,translateTree,applyLanguage,getLanguage,setLanguage});
   })();
   const tr=(...args)=>GP.i18n.tr(...args);
   const applyLanguage=(...args)=>GP.i18n.applyLanguage(...args);
@@ -991,16 +1008,41 @@ window.GPModules.register = function register(name,factory){
       ]
     },
     {
+      version:"8.0.1", date:"2026-12-06", kind:"patch",
+      summary:"VELVET DRIFT：全新声学氛围流随机播放与 30 首平滑过渡曲线，告别冷热曲风突变；新增本地曲库清单与增量比对，打开即秒载未变动歌曲。",
+      sections:[
+        {title:"氛围流随机播放",items:[
+          "重构随机播放算法，结合缓存能量、节奏动态、MFCC 音色与细分的离线曲风图谱（拆分华语流行、抒情、舞曲流行、独立流行）评估曲目过渡，避免慢歌直接跳入高能舞曲。",
+          "相同氛围下自然支持中英文等跨语种衔接，并在约 30 首歌的跨度内平滑渐变切换音乐氛围与曲风。",
+          "新增早跳排斥与会话防重复衰减，兼顾大曲库艺人平衡与全库覆盖率；修复自建歌单与「我喜欢」中随机播放未生效以及移除歌曲后随机返回历史错位的问题。"
+        ]},
+        {title:"零等待曲库启动",items:[
+          "新增 music-manifest.json 本地清单与 IndexedDB 批量读取：启动时按路径、大小与修改时间快速比对，未变动的歌曲直接秒级恢复，不再重复读取音频文件。",
+          "仅对新增或修改的歌曲执行增量导入，并使用与手动导入一致的进度窗口与完成摘要。"
+        ]}
+      ],english:{summary:"VELVET DRIFT introduces an acoustic atmosphere-flow shuffle with a smooth 30-song drift arc and zero-wait manifest hydration so unchanged libraries load instantly.",sections:[
+        {title:"Atmosphere Flow Shuffle",items:[
+          "Rebuilt shuffle around cached arousal, rhythmic flux, dynamic range, tempo, MFCC timbre and a split genre graph (separating Mandopop/Cantopop, Ballad, Dance-Pop and Indie Pop) to prevent jarring mood cliffs.",
+          "Cross-language transitions flow freely whenever the atmosphere matches, gradually fading across moods and genres over a 30-song arc.",
+          "Added synchronous early-skip repulsion and session repeat-bag decay for broader library coverage, plus fixes for playlist/Liked shuffle and shuffle-history re-indexing on track removal."
+        ]},
+        {title:"Zero-Wait Library Startup",items:[
+          "Added an atomic music-manifest.json index with bulk IndexedDB hydration: unchanged tracks restore directly from cache at startup without re-reading audio files.",
+          "Only new or modified files run through import, using the exact same loading dialog and completion summary as manual folder imports."
+        ]}
+      ]}
+    },
+    {
       version:"7.8.0", date:"2026-11-06", kind:"minor",
       summary:"ENCORE UPDATE：Glass Player 现在会记住你的音乐文件夹。打开它，音乐就在你上次离开的地方，暂停着等你按下播放。",
       sections:[
         {title:"从上次停下的地方继续",items:["打开时回到上次的歌曲和播放位置，并保持暂停。","播放队列、所在页面和侧边面板也一并恢复。"]},
         {title:"默认音乐文件夹",items:["在设置中用系统对话框选择一次，之后每次打开都会自动载入。","歌曲直接从磁盘播放，拖动进度条依然即时跳转。"]},
-        {title:"导入",items:["导入在后台进行，不再弹出进度窗口；完成后用一条提示告诉你结果。","启动时载入音乐文件夹不会打扰你。"]}
+        {title:"导入",items:["在音乐库或设置中选择文件夹时，会显示查找音乐和导入的进度；导入完成后点击完成关闭。","启动时载入音乐文件夹不会打扰你；手动导入会等待正在进行的启动导入完成。"]}
       ],english:{summary:"ENCORE UPDATE remembers your music folder. Open Glass Player and your music is right where you left it, paused until you press play.",sections:[
         {title:"Right Where You Left Off",items:["Opening returns to the last song and the exact place in it, paused.","Your queue, the page you were on and the side panel come back too."]},
         {title:"Default Music Folder",items:["Choose it once in Settings with the system folder dialog, and it loads every time Glass Player opens.","Songs play straight from disk, and seeking stays instant."]},
-        {title:"Importing",items:["Importing runs in the background with no progress window, and a short notice tells you when it's done.","Loading the music folder at startup happens quietly."]}
+        {title:"Importing",items:["Choosing a folder in Library or Settings shows discovery and import progress; click Done when it finishes.","Loading the music folder at startup happens quietly; manual imports wait for a running startup import to finish."]}
       ]}
     },
     {
@@ -3590,6 +3632,7 @@ window.GPModules.register = function register(name,factory){
 
   const RELEASE_EN={
     "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "8.0.1":"VELVET DRIFT brings acoustic atmosphere-flow shuffle with a 30-song drift arc and zero-wait manifest hydration for instant startups.",
     "7.8.0":"ENCORE UPDATE remembers your music folder and opens right where you left off, paused.",
     "7.7.1":"FINAL PRESSING is the last intentionally maintained version of Glass Player. From here, it becomes part of my superapp, MacX.",
     "7.7.0":"LOCALIZATION UPDATE saves your data to your local disk and adds export and import in Settings. When today has no listening yet, Listening History opens on the most recent period that does.",
@@ -5041,14 +5084,14 @@ window.GPModules.register = function register(name,factory){
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
     const releaseButton=({release,i})=>`<button class="release-button ripple-target" data-release-index="${i}"><strong>${escapeHTML(release.version)}</strong></button>`;
-    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="7"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="7.4"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
+    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="8"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="8.0"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
     index.innerHTML = `<div class="release-index-label">${tr("选择版本","Select Version")}</div>${direct.map(releaseButton).join("")}${tree}`;
     if(!index.dataset.wired){index.addEventListener("click", e => {const summary=e.target.closest("summary");if(summary&&index.contains(summary)){e.preventDefault();toggleReleaseBranch(summary.parentElement);return;}const button = e.target.closest(".release-button");if(button)selectRelease(Number(button.dataset.releaseIndex),true);});index.dataset.wired="1";}
     selectRelease(1,false);
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 7.8.0 — ENCORE UPDATE`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.0.1 — VELVET DRIFT`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -5063,7 +5106,7 @@ window.GPModules.register = function register(name,factory){
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 7.8.0 ENCORE UPDATE.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.0.1 VELVET DRIFT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
@@ -5077,36 +5120,44 @@ window.GPModules.register = function register(name,factory){
      this module performs no network request and stores no remote identifier. */
   GP.genreRelations=(()=>{
     const families=Object.freeze({
-      pop:["pop","dance-pop","synth-pop","art pop","indie pop","cantopop","mandopop","c-pop","k-pop","j-pop","adult contemporary"],
-      rock:["rock","alternative rock","indie rock","hard rock","soft rock","art rock","progressive rock","psychedelic rock","electronic rock"],
+      pop:["pop","teen pop","k-pop","j-pop","pop rock","soft pop","mainstream pop","emo pop","instrumental pop"],
+      cpop:["c-pop","cpop","mandopop","cantopop","chinese pop","chinese ballad","华语流行","粤语流行"],
+      ballad:["ballad","pop ballad","power ballad","adult contemporary","easy listening","piano ballad","pop rock ballad","mandopop ballad","soul ballad","抒情"],
+      "dance pop":["dance-pop","dance pop","melodic dance-pop","dance","synth-pop","synthpop","electropop","disco-pop","disco pop","club pop","hyperpop","eurodance","nu-disco"],
+      "indie pop":["indie pop","dream pop","chamber pop","art pop","bedroom pop","folk pop","alternative pop","alt-pop"],
+      rock:["rock","alternative","alternative rock","indie rock","hard rock","soft rock","art rock","progressive rock","psychedelic rock","electronic rock","chinese rock"],
       metal:["metal","heavy metal","alternative metal","progressive metal","metalcore","nu metal"],
       punk:["punk","punk rock","post-punk","pop punk","hardcore punk","new wave"],
-      electronic:["electronic","electronica","edm","electro","idm","downtempo","trip hop","future bass","electropop"],
-      house:["house","deep house","progressive house","electro house","future house","acid house","afro house"],
+      electronic:["electronic","electronica","edm","electro","idm","downtempo","trip hop","future bass","dubstep","acoustic dubstep"],
+      house:["house","deep house","progressive house","tropical house","melodic house","lounge house","electro house","future house","acid house","afro house","afrobeats"],
       techno:["techno","minimal techno","acid techno","industrial techno","hard techno"],
       trance:["trance","progressive trance","psytrance","goa trance","uplifting trance"],
       "drum and bass":["drum and bass","drum & bass","dnb","jungle","liquid funk","breakbeat"],
-      ambient:["ambient","dark ambient","drone","chillout","new age","space music"],
-      "hip hop":["hip hop","hip-hop","rap","trap","boom bap","abstract hip hop","cloud rap"],
+      ambient:["ambient","ambient pop","dark ambient","drone","chillout","chillwave","new age","space music","instrumental"],
+      "hip hop":["hip hop","hip-hop","rap","pop rap","trap","boom bap","abstract hip hop","cloud rap","chinese hip-hop"],
       "r&b":["r&b","rnb","rhythm and blues","contemporary r&b","neo soul"],
-      soul:["soul","motown","northern soul","gospel","blue-eyed soul"],
+      soul:["soul","pop soul","motown","northern soul","gospel","blue-eyed soul"],
       funk:["funk","disco","boogie","p-funk","afro-funk"],
       jazz:["jazz","smooth jazz","bebop","hard bop","cool jazz","fusion","jazz fusion","latin jazz"],
       blues:["blues","rhythm & blues","electric blues","acoustic blues","blues rock"],
-      classical:["classical","baroque","romantic","modern classical","opera","chamber music","orchestral"],
-      folk:["folk","singer-songwriter","folk rock","acoustic","traditional","world","folk world country"],
+      classical:["classical","contemporary classical","semi-classical","classical crossover","baroque","romantic","modern classical","opera","chamber music","orchestral"],
+      folk:["folk","indie folk","chinese folk","singer-songwriter","folk rock","acoustic","traditional","world","folk world country"],
       country:["country","country rock","americana","bluegrass","alt-country"],
       reggae:["reggae","dub","ska","dancehall","roots reggae"],
       latin:["latin","salsa","bossa nova","reggaeton","latin pop","latin jazz"],
       soundtrack:["soundtrack","stage and screen","film score","video game music","musical","score"]
     });
     const display=Object.freeze({
-      pop:"Pop",rock:"Rock",metal:"Metal",punk:"Punk",electronic:"Electronic",house:"House",techno:"Techno",trance:"Trance",
+      pop:"Pop",cpop:"C-Pop",ballad:"Ballad","dance pop":"Dance-Pop","indie pop":"Indie Pop",rock:"Rock",metal:"Metal",punk:"Punk",electronic:"Electronic",house:"House",techno:"Techno",trance:"Trance",
       "drum and bass":"Drum & Bass",ambient:"Ambient","hip hop":"Hip-Hop","r&b":"R&B",soul:"Soul",funk:"Funk",jazz:"Jazz",
       blues:"Blues",classical:"Classical",folk:"Folk",country:"Country",reggae:"Reggae",latin:"Latin",soundtrack:"Soundtrack"
     });
     const edges=[
-      ["pop","rock",.58],["pop","electronic",.68],["pop","r&b",.67],["pop","soul",.55],["pop","folk",.46],["pop","soundtrack",.42],
+      ["pop","cpop",.68],["pop","ballad",.62],["pop","dance pop",.72],["pop","indie pop",.74],["pop","rock",.58],["pop","electronic",.58],["pop","r&b",.67],["pop","soul",.55],["pop","folk",.46],["pop","soundtrack",.42],
+      ["cpop","ballad",.86],["cpop","indie pop",.56],["cpop","folk",.54],["cpop","r&b",.58],["cpop","soul",.55],["cpop","soundtrack",.50],["cpop","dance pop",.28],["cpop","electronic",.26],
+      ["ballad","soul",.72],["ballad","folk",.72],["ballad","indie pop",.64],["ballad","r&b",.60],["ballad","soundtrack",.62],["ballad","classical",.44],["ballad","dance pop",.22],["ballad","electronic",.20],
+      ["dance pop","electronic",.86],["dance pop","house",.82],["dance pop","funk",.72],["dance pop","indie pop",.52],["dance pop","r&b",.56],["dance pop","hip hop",.52],
+      ["indie pop","folk",.70],["indie pop","rock",.64],["indie pop","ambient",.48],["indie pop","soul",.52],["indie pop","electronic",.48],
       ["rock","metal",.72],["rock","punk",.76],["rock","blues",.68],["rock","folk",.54],["rock","electronic",.48],
       ["metal","punk",.53],["punk","electronic",.42],["punk","pop",.44],
       ["electronic","house",.88],["electronic","techno",.84],["electronic","trance",.82],["electronic","drum and bass",.76],["electronic","ambient",.65],["electronic","hip hop",.44],
@@ -5119,9 +5170,10 @@ window.GPModules.register = function register(name,factory){
       ["folk","country",.82],["folk","classical",.35],["country","rock",.51],["reggae","ska",.88],["reggae","latin",.42],["reggae","hip hop",.43],
       ["latin","pop",.52],["latin","jazz",.6],["soundtrack","classical",.67],["soundtrack","ambient",.55],["soundtrack","electronic",.43]
     ];
+    const genericTags=new Set(["music","unknown","mixed","other","none","various"]);
     const aliases=new Map(),graph=new Map(),resolveCache=new Map(),similarityCache=new Map();
     function cacheSet(cache,key,value,limit){if(cache.size>=limit)cache.delete(cache.keys().next().value);cache.set(key,value);return value;}
-    const normalize=value=>String(value||"").normalize("NFKD").toLowerCase().replace(/&/g," and ").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ");
+    const normalize=value=>String(value||"").normalize("NFKD").toLowerCase().replace(/&/g," and ").replace(/[^a-z0-9\u4e00-\u9fff]+/g," ").trim().replace(/\s+/g," ");
     Object.entries(families).forEach(([canonical,names])=>{aliases.set(normalize(canonical),canonical);names.forEach(name=>aliases.set(normalize(name),canonical));graph.set(canonical,new Map([[canonical,1]]));});
     function connect(a,b,weight){if(!graph.has(a)||!graph.has(b))return;graph.get(a).set(b,weight);graph.get(b).set(a,weight);}
     edges.forEach(edge=>connect(...edge));
@@ -5132,7 +5184,7 @@ window.GPModules.register = function register(name,factory){
       return 2*matches/((a.length-1)+(b.length-1));
     }
     function resolveOne(value){
-      const normalized=normalize(value);if(!normalized)return null;
+      const normalized=normalize(value);if(!normalized||genericTags.has(normalized))return null;
       if(resolveCache.has(normalized))return resolveCache.get(normalized);
       if(aliases.has(normalized)){const id=aliases.get(normalized);return cacheSet(resolveCache,normalized,{id,label:display[id],confidence:1,matched:normalized},512);}
       let best=null;
@@ -6147,6 +6199,11 @@ window.GPModules.register = function register(name,factory){
   let neuralModel=null,neuralBuildTimer=0,lastNeuralBuildAt=0,neuralRefreshPromise=null,pendingSelectionSource="automatic";
   let behaviorRuntime={trackId:null,startedAt:0,lastWallAt:0,lastMediaAt:0,listened:0,checkpoint:0,source:"automatic"};
   const sessionPreference={signals:[],recentTrackIds:[],exploration:{}};
+  const FLOW_ARC_SPAN=30;
+  const flowSession={anchor:null,repulsions:[],pocketStreak:0,skipStreak:0,arc:null,sessionPlayCounts:new Map(),temperature:.56,lastAnchorId:null};
+  const FLOW_MOOD_AROUSAL={calm:.16,smooth:.30,balanced:.50,dynamic:.62,punchy:.74,driving:.84,intense:.94};
+  const FLOW_GENRE_AROUSAL={ambient:.18,classical:.24,ballad:.28,soundtrack:.38,folk:.38,jazz:.40,cpop:.42,blues:.44,soul:.44,reggae:.48,"r&b":.50,"indie pop":.50,country:.52,pop:.56,latin:.62,"hip hop":.68,funk:.72,rock:.72,"dance pop":.82,house:.84,electronic:.84,trance:.86,techno:.88,"drum and bass":.90,punk:.88,metal:.92};
+  let flowLibraryCache={signature:"",ctx:null};
 
   function finiteNumber(value,fallback=null){const n=Number(value);return Number.isFinite(n)?n:fallback;}
   const clamp=(...args)=>GP.utils.clamp(...args);
@@ -6163,6 +6220,268 @@ window.GPModules.register = function register(name,factory){
   function cleanMfcc(track){
     const raw=Array.isArray(track?.mfcc?.mean)?track.mfcc.mean:Array.isArray(track?.mfcc)?track.mfcc:[];
     return raw.slice(0,13).map(value=>finiteNumber(value,0));
+  }
+  function detectTrackLanguage(track){
+    const text=`${track?.artist||""} ${track?.title||""}`;
+    if(/[\u3040-\u30ff\uac00-\ud7af]/.test(text))return "jpkr";
+    if(/[\u4e00-\u9fff]/.test(text))return "cjk";
+    if(/[a-zA-Z]/.test(text))return "latin";
+    return "other";
+  }
+  function extractTrackYear(track){
+    const raw=String(track?.year??track?.date??"").trim();
+    const match=raw.match(/\b(19\d{2}|20\d{2})\b/)||raw.match(/^(19\d{2}|20\d{2})/);
+    if(!match)return null;
+    const year=Number(match[1]);
+    return year>=1920&&year<=2035?year:null;
+  }
+  function genreArousalPrior(genre){
+    const resolved=GP.genreRelations?.resolve(genre)?.id;
+    if(resolved&&Number.isFinite(FLOW_GENRE_AROUSAL[resolved]))return FLOW_GENRE_AROUSAL[resolved];
+    return null;
+  }
+  function trackVibeProfile(track){
+    if(!track)return null;
+    const mfccObj=track.mfcc&&typeof track.mfcc==="object"&&!Array.isArray(track.mfcc)?track.mfcc:null;
+    const rawEnergy=finiteNumber(track.energy);
+    const energy=Number.isFinite(rawEnergy)?clamp(rawEnergy>1?rawEnergy/100:rawEnergy,0,1):null;
+    const fluxRaw=finiteNumber(mfccObj?.spectralFlux);
+    const flux=Number.isFinite(fluxRaw)?clamp(fluxRaw/.75,0,1):null;
+    const loudRaw=finiteNumber(track.loudnessDb??track.energyDb);
+    const loudness=Number.isFinite(loudRaw)?clamp((loudRaw+42)/34,0,1):null;
+    const dynRaw=finiteNumber(mfccObj?.dynamicRangeDb);
+    const compression=Number.isFinite(dynRaw)?clamp(1-dynRaw/8,0,1):null;
+    const moodArousal=FLOW_MOOD_AROUSAL[String(track.mood||"").toLowerCase()]??null;
+    let arousalSum=0,arousalW=0;
+    if(energy!==null){arousalSum+=energy*.46;arousalW+=.46;}
+    if(flux!==null){arousalSum+=flux*.24;arousalW+=.24;}
+    if(loudness!==null){arousalSum+=loudness*.14;arousalW+=.14;}
+    if(compression!==null){arousalSum+=compression*.16;arousalW+=.16;}
+    if(moodArousal!==null){const mw=arousalW>0?.14:.55;arousalSum+=moodArousal*mw;arousalW+=mw;}
+    const tagGenre=track.genre||"";
+    const inferredGenre=track.inferredGenre||null;
+    const genre=tagGenre||inferredGenre||"Unknown";
+    const prior=genreArousalPrior(tagGenre)||genreArousalPrior(inferredGenre);
+    let arousal,arousalConf;
+    if(arousalW>0){
+      arousal=arousalSum/arousalW;
+      arousalConf=clamp(.45+arousalW*.55,0,1);
+    }else if(prior!==null){
+      arousal=prior;arousalConf=.42;
+    }else{
+      arousal=.50;arousalConf=.15;
+    }
+    const bpm=finiteNumber(track.bpm);
+    const logBpm=Number.isFinite(bpm)&&bpm>0?Math.log2(clamp(bpm,45,220)):null;
+    const rawBpmConf=finiteNumber(track.bpmConfidence);
+    const tempoConf=logBpm!==null?(Number.isFinite(rawBpmConf)?clamp(rawBpmConf/100,.25,1):.72):0;
+    return {
+      id:neuralTrackId(track),
+      artistKey:neuralArtistKey(track),
+      arousal,arousalConf,logBpm,tempoConf,
+      mfcc:cleanMfcc(track),
+      centroid:finiteNumber(mfccObj?.spectralCentroid),
+      bass:finiteNumber(mfccObj?.bassRatio),
+      mid:finiteNumber(mfccObj?.midRatio),
+      high:finiteNumber(mfccObj?.highRatio),
+      genre,inferredGenre,genreSecondary:track.genreSecondary||null,
+      resolvedGenreId:GP.genreRelations?.resolve(genre)?.id||null,
+      resolvedInferredId:inferredGenre?(GP.genreRelations?.resolve(inferredGenre)?.id||null):null,
+      lang:detectTrackLanguage(track),
+      year:extractTrackYear(track)
+    };
+  }
+  function getLibraryVibeContext(){
+    const len=playlist.length;
+    let analyzed=0;
+    for(let i=0;i<len;i++){const t=playlist[i];if(t&&Number.isFinite(Number(t.energy)))analyzed++;}
+    const firstId=len?neuralTrackId(playlist[0]):"",midId=len>2?neuralTrackId(playlist[len>>1]):"",lastId=len>1?neuralTrackId(playlist[len-1]):"";
+    const signature=`${len}|${analyzed}|${firstId}|${midId}|${lastId}`;
+    if(flowLibraryCache.signature===signature&&flowLibraryCache.ctx)return flowLibraryCache.ctx;
+    const vibes=new Array(len);
+    const artistCounts=new Map();
+    const byId=new Map();
+    const arousals=[];
+    const genreAgg=new Map();
+    let sum=0,sumSq=0,wSum=0;
+    for(let i=0;i<len;i++){
+      const t=playlist[i],v=trackVibeProfile(t);
+      vibes[i]=v;
+      if(!v)continue;
+      byId.set(v.id,t);
+      arousals.push(v.arousal);
+      artistCounts.set(v.artistKey,(artistCounts.get(v.artistKey)||0)+1);
+      sum+=v.arousal*v.arousalConf;sumSq+=v.arousal*v.arousal*v.arousalConf;wSum+=v.arousalConf;
+      const gid=v.resolvedGenreId||v.resolvedInferredId;
+      if(gid){
+        const entry=genreAgg.get(gid)||{count:0,arousalSum:0};
+        entry.count++;entry.arousalSum+=v.arousal;
+        genreAgg.set(gid,entry);
+      }
+    }
+    arousals.sort((a,b)=>a-b);
+    const qAt=q=>arousals.length?arousals[Math.min(arousals.length-1,Math.max(0,Math.floor(q*(arousals.length-1))))]:.5;
+    const genreCenters=[...genreAgg.entries()].map(([id,g])=>({id,count:g.count,meanArousal:g.arousalSum/g.count}));
+    const mean=wSum>0?sum/wSum:.5;
+    const variance=wSum>0?Math.max(0,sumSq/wSum-mean*mean):.04;
+    const arousalStd=Math.max(.14,Math.sqrt(variance));
+    const ctx={vibes,artistCounts,byId,arousalMean:mean,arousalStd,arousalLow:qAt(.15),arousalMid:qAt(.50),arousalHigh:qAt(.85),genreCenters,uniqueArtists:artistCounts.size};
+    flowLibraryCache={signature,ctx};
+    return ctx;
+  }
+  function blendMfccVectors(prev,next,alpha){
+    if(!next?.length)return prev||[];
+    if(!prev?.length)return next.slice();
+    const out=[];for(let i=0;i<Math.min(prev.length,next.length);i++)out.push(prev[i]*(1-alpha)+next[i]*alpha);
+    return out;
+  }
+  function blendNullable(prev,next,alpha){
+    if(!Number.isFinite(next))return Number.isFinite(prev)?prev:null;
+    if(!Number.isFinite(prev))return next;
+    return prev*(1-alpha)+next*alpha;
+  }
+  function effectiveGenreSimilarity(a,b){
+    if(!a||!b)return 0;
+    const aResolved=a.resolvedGenreId!==undefined?a.resolvedGenreId:(GP.genreRelations?.resolve(a.genre)?.id||null);
+    const bResolved=b.resolvedGenreId!==undefined?b.resolvedGenreId:(GP.genreRelations?.resolve(b.genre)?.id||null);
+    const tagSim=aResolved&&bResolved?(aResolved===bResolved?1:genreSimilarity(aResolved,bResolved)):genreSimilarity(a.genre,b.genre);
+    const tagMissing=!aResolved||!bResolved;
+    const aContradicts=a.inferredGenre&&aResolved==="dance pop"&&a.arousalConf>=.5&&a.arousal<.42;
+    const bContradicts=b.inferredGenre&&bResolved==="dance pop"&&b.arousalConf>=.5&&b.arousal<.42;
+    if((tagMissing||aContradicts||bContradicts)&&(a.inferredGenre||b.inferredGenre)){
+      const aInf=a.resolvedInferredId||aResolved||a.inferredGenre||a.genre;
+      const bInf=b.resolvedInferredId||bResolved||b.inferredGenre||b.genre;
+      const infSim=aInf===bInf?1:genreSimilarity(aInf,bInf);
+      return tagMissing?infSim:tagSim*.45+infSim*.55;
+    }
+    return tagSim;
+  }
+  function spectralBalanceSimilarity(a,b){
+    let sum=0,count=0;
+    if(Number.isFinite(a.centroid)&&Number.isFinite(b.centroid)){sum+=Math.exp(-Math.abs(a.centroid-b.centroid)/.18);count++;}
+    if(Number.isFinite(a.bass)&&Number.isFinite(b.bass)){sum+=Math.exp(-Math.abs(a.bass-b.bass)/.22);count++;}
+    if(Number.isFinite(a.mid)&&Number.isFinite(b.mid)){sum+=Math.exp(-Math.abs(a.mid-b.mid)/.22);count++;}
+    if(Number.isFinite(a.high)&&Number.isFinite(b.high)){sum+=Math.exp(-Math.abs(a.high-b.high)/.20);count++;}
+    return count?sum/count:null;
+  }
+  function trackTransitionMetrics(fromVibe,toVibe,ctx,sigmaArousal=.85,sigmaTempo=.32){
+    if(!fromVibe||!toVibe)return {flowSim:.5,whiplash:0,dArousal:0,dTempo:0,langSwitch:0,genreSim:.5};
+    const arousalWeight=Math.sqrt(fromVibe.arousalConf*toVibe.arousalConf);
+    const dArousal=(Math.abs(fromVibe.arousal-toVibe.arousal)/ctx.arousalStd)*arousalWeight;
+    let dTempo=0,tempoWeight=0;
+    if(Number.isFinite(fromVibe.logBpm)&&Number.isFinite(toVibe.logBpm)){
+      tempoWeight=Math.sqrt(fromVibe.tempoConf*toVibe.tempoConf);
+      const rawDiff=Math.abs(fromVibe.logBpm-toVibe.logBpm);
+      const octaveDiff=dArousal<.75?Math.min(rawDiff,Math.abs(rawDiff-1)):rawDiff;
+      dTempo=octaveDiff*tempoWeight;
+    }
+    const arousalMatch=Math.exp(-.5*Math.pow(dArousal/Math.max(.35,sigmaArousal),2));
+    const tempoMatch=tempoWeight>0?Math.exp(-.5*Math.pow(dTempo/Math.max(.18,sigmaTempo),2)):null;
+    const mfccSim=fromVibe.mfcc?.length&&toVibe.mfcc?.length?mfccSimilarity(fromVibe.mfcc,toVibe.mfcc):null;
+    const specSim=spectralBalanceSimilarity(fromVibe,toVibe);
+    const timbreSim=mfccSim!==null&&specSim!==null?(mfccSim*.65+specSim*.35):(mfccSim??specSim);
+    const genreSim=effectiveGenreSimilarity(fromVibe,toVibe);
+    const eraSim=Number.isFinite(fromVibe.year)&&Number.isFinite(toVibe.year)?Math.exp(-Math.abs(fromVibe.year-toVibe.year)/14):null;
+    const langSwitch=fromVibe.lang!=="other"&&toVibe.lang!=="other"&&fromVibe.lang!==toVibe.lang?1:0;
+    let flowSum=arousalMatch*.38+genreSim*.20,flowW=.58;
+    if(tempoMatch!==null){flowSum+=tempoMatch*.16;flowW+=.16;}
+    if(timbreSim!==null){flowSum+=timbreSim*.20;flowW+=.20;}
+    if(eraSim!==null){flowSum+=eraSim*.06;flowW+=.06;}
+    const flowSim=clamp(flowSum/flowW,0,1);
+    const excessArousal=Math.max(0,dArousal-.65);
+    const excessTempo=Math.max(0,dTempo-.22);
+    const baseWhiplash=1.45*excessArousal*excessArousal+2.10*excessTempo*excessTempo;
+    const genreCliff=genreSim<.34&&dArousal>.85?.45:0;
+    const whiplash=Math.min(5.5,baseWhiplash+genreCliff);
+    return {flowSim,whiplash,dArousal,dTempo,langSwitch,genreSim};
+  }
+  function createFlowArc(fromVibe,ctx,previousTargetGenreId=null){
+    const startArousal=fromVibe.arousal;
+    const startGenreId=fromVibe.resolvedGenreId||fromVibe.resolvedInferredId||null;
+    const goUp=startArousal<=ctx.arousalMid;
+    const targetArousal=goUp?Math.max(ctx.arousalHigh,Math.min(.92,startArousal+.36)):Math.min(ctx.arousalLow,Math.max(.18,startArousal-.36));
+    const pool=ctx.genreCenters.filter(g=>g.id!==startGenreId&&g.id!==previousTargetGenreId&&g.count>=4);
+    const candidates=pool.length?pool:ctx.genreCenters.filter(g=>g.id!==startGenreId);
+    let targetGenreId=null;
+    if(candidates.length){
+      const weights=candidates.map(g=>{
+        const prox=Math.exp(-Math.abs(g.meanArousal-targetArousal)/.22);
+        const contrast=1-(startGenreId?genreSimilarity(startGenreId,g.id):0);
+        return Math.max(.05,prox*(.4+contrast)*Math.sqrt(g.count));
+      });
+      targetGenreId=weightedRandom(candidates,weights).id;
+    }
+    return {step:0,span:FLOW_ARC_SPAN,startArousal,targetArousal,startGenreId,targetGenreId};
+  }
+  function anchorFlowSession(track,reason="manual"){
+    const vibe=trackVibeProfile(track);if(!vibe)return;
+    const ctx=getLibraryVibeContext();
+    if(reason==="manual"||!flowSession.anchor){
+      flowSession.anchor={...vibe,mfcc:vibe.mfcc.slice()};
+      flowSession.pocketStreak=0;
+      flowSession.skipStreak=0;
+      flowSession.arc=createFlowArc(vibe,ctx);
+      flowSession.temperature=.48;
+      flowSession.lastAnchorId=vibe.id;
+      return;
+    }
+    const step=trackTransitionMetrics(flowSession.anchor,vibe,ctx);
+    const alpha=.60;
+    flowSession.anchor={
+      id:vibe.id,
+      artistKey:vibe.artistKey,
+      arousal:flowSession.anchor.arousal*(1-alpha)+vibe.arousal*alpha,
+      arousalConf:Math.max(flowSession.anchor.arousalConf,vibe.arousalConf),
+      logBpm:blendNullable(flowSession.anchor.logBpm,vibe.logBpm,alpha),
+      tempoConf:Math.max(flowSession.anchor.tempoConf*.5,vibe.tempoConf),
+      mfcc:blendMfccVectors(flowSession.anchor.mfcc,vibe.mfcc,alpha),
+      centroid:blendNullable(flowSession.anchor.centroid,vibe.centroid,alpha),
+      bass:blendNullable(flowSession.anchor.bass,vibe.bass,alpha),
+      mid:blendNullable(flowSession.anchor.mid,vibe.mid,alpha),
+      high:blendNullable(flowSession.anchor.high,vibe.high,alpha),
+      genre:vibe.genre,
+      inferredGenre:vibe.inferredGenre,
+      genreSecondary:vibe.genreSecondary,
+      resolvedGenreId:vibe.resolvedGenreId,
+      resolvedInferredId:vibe.resolvedInferredId,
+      lang:vibe.lang,
+      year:blendNullable(flowSession.anchor.year,vibe.year,alpha)
+    };
+    flowSession.skipStreak=0;
+    if(!flowSession.arc)flowSession.arc=createFlowArc(vibe,ctx);
+    else{
+      flowSession.arc.step++;
+      if(flowSession.arc.step>=flowSession.arc.span){
+        flowSession.arc=createFlowArc(vibe,ctx,flowSession.arc.targetGenreId);
+      }
+    }
+    flowSession.pocketStreak=step.dArousal<.95?Math.min(12,flowSession.pocketStreak+1):1;
+    flowSession.temperature=clamp(.50+Math.max(0,flowSession.pocketStreak-3)*.05,.48,.76);
+    flowSession.lastAnchorId=vibe.id;
+  }
+  function updateFlowSession(type,track,context={}){
+    if(!track)return;
+    if(type==="manual_select"||type==="search_select"||type==="replay"){
+      anchorFlowSession(track,"manual");
+      return;
+    }
+    if(type==="complete"){
+      anchorFlowSession(track,"complete");
+      return;
+    }
+    if(type==="skip"){
+      const ratio=clamp(finiteNumber(context.progressRatio,0),0,1);
+      if(ratio<.30){
+        const vibe=trackVibeProfile(track);
+        if(vibe){
+          flowSession.repulsions.push({vibe,strength:ratio<.08?1.0:.65,timestamp:Date.now()});
+          if(flowSession.repulsions.length>4)flowSession.repulsions.shift();
+        }
+        if(flowSession.arc)flowSession.arc.step=Math.min(flowSession.arc.span-1,flowSession.arc.step+2);
+        flowSession.skipStreak=Math.min(6,flowSession.skipStreak+1);
+        flowSession.temperature=clamp(flowSession.temperature+.16,.54,1.10);
+      }
+    }
   }
   function trackFeatureSnapshot(track){
     if(!track)return null;
@@ -6193,12 +6512,13 @@ window.GPModules.register = function register(name,factory){
   async function recordBehaviorEvent(type,track=null,context={}){
     const features=trackFeatureSnapshot(track);
     const event={id:`${Date.now()}-${Math.random().toString(36).slice(2,10)}`,type,timestamp:Date.now(),sessionId:neuralSessionId,spectrumId:features?.spectrumId||null,features,context:{...context},signal:behaviorSignal(type,context)};
-    try{await GPDatabase.addBehaviorEvent(event);}catch(error){console.warn("Behavior event persistence failed",error);}
     if(event.signal&&features){
       sessionPreference.signals.push({timestamp:event.timestamp,signal:event.signal,features});
       if(sessionPreference.signals.length>80)sessionPreference.signals.splice(0,sessionPreference.signals.length-80);
       if(type==="complete"&&context.selectionSource==="shuffle")sessionPreference.exploration[features.genre]=(sessionPreference.exploration[features.genre]||0)+1;
+      updateFlowSession(type,track,context);
     }
+    try{await GPDatabase.addBehaviorEvent(event);}catch(error){console.warn("Behavior event persistence failed",error);}
     if(event.signal) scheduleUserModelRefresh();return event;
   }
   function mapAdd(map,key,value){if(!key)return;map[key]=(map[key]||0)+value;}
@@ -6280,33 +6600,141 @@ window.GPModules.register = function register(name,factory){
     const session=currentSessionScore(features),last=model.lastPlayed?.[features.spectrumId]||0,ageHours=(Date.now()-last)/3600000;
     const freshness=last?clamp((ageHours-8)/72,-1,.7):.7;
     const recent=sessionPreference.recentTrackIds.slice(-5).map(id=>playlist.find(t=>neuralTrackId(t)===id)).filter(Boolean);
-    const diversity=recent.reduce((penalty,t)=>penalty+(t.artist===features.artist ? .15 : 0)+genreSimilarity(t.genre,features.genre)*.08,0);
+    const diversity=recent.reduce((penalty,t)=>penalty+(t.artist===features.artist ? .15 : 0)+genreSimilarity(t.genre||t.inferredGenre,features.genre)*.08,0);
     const exploration=model.trackEvidence?.[features.spectrumId]?.support?0:.12;
     const raw=longTerm+acoustic*.12+bpmMatch*.08+energyMatch*.07+time*.12+session*.34+freshness*.20+exploration-diversity;
     return{score:clamp(Math.exp(raw),.35,3.4),parts:{longTerm,acoustic,bpmMatch,energyMatch,time,session,freshness,diversity,exploration}};
   }
   function uniformPick(candidates){return candidates[Math.floor(Math.random()*candidates.length)];}
   function weightedRandom(candidates,weights){const total=weights.reduce((a,b)=>a+b,0);if(!(total>0))return uniformPick(candidates);let r=Math.random()*total;for(let i=0;i<candidates.length;i++){r-=weights[i];if(r<=0)return candidates[i];}return uniformPick(candidates);}
-  function recentRecommendationIdSet({includeLastMix=false}={}){
-    const limit=Math.min(16,Math.max(6,Math.ceil(playlist.length*.04))),ids=sessionPreference.recentTrackIds.slice(-limit);
+  function recentRecommendationIdSet({includeLastMix=false,poolSize=playlist.length}={}){
+    const baseLimit=Math.min(45,Math.max(12,Math.ceil(poolSize*.08)));
+    const limit=poolSize>1?Math.min(baseLimit,Math.max(1,poolSize-2)):baseLimit;
+    const ids=sessionPreference.recentTrackIds.slice(-limit);
     shuffleTimeline.slice(Math.max(0,shuffleTimelineCursor-limit+1),shuffleTimelineCursor+1).forEach(index=>{if(playlist[index])ids.push(neuralTrackId(playlist[index]));});
     if(includeLastMix&&Array.isArray(lastMix))lastMix.forEach(index=>{if(playlist[index])ids.push(neuralTrackId(playlist[index]));});
     return new Set(ids.filter(Boolean));
   }
-  function recentRecommendationArtistSet(limit=2){
+  function recentRecommendationArtistSet(limit=2,byId=null){
     const ids=sessionPreference.recentTrackIds.slice(-limit),artists=new Set();
     shuffleTimeline.slice(Math.max(0,shuffleTimelineCursor-limit+1),shuffleTimelineCursor+1).forEach(index=>{if(playlist[index])ids.push(neuralTrackId(playlist[index]));});
-    ids.map(id=>playlist.find(track=>neuralTrackId(track)===id)).filter(Boolean).forEach(track=>artists.add(neuralArtistKey(track)));
+    const lookup=byId||getLibraryVibeContext().byId;
+    ids.forEach(id=>{const track=lookup.get(id);if(track)artists.add(neuralArtistKey(track));});
     return artists;
   }
+  function continuousDnaUtility(track,vibe){
+    const model=neuralModel;
+    if(!model||!model.preference)return {dna:0,freshness:0};
+    const p=model.preference,id=vibe.id;
+    const confidence=clamp(finiteNumber(model.confidence,0),0,1);
+    const blend=clamp(confidence/NEURAL_MIN_CONFIDENCE,0,1)*(model.mature?1:.55);
+    const last=model.lastPlayed?.[id]||0,ageHours=(Date.now()-last)/3600000;
+    const freshness=last?clamp((ageHours-8)/72,-1,.7):.7;
+    if(!(blend>0))return {dna:0,freshness};
+    const longTerm=normalizedMapScore(p.artist,track.artist||"")*.30+normalizedMapScore(p.album,track.album||"")*.13+genrePreferenceScore(p.genre,vibe.genre)*.25;
+    const slot=listeningPeriodForHour(new Date().getHours());
+    const time=genrePreferenceScore(p.timeGenre?.[slot],vibe.genre)*confidence;
+    const exploration=model.trackEvidence?.[id]?.support?0:.12;
+    return {dna:blend*(longTerm+time*.14+exploration),freshness};
+  }
+  function flowRepulsionPenalty(candidateVibe,ctx,now){
+    if(!flowSession.repulsions.length)return 0;
+    let penalty=0;
+    for(let i=flowSession.repulsions.length-1;i>=0;i--){
+      const item=flowSession.repulsions[i],age=now-item.timestamp,decay=Math.exp(-age/(15*60000));
+      if(decay<.05){flowSession.repulsions.splice(i,1);continue;}
+      const sim=trackTransitionMetrics(item.vibe,candidateVibe,ctx,.75,.28).flowSim;
+      if(sim>.55)penalty+=item.strength*decay*(sim-.55)*2.4;
+    }
+    return Math.min(2.6,penalty);
+  }
   function weightedPickIndex(excludeIdx,pool){
-    let candidates=(pool||playlist.map((_,i)=>i)).filter(i=>i!==excludeIdx);if(!candidates.length)return excludeIdx;
-    const recent=recentRecommendationIdSet(),fresh=candidates.filter(index=>!recent.has(neuralTrackId(playlist[index])));
+    const rawPool=(pool||playlist.map((_,i)=>i)).filter(i=>Number.isInteger(i)&&i>=0&&i<playlist.length);
+    let candidates=rawPool.filter(i=>i!==excludeIdx);
+    if(!candidates.length)return excludeIdx;
+    if(candidates.length===1)return candidates[0];
+    const ctx=getLibraryVibeContext();
+    const recent=recentRecommendationIdSet({poolSize:rawPool.length});
+    const fresh=candidates.filter(index=>!recent.has(neuralTrackId(playlist[index])));
     if(fresh.length)candidates=fresh;
-    const alternateArtists=candidates.filter(index=>!recentRecommendationArtistSet().has(neuralArtistKey(playlist[index])));
+    const artistCooldown=Math.min(4,Math.max(2,Math.floor(ctx.uniqueArtists/15)));
+    const recentArtists=recentRecommendationArtistSet(artistCooldown,ctx.byId);
+    const alternateArtists=candidates.filter(index=>!recentArtists.has(neuralArtistKey(playlist[index])));
     if(alternateArtists.length)candidates=alternateArtists;
-    if(!neuralModel?.mature)return uniformPick(candidates);
-    return weightedRandom(candidates,candidates.map(i=>recommendationScore(playlist[i],{surface:"shuffle"}).score));
+    if(candidates.length===1)return candidates[0];
+    const prevVibe=excludeIdx>=0&&excludeIdx<playlist.length?(ctx.vibes[excludeIdx]||trackVibeProfile(playlist[excludeIdx])):null;
+    const anchorVibe=flowSession.anchor||prevVibe;
+    if(!prevVibe&&!anchorVibe)return uniformPick(candidates);
+    const now=Date.now();
+    const driftBoost=Math.min(.95,Math.max(0,flowSession.pocketStreak-2)*.22)+Math.min(.70,flowSession.skipStreak*.28);
+    const sigmaArousal=.85+driftBoost,sigmaTempo=.32+driftBoost*.28;
+    if(!flowSession.arc&&(prevVibe||anchorVibe))flowSession.arc=createFlowArc(prevVibe||anchorVibe,ctx);
+    const arc=flowSession.arc;
+    const arcProgress=arc?clamp(arc.step/Math.max(1,arc.span),0,1):0;
+    const arcEase=.5-.5*Math.cos(Math.PI*arcProgress);
+    const arcTargetArousal=arc?(arc.startArousal+(arc.targetArousal-arc.startArousal)*arcEase):(anchorVibe?.arousal??.5);
+    const arcPull=arc?(.40+.95*Math.sin(Math.PI*Math.min(1,arcProgress*.90+.05))):0;
+    const arcStartStub=arc?.startGenreId?{genre:arc.startGenreId,resolvedGenreId:arc.startGenreId}:null;
+    const arcTargetStub=arc?.targetGenreId?{genre:arc.targetGenreId,resolvedGenreId:arc.targetGenreId}:null;
+    const scored=new Array(candidates.length);
+    for(let i=0;i<candidates.length;i++){
+      const idx=candidates[i],track=playlist[idx],vibe=ctx.vibes[idx]||trackVibeProfile(track);
+      const fromPrev=prevVibe?trackTransitionMetrics(prevVibe,vibe,ctx,sigmaArousal,sigmaTempo):null;
+      const fromAnchor=anchorVibe?trackTransitionMetrics(anchorVibe,vibe,ctx,sigmaArousal,sigmaTempo):fromPrev;
+      const flowSim=fromPrev&&fromAnchor?(fromPrev.flowSim*.58+fromAnchor.flowSim*.42):(fromAnchor?.flowSim??.5);
+      const whiplash=fromPrev?fromPrev.whiplash:(fromAnchor?.whiplash??0);
+      let arcUtility=0;
+      if(arc){
+        const arcArousalMatch=Math.exp(-.5*Math.pow((vibe.arousal-arcTargetArousal)/Math.max(.12,ctx.arousalStd*.85),2));
+        const startGSim=arcStartStub?effectiveGenreSimilarity(arcStartStub,vibe):.5;
+        const targetGSim=arcTargetStub?effectiveGenreSimilarity(arcTargetStub,vibe):.5;
+        const arcGenreMatch=(1-arcEase)*startGSim+arcEase*targetGSim;
+        arcUtility=(arcArousalMatch*.65+arcGenreMatch*.35)*arcPull;
+      }
+      const {dna,freshness}=continuousDnaUtility(track,vibe);
+      const repulsion=flowRepulsionPenalty(vibe,ctx,now);
+      const artistCount=ctx.artistCounts.get(vibe.artistKey)||1;
+      const catalogFairness=-.07*Math.log(Math.max(1,artistCount));
+      const sessionPlays=flowSession.sessionPlayCounts.get(vibe.id)||0;
+      const repeatBagPenalty=sessionPlays*.85;
+      const utility=flowSim*2.05+arcUtility+dna*.95+freshness*.28+catalogFairness-whiplash-repulsion-repeatBagPenalty;
+      scored[i]={index:idx,vibe,utility};
+    }
+    scored.sort((a,b)=>b.utility-a.utility);
+    const lookK=Math.min(16,scored.length),peerM=Math.min(20,scored.length);
+    if(lookK>=3){
+      for(let i=0;i<lookK;i++){
+        const a=scored[i];let bestFollow=0;
+        for(let j=0;j<peerM;j++){
+          if(i===j)continue;
+          const b=scored[j];
+          if(b.vibe.artistKey===a.vibe.artistKey)continue;
+          const step=trackTransitionMetrics(a.vibe,b.vibe,ctx,sigmaArousal,sigmaTempo);
+          const q=step.flowSim-step.whiplash*.35;
+          if(q>bestFollow)bestFollow=q;
+        }
+        a.utility+=bestFollow*.22;
+      }
+      scored.sort((a,b)=>b.utility-a.utility);
+    }
+    const tau=clamp(flowSession.temperature,.44,1.15);
+    const maxU=scored[0].utility;
+    const weights=new Array(scored.length);
+    let totalW=0;
+    for(let i=0;i<scored.length;i++){
+      const w=Math.exp(clamp((scored[i].utility-maxU)/tau,-18,0));
+      weights[i]=w;totalW+=w;
+    }
+    if(!(totalW>0))return uniformPick(candidates);
+    const topP=clamp(.75+flowSession.skipStreak*.04,.72,.90);
+    const minNucleus=Math.min(5,scored.length);
+    let cum=0,cutoff=scored.length;
+    for(let i=0;i<scored.length;i++){
+      cum+=weights[i]/totalW;
+      if(i+1>=minNucleus&&cum>=topP){cutoff=i+1;break;}
+    }
+    const nucleus=scored.slice(0,cutoff),nucleusWeights=weights.slice(0,cutoff);
+    return weightedRandom(nucleus,nucleusWeights).index;
   }
   function dailyGenreTokens(features){
     return [features?.genre,features?.genreSecondary].filter(Boolean).flatMap(value=>String(value).toLowerCase().split(/[\/,;&+|]+/)).map(value=>GP.genreRelations?.resolve(value)?.id||value.trim()).filter(value=>value&&value!=="unknown"&&value!=="mixed");
@@ -6377,7 +6805,8 @@ window.GPModules.register = function register(name,factory){
   }
   function resetBehaviorMediaClock(){behaviorRuntime.lastWallAt=performance.now();behaviorRuntime.lastMediaAt=finiteNumber(audio.currentTime,0);}
   function beginBehaviorTrack(track,source="automatic"){
-    behaviorRuntime={trackId:neuralTrackId(track),startedAt:Date.now(),lastWallAt:performance.now(),lastMediaAt:finiteNumber(audio.currentTime,0),listened:0,checkpoint:0,source,playCounted:false};sessionPreference.recentTrackIds.push(behaviorRuntime.trackId);if(sessionPreference.recentTrackIds.length>20)sessionPreference.recentTrackIds.shift();pendingSelectionSource="automatic";
+    const id=neuralTrackId(track);
+    behaviorRuntime={trackId:id,startedAt:Date.now(),lastWallAt:performance.now(),lastMediaAt:finiteNumber(audio.currentTime,0),listened:0,checkpoint:0,source,playCounted:false};sessionPreference.recentTrackIds.push(id);if(sessionPreference.recentTrackIds.length>48)sessionPreference.recentTrackIds.shift();flowSession.sessionPlayCounts.set(id,(flowSession.sessionPlayCounts.get(id)||0)+1);if(!flowSession.anchor&&track)anchorFlowSession(track,"manual");pendingSelectionSource="automatic";
   }
   function emitListeningCheckpoint(reason="periodic"){
     settleBehaviorProgress();const t=playlist[currentIndex];if(!t)return;const delta=behaviorRuntime.listened-behaviorRuntime.checkpoint;if(delta<8&&reason==="periodic")return;if(delta>0){behaviorRuntime.checkpoint=behaviorRuntime.listened;recordBehaviorEvent("listen_duration",t,{actualPlaybackSeconds:delta,totalActualPlaybackSeconds:behaviorRuntime.listened,reason,selectionSource:behaviorRuntime.source});}
@@ -8026,6 +8455,19 @@ window.GPModules.register = function register(name,factory){
       updatePlayIcon(); updateArtDisplay(); updateAmbient();
     } else if(idx < currentIndex){ currentIndex--; }
     if(overrideQueue){ overrideQueue = overrideQueue.filter(i => i !== idx).map(i => i > idx ? i-1 : i); if(!overrideQueue.length) overrideQueue = null; }
+    if(Array.isArray(shuffleTimeline)&&shuffleTimeline.length){
+      let nextCursor=-1;
+      const remapped=[];
+      for(let i=0;i<shuffleTimeline.length;i++){
+        const entry=shuffleTimeline[i];
+        if(entry===idx)continue;
+        remapped.push(entry>idx?entry-1:entry);
+        if(i<=shuffleTimelineCursor)nextCursor=remapped.length-1;
+      }
+      shuffleTimeline=remapped;
+      shuffleTimelineCursor=nextCursor;
+      shuffleHistory=shuffleTimelineCursor>0?shuffleTimeline.slice(0,shuffleTimelineCursor):[];
+    }
     for(let i=playQueue.length-1;i>=0;i--){ if(playQueue[i] === removedTrack.id) playQueue.splice(i,1); }
     if(playQueue.length===0){manualQueueActive=false;releaseQueuePlaybackContext();}
     const removedKey=playlistTrackKey(removedTrack);
@@ -8803,16 +9245,29 @@ window.GPModules.register = function register(name,factory){
   function releaseImportBackgroundWork(){
     pendingPostImportTracks.length=0;pendingImportHistorySync=false;
   }
-  /* Imports run in the background: no dialog, nothing closed or blocked. The library fills in when the import commits, and
-     a toast says how it went (the start-up load of the remembered music folder says nothing unless it fails). */
+  /* Imports you start (Add Files, Add Folder, drop) show the progress window, as in 7.7.1. The start-up load of the
+     remembered music folder stays quiet in the background and says nothing unless it fails. */
   let importQuiet=false;
   function openImportProgress(total){
     clearTimeout(importCompletionTimer);
     importRunning=true;
+    if(importQuiet)return;
+    closeAllMotionPopovers();
+    rescanModalMode="importRunning";
+    $("#rescanModal").classList.add("is-scanning");
+    $("#rescanModalTitle").textContent=tr("正在导入音乐","Importing Music");
+    $("#rescanModalMessage").textContent=total===null
+      ?tr("正在查找文件夹中的音乐…","Finding music in the folder…")
+      :tr(`正在准备识别 ${total} 首歌曲…`,`Preparing to identify ${total} songs…`);
+    $("#rescanProgress").classList.add("show");$("#rescanProgressFill").style.width="0%";
+    $("#rescanCancelBtn").style.display="none";
+    $("#rescanConfirmBtn").disabled=true;$("#rescanConfirmBtn").textContent=tr("导入中…","Importing…");
+    $("#rescanModal").classList.add("show");
+    startImportSpinner();
   }
   let importProgressFrame=0,importProgressState=null;
   function paintImportProgress(){
-    importProgressFrame=0;const state=importProgressState;if(!state||rescanModalMode!=="importRunning")return;   // no import dialog any more: nothing to paint
+    importProgressFrame=0;const state=importProgressState;if(!state||rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog to paint
     $("#rescanProgressFill").style.width=`${state.safe}%`;
     $("#rescanModalMessage").textContent=state.phase==="identity"
       ?tr(`正在识别歌曲身份 ${state.completed} / ${state.total}…`,`Identifying songs ${state.completed} / ${state.total}…`)
@@ -8824,7 +9279,7 @@ window.GPModules.register = function register(name,factory){
   }
   const yieldImportFrame=()=>yieldToInputPriority();
   function updateImportCommitProgress(percent,phase){
-    if(rescanModalMode!=="importRunning")return;   // no import dialog any more
+    if(rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog
     $("#rescanProgressFill").style.width=`${percent}%`;
     $("#rescanModalMessage").textContent=phase==="render"
       ?tr("正在更新歌单与界面…","Updating library and interface…")
@@ -8842,11 +9297,20 @@ window.GPModules.register = function register(name,factory){
     if(importProgressFrame)cancelAnimationFrame(importProgressFrame);importProgressFrame=0;importProgressState=null;
     importRunning=false;
     const quiet=importQuiet;importQuiet=false;
+    if(!quiet){
+      rescanModalMode=error?"importError":"importDone";
+      stopImportSpinner();
+      $("#rescanModal").classList.remove("is-scanning");
+      $("#rescanProgressFill").style.width="100%";
+      $("#rescanModalTitle").textContent=error?tr("导入未完成","Import Incomplete"):tr("导入完成","Import Complete");
+      $("#rescanModalMessage").textContent=error
+        ?tr("导入过程中出现错误；已经成功加入的歌曲会保留。","An error interrupted the import. Songs already added remain available.")
+        :tr(`已处理 ${stats?.files||0} 首歌曲，缓存命中 ${stats?.cacheHits||0} 首，新增 ${stats?.cacheMisses||0} 首${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}。`,`Processed ${stats?.files||0} songs, restored ${stats?.cacheHits||0} from cache, added ${stats?.cacheMisses||0}${stats?.duplicates?`, and skipped ${stats.duplicates} duplicates`:""}.`);
+      $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=tr("完成","Done");
+      return;   // closing the dialog repositions the queue and releases the background work
+    }
     requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();
-    if(error){showToast(tr("导入未完成：已经成功加入的歌曲会保留","Import incomplete: songs already added remain available"));return;}
-    const added=stats?.cacheMisses||0,restored=stats?.cacheHits||0;
-    if(quiet||!(added+restored))return;
-    showToast(tr(`已加入 ${added+restored} 首歌曲${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}`,`Added ${added+restored} songs${stats?.duplicates?`, skipped ${stats.duplicates} duplicates`:""}`));
+    if(error)showToast(tr("导入未完成：已经成功加入的歌曲会保留","Import incomplete: songs already added remain available"));
   }
   async function settleImportProgress(stats,error=null){
     if(rescanModalMode==="importRunning")$("#rescanProgressFill").style.width="100%";
@@ -8875,8 +9339,8 @@ window.GPModules.register = function register(name,factory){
   async function addFiles(fileList,options={}){   // options.quiet: the start-up load of the music folder, no toast; options.pickTrack:false leaves the choice to the resumed session
     const all = Array.from(fileList);
     const audioFiles = all.filter(f => f.type.startsWith("audio/") || /\.(mp3|wav|m4a|flac|ogg|aac|wma)$/i.test(f.name));
-    if(audioFiles.length === 0) return;
-    if(importRunning||metadataRescanRunning)return;
+    if(audioFiles.length === 0){if(options.prepared)finishImportProgress({files:0});return;}
+    if((importRunning&&!options.prepared)||metadataRescanRunning)return;
     importQuiet=options.quiet===true;
     openImportProgress(audioFiles.length);
 
@@ -8953,10 +9417,107 @@ window.GPModules.register = function register(name,factory){
     pendingPostImportTracks.length=0;pendingImportHistorySync=false;
     await settleImportProgress(stats);
     sweepRetiredArtworkUrls();
+    saveMusicManifestFromPlaylist();
     // 7.3.2 aggressive: the dialog is already closed here; heavy spectrum
     // decoding continues in the background slot and refreshes Daily Mix when
     // done, so large imports no longer block the modal.
     queueSpectrumAnalysis(tracks,{foreground:false});
+  }
+
+  function saveMusicManifestFromPlaylist(){
+    if(!globalThis.glassAPI?.music?.saveManifest)return;
+    const entries={};
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i];
+      if(!track?.file?.gpUrl||!track.contentKey)continue;
+      const key=track.file.webkitRelativePath||track.relativePath||track.name;
+      if(!key)continue;
+      entries[key]={size:Number(track.file.size)||0,lastModified:Number(track.file.lastModified)||0,contentKey:track.contentKey};
+    }
+    Promise.resolve(globalThis.glassAPI.music.get?.()).catch(()=>"").then(folder=>{
+      return globalThis.glassAPI.music.saveManifest({folder:folder||"",entries});
+    }).catch(()=>{});
+  }
+
+  async function hydrateStartupLibrary(fileList,options={}){
+    const all=Array.from(fileList||[]);
+    const audioFiles=all.filter(f=>f.type.startsWith("audio/")||/\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i.test(f.name));
+    if(audioFiles.length===0)return;
+    const [folder,manifest,allCaches,allFeatures]=await Promise.all([
+      Promise.resolve(globalThis.glassAPI?.music?.get?.()).catch(()=>null),
+      Promise.resolve(globalThis.glassAPI?.music?.getManifest?.()).catch(()=>null),
+      GPDatabase.getAllTrackCaches?.().catch(()=>null),
+      GPDatabase.getAllTrackFeatures?.().catch(()=>[])
+    ]);
+    if(!Array.isArray(allCaches)||allCaches.length===0){
+      return addFiles(audioFiles,{quiet:false,pickTrack:options.pickTrack});
+    }
+    const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
+    for(let i=0;i<allCaches.length;i++){
+      const rec=allCaches[i];
+      if(!rec?.contentKey||!rec.metadata)continue;
+      cacheByKey.set(rec.contentKey,rec);
+      if(rec.fileIdentity)cacheByFileId.set(rec.fileIdentity,rec);
+    }
+    if(Array.isArray(allFeatures)){
+      for(let i=0;i<allFeatures.length;i++){
+        const feat=allFeatures[i];
+        if(feat?.contentKey&&feat.schemaVersion===GP_FEATURE_SCHEMA_VERSION&&feat.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION&&feat.spectrumStatus==="complete"){
+          featuresByKey.set(feat.contentKey,feat);
+        }
+      }
+    }
+    const manifestValid=manifest&&typeof manifest.entries==="object"&&(!manifest.folder||!folder||manifest.folder===folder);
+    playlist.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));if(track.contentKey)reservedAudioFingerprints.add(track.contentKey);});
+    const hydratedTracks=[],changedFiles=[];
+    for(let i=0;i<audioFiles.length;i++){
+      const file=audioFiles[i],relKey=file.webkitRelativePath||file.name;
+      let cached=null;
+      if(manifestValid){
+        const entry=manifest.entries[relKey];
+        if(entry?.contentKey&&Number(entry.size)===Number(file.size)&&Number(entry.lastModified)===Number(file.lastModified||0)){
+          cached=cacheByKey.get(entry.contentKey)||null;
+        }
+      }
+      if(!cached){
+        const byId=cacheByFileId.get(fileCacheIdentity(file));
+        if(byId&&byId.fileName===file.name&&Number(byId.fileSize)===Number(file.size)&&Number(byId.fileLastModified)===Number(file.lastModified||0)){
+          cached=byId;
+        }
+      }
+      if(!cached?.metadata){changedFiles.push(file);continue;}
+      const contentKey=cached.contentKey;
+      const track=trackFromCache(file,contentKey,file.gpUrl||URL.createObjectURL(file),cached,cached.recognition);
+      applyPersistentTrackSnapshot(track,cached);
+      if(!(track.spectrumStatus==="complete"&&track.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION)){
+        const feat=featuresByKey.get(contentKey);
+        if(feat)applySpectrumRecordToTrack(track,feat);
+      }
+      const songKey=songIdentity(track.artist,track.title);
+      if(reservedSongIdentities.has(songKey)||reservedAudioFingerprints.has(contentKey))continue;
+      reservedSongIdentities.add(songKey);reservedAudioFingerprints.add(contentKey);
+      hydratedTracks.push(track);
+    }
+    if(hydratedTracks.length>0){
+      insertImportedTracksInLibrary(hydratedTracks);
+      invalidateHistoryTrackIndex();
+      await renderLibraryIncrementally(searchInputSafe(),32);
+      if(currentIndex===-1&&playlist.length>0&&options.pickTrack!==false&&changedFiles.length===0){
+        const startIndex=playMode==="shuffle"?Math.floor(Math.random()*playlist.length):0;
+        loadTrack(startIndex,false);
+      }
+      await renderMiniQueue({instantPosition:true,incremental:true});
+      syncHistoryMetadataForPlaylist();persistHistoryStoreNow();
+      await refreshUserModel();
+      await finalizeDailyMixForImport();
+      await Promise.all([updateAmbient(),applyAdaptiveAccent()]);
+      if(playlist[currentIndex])updateTrackInfoCard(playlist[currentIndex]);
+      saveMusicManifestFromPlaylist();
+      queueSpectrumAnalysis(hydratedTracks,{foreground:false});
+    }
+    if(changedFiles.length>0){
+      await addFiles(changedFiles,{quiet:false,pickTrack:options.pickTrack&&hydratedTracks.length===0});
+    }
   }
 
   let metadataRescanRunning=false;
@@ -9099,6 +9660,7 @@ window.GPModules.register = function register(name,factory){
     track.sourceKey=songIdentity(artist,title);track.fileSize=file.size;track.fileLastModified=file.lastModified||0;track.mimeType=file.type||"";
     track.relativePath=file.webkitRelativePath||track.relativePath||"";track.format=audioFormatFromName(file.name);track.bitrateKbps=estimateTrackBitrate(file.size,track.duration);
     replaceTrackArtwork(track,coverBlob,thumbBlob);
+    if(playlist[currentIndex]===track&&typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
     const base=previous||createPersistentTrackSnapshot(track,null),spectrumId=track.spectrumId||track.audioEssenceKey||track.contentKey;
     const aliases=Array.from(new Set([...(base.identityLinks?.artistAliases||[]),beforeVersion.metadata.artist,artist].filter(Boolean)));
     const titleAliases=Array.from(new Set([...(base.identityLinks?.titleAliases||[]),beforeVersion.metadata.title,title].filter(Boolean)));
@@ -9137,6 +9699,7 @@ window.GPModules.register = function register(name,factory){
         updateTrackInfoCard(current);updateArtDisplay();updateAmbient();applyAdaptiveAccent();
       }
       sweepRetiredArtworkUrls();
+      saveMusicManifestFromPlaylist();
       stats.durationMs=Math.round(performance.now()-startedAt);GP.performance.lastMetadataRescan=Object.freeze({...stats});return stats;
     }finally{
       metadataRescanRunning=false;
@@ -9167,7 +9730,57 @@ window.GPModules.register = function register(name,factory){
   }
   function reserveTrackDetailWindow(duration=330){trackDetailHoldUntil=Math.max(trackDetailHoldUntil,performance.now()+duration);}
 
+  let lastMediaSessionMetaKey="",lastMediaSessionPositionAt=0;
+  function buildMediaSessionArtwork(track){
+    if(!track)return [];
+    // Prefer the pre-generated 192x192 thumbnail so Windows Control Center (SMTC)
+    // updates instantaneously instead of decoding multi-MB full artwork on every skip.
+    const src=track.thumbUrl||track.coverUrl||"";
+    if(!src)return [];
+    const entry={src};
+    if(track.thumbUrl&&src===track.thumbUrl)entry.sizes="192x192";
+    return [entry];
+  }
+  function syncMediaSessionMetadata(track=playlist[currentIndex]||null,force=false){
+    if(!("mediaSession" in navigator)||typeof MediaMetadata==="undefined"||!track)return;
+    const title=track.title||track.name||"Glass Player",artist=track.artist||"",album=track.album||"";
+    const artwork=buildMediaSessionArtwork(track),artSrc=artwork[0]?.src||"";
+    const key=`${title}\0${artist}\0${album}\0${artSrc}`;
+    if(!force&&key===lastMediaSessionMetaKey&&navigator.mediaSession.metadata)return;
+    lastMediaSessionMetaKey=key;
+    try{navigator.mediaSession.metadata=new MediaMetadata({title,artist,album,artwork});}catch(error){}
+  }
+  function syncMediaSessionPosition(force=false){
+    if(!("mediaSession" in navigator)||typeof navigator.mediaSession.setPositionState!=="function")return;
+    const now=performance.now();
+    if(!force&&now-lastMediaSessionPositionAt<800)return;
+    const track=playlist[currentIndex]||null;
+    const duration=Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:(Number.isFinite(track?.duration)&&track.duration>0?track.duration:0);
+    if(!duration)return;
+    const position=Math.max(0,Math.min(duration,Number.isFinite(audio.currentTime)?audio.currentTime:0));
+    const rate=Number.isFinite(audio.playbackRate)&&audio.playbackRate>0?audio.playbackRate:(playbackRate||1);
+    lastMediaSessionPositionAt=now;
+    try{navigator.mediaSession.setPositionState({duration,playbackRate:rate,position});}catch(error){}
+  }
+  function syncMediaSessionState(playing=isPlaying){
+    const active=Boolean(playing);
+    if("mediaSession" in navigator){try{navigator.mediaSession.playbackState=active?"playing":"paused";}catch(error){}}
+    try{globalThis.glassAPI?.setPlaybackActive?.(active);}catch(error){}
+  }
+  function syncMediaSession(options={}){
+    const track=options.track||playlist[currentIndex]||null,force=Boolean(options.force);
+    const playing=typeof options.playing==="boolean"?options.playing:(isPlaying||wantsPlayback);
+    if(track)syncMediaSessionMetadata(track,force);
+    syncMediaSessionState(playing);
+    syncMediaSessionPosition(force);
+  }
+
   function updateNowPlayingUI(t){
+    // Push Media Session metadata & timeline synchronously (outside rAF) so Windows Control Center
+    // updates with zero lag and stays accurate even while the window is minimized.
+    syncMediaSessionMetadata(t,true);
+    syncMediaSessionPosition(true);
+    if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
     transitionNowPlayingMeta(t.title,t.artist);
     syncNowFormatTag(t);
     seekProgress = 0; drawWaveform();
@@ -9181,9 +9794,6 @@ window.GPModules.register = function register(name,factory){
       if(revision!==trackDetailRevision||currentIndex!==trackIndex)return;
       updateAmbient();if(!importRunning)renderMiniQueue({instantPosition:false});applyAdaptiveAccent();
       updateTrackInfoCard(t);if(soundPanelActive)loadWaveformFor(t);
-      if("mediaSession" in navigator&&typeof MediaMetadata!=="undefined"){
-        try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title||t.name||"Glass Player",artist:t.artist||"",album:t.album||"",artwork:t.coverUrl?[{src:t.coverUrl}]:[]});}catch(error){}
-      }
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP(true);
     };
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -9195,10 +9805,13 @@ window.GPModules.register = function register(name,factory){
   function loadTrack(idx, autoplay){
     if(!Number.isInteger(idx)||idx<0 || idx>=playlist.length) return;
     clearNativeEndPause();
-    const doCrossfade = crossfadeEnabled && currentIndex !== -1 && autoplay !== false && isPlaying;
+    // Keep the MediaSession continuous across natural track-end handoffs too (when isPlaying
+    // briefly dipped on terminal pause while wantsPlayback remained true) by swapping decks
+    // instead of clearing audio.src on the sole active media element.
+    const keepPlayingSession = currentIndex !== -1 && autoplay !== false && (isPlaying || wantsPlayback);
+    const doCrossfade = crossfadeEnabled && keepPlayingSession && isPlaying;
     if(doCrossfade){ crossfadeTo(idx); return; }
-    const doClickSafeSwap=currentIndex!==-1&&autoplay!==false&&isPlaying;
-    if(doClickSafeSwap){crossfadeTo(idx,.024);return;}
+    if(keepPlayingSession){crossfadeTo(idx,.024);return;}
 
     flushHistory();
     if(crossfadeSwapTimer){ clearTimeout(crossfadeSwapTimer); crossfadeSwapTimer=null; }
@@ -9221,6 +9834,7 @@ window.GPModules.register = function register(name,factory){
   function crossfadeTo(idx,durationOverride=null){
     if(!Number.isInteger(idx)||idx<0||idx>=playlist.length)return;
     clearNativeEndPause();
+    if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     ensureAudioCtx();
     flushHistory();
     if(crossfadeSwapTimer){ clearTimeout(crossfadeSwapTimer); crossfadeSwapTimer=null; }
@@ -9275,10 +9889,15 @@ window.GPModules.register = function register(name,factory){
       if(nextIdx!==null){beginQueuedPlayback();pendingSelectionSource="queue";}
       if(overrideQueue){
         if(nextIdx === null){
-          const pos = overrideQueue.indexOf(currentIndex);
-          nextIdx = (pos !== -1 && pos+1 < overrideQueue.length) ? overrideQueue[pos+1] : null;
-          if(nextIdx!==null)pendingSelectionSource="recommendation";
-          if(nextIdx === null) overrideQueue = null;
+          if(playMode === "shuffle" && overrideQueue.length > 1){
+            pendingSelectionSource="shuffle";
+            nextIdx = nextShuffleIndex(currentIndex, overrideQueue);
+          }else{
+            const pos = overrideQueue.indexOf(currentIndex);
+            nextIdx = (pos !== -1 && pos+1 < overrideQueue.length) ? overrideQueue[pos+1] : null;
+            if(nextIdx!==null)pendingSelectionSource="recommendation";
+            if(nextIdx === null) overrideQueue = null;
+          }
         }
       }
       if(nextIdx === null){pendingSelectionSource=playMode === "shuffle"?"shuffle":"sequential";nextIdx = playMode === "shuffle" ? nextShuffleIndex() : (currentIndex+1) % playlist.length;}
@@ -9291,6 +9910,7 @@ window.GPModules.register = function register(name,factory){
     const chosen=playlist[idx],query=searchInputSafe().trim(),source=sourceOverride||(query?"search_select":"manual_select");
     const eventType=sourceOverride==="queue"?"manual_select":sourceOverride?null:source;
     if(chosen&&eventType)recordBehaviorEvent(eventType,chosen,{query:query||null,surface:sourceOverride||"library"});
+    else if(chosen&&typeof anchorFlowSession==="function")anchorFlowSession(chosen,"manual");
     if(chosen)pendingSelectionSource=source;
     if(currentIndex !== -1 && idx !== currentIndex) judgeAndRecordTransition("manual-selection");
     if(playMode === "shuffle" && idx !== currentIndex){
@@ -9305,7 +9925,7 @@ window.GPModules.register = function register(name,factory){
   }
   function setPlaybackVisualState(playing,forceRender=false){
     const next=!!playing,changed=isPlaying!==next;isPlaying=next;
-    if("mediaSession" in navigator){try{navigator.mediaSession.playbackState=next?"playing":"paused";}catch(error){}}
+    if(next||!nativeEndPausePending)syncMediaSessionState(next);
     /* A later native pause event must not restart the 720 ms stop timeline.
        The record and reader are armed exactly once on the real state edge. */
     if(changed){syncDiscRotationTimeline(next);$("#diskReader").classList.toggle("engaged",next&&coverDisplayMode==="rotate");}
@@ -9340,22 +9960,34 @@ window.GPModules.register = function register(name,factory){
   function playAudio(){
     clearNativeEndPause();
     ensureAudioCtx();
+    if(audioCtx?.state === "suspended") audioCtx.resume().catch(()=>{});
     if(playMode!=="repeatOne"&&manualQueueActive&&!playingQueuedTrack&&playQueue.length){
       const queuedIdx=takeNextQueuedIndex();
       if(queuedIdx!==null){beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx,true);return;}
     }
-    if(currentIndex === -1){ if(playlist.length) loadTrack(0,true); return; }
+    if(currentIndex === -1){
+      if(playlist.length){ pendingAutoPlayOnReady=false; loadTrack(0,true); }
+      else pendingAutoPlayOnReady=true;
+      return;
+    }
+    pendingAutoPlayOnReady=false;
+    if(!audio.src && playlist[currentIndex]){
+      audio.src = ensureTrackMediaURL(playlist[currentIndex]);
+    }
     if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     const firstQueueAlignment=firstPlaybackQueueAlignment&&!manualQueueActive;
     if(firstQueueAlignment)positionCurrentQueueRow(false);
     const target=audio,token=++playbackIntentToken;wantsPlayback=true;pendingPlayToken=token;resetBehaviorMediaClock();
+    syncMediaSessionMetadata(playlist[currentIndex]||null,true);
     const desiredVolume=parseFloat($("#vol").value)||0.7,now=audioCtx.currentTime;
     masterGain.gain.cancelScheduledValues(now);masterGain.gain.setValueAtTime(0,now);
     target.play().then(()=>{
       if(pendingPlayToken===token)pendingPlayToken=0;
       if(token!==playbackIntentToken||!wantsPlayback||target!==audio){target.pause();return;}
       const fadeNow=audioCtx.currentTime;masterGain.gain.cancelScheduledValues(fadeNow);masterGain.gain.setValueAtTime(0,fadeNow);masterGain.gain.linearRampToValueAtTime(desiredVolume,fadeNow+.02);
-      setPlaybackVisualState(!target.paused&&!target.ended);
+      const active=!target.paused&&!target.ended;
+      setPlaybackVisualState(active);
+      if(active)syncMediaSession({force:true,playing:true});
       firstPlaybackQueueAlignment=false;
       queueAlignOnNextPlayback=false;
       if(!manualQueueActive&&!firstQueueAlignment)positionCurrentQueueRow(false);
@@ -9369,7 +10001,7 @@ window.GPModules.register = function register(name,factory){
     clearNativeEndPause();
     settleBehaviorProgress();emitListeningCheckpoint("pause");
     flushHistory();
-    playbackIntentToken++;pendingPlayToken=0;wantsPlayback=false;
+    playbackIntentToken++;pendingPlayToken=0;wantsPlayback=false;pendingAutoPlayOnReady=false;
     if(crossfadeSwapTimer){clearTimeout(crossfadeSwapTimer);crossfadeSwapTimer=null;}
     crossfading=false;
     if(audioCtx){
@@ -9385,9 +10017,14 @@ window.GPModules.register = function register(name,factory){
       },24);
     }else decks.forEach(deck=>deck.pause());
     setPlaybackVisualState(false);
+    syncMediaSessionPosition(true);
     if(!manualQueueActive)positionCurrentQueueRow(false);
   }
-  function togglePlay(){ if(audio.ended){playAudio();return;} (wantsPlayback||!audio.paused) ? pauseAudio() : playAudio(); }
+  function togglePlay(){
+    if(audio.ended){playAudio();return;}
+    if(pendingAutoPlayOnReady&&!playlist.length){pendingAutoPlayOnReady=false;return;}
+    (wantsPlayback||(isPlaying&&!audio.paused)) ? pauseAudio() : playAudio();
+  }
   function updatePlayIcon(){
     $("#playIcon").innerHTML = isPlaying ? '<rect x="7" y="5" width="4" height="14" rx="1.4"/><rect x="13" y="5" width="4" height="14" rx="1.4"/>' : '<path d="M9.25 5.7C8.5 5.25 8 5.62 8 6.5v11c0 .88.5 1.25 1.25.8l9.1-5.5c.78-.47.78-1.13 0-1.6z"/>';
     $("#miniEq").classList.toggle("playing", isPlaying);
@@ -9398,10 +10035,14 @@ window.GPModules.register = function register(name,factory){
     if(baseIndex<0)return;
     if(shuffleTimelineCursor<0||shuffleTimeline[shuffleTimelineCursor]!==baseIndex){shuffleTimeline=[baseIndex];shuffleTimelineCursor=0;}
   }
-  function nextShuffleIndex(baseIndex=currentIndex){
+  function nextShuffleIndex(baseIndex=currentIndex,pool=null){
     ensureShuffleTimeline(baseIndex);
-    if(shuffleTimelineCursor>=0&&shuffleTimelineCursor<shuffleTimeline.length-1)return shuffleTimeline[++shuffleTimelineCursor];
-    const next=weightedPickIndex(baseIndex);
+    if(shuffleTimelineCursor>=0&&shuffleTimelineCursor<shuffleTimeline.length-1){
+      const forward=shuffleTimeline[shuffleTimelineCursor+1];
+      if(!Array.isArray(pool)||pool.includes(forward)){shuffleTimelineCursor++;return forward;}
+      shuffleTimeline.length=shuffleTimelineCursor+1;
+    }
+    const next=weightedPickIndex(baseIndex,pool);
     shuffleTimeline.push(next);shuffleTimelineCursor=shuffleTimeline.length-1;
     if(shuffleTimeline.length>21){const removed=shuffleTimeline.length-21;shuffleTimeline.splice(0,removed);shuffleTimelineCursor-=removed;}
     shuffleHistory=shuffleTimeline.slice(0,shuffleTimelineCursor);
@@ -9420,6 +10061,7 @@ window.GPModules.register = function register(name,factory){
     if(queuedIdx !== null){ beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx, true); return; }
     if(resumeAfterQueue())return;
     if(overrideQueue){
+      if(playMode === "shuffle" && overrideQueue.length > 1){ pendingSelectionSource="shuffle";loadTrack(nextShuffleIndex(currentIndex, overrideQueue), true); return; }
       const pos = overrideQueue.indexOf(currentIndex);
       if(pos !== -1 && pos+1 < overrideQueue.length){ pendingSelectionSource="recommendation";loadTrack(overrideQueue[pos+1], true); return; }
       overrideQueue = null;
@@ -9432,15 +10074,15 @@ window.GPModules.register = function register(name,factory){
   function prevTrack(){
     if(playlist.length===0) return;
     reserveAmbientTransitionWindow(340);reserveTrackDetailWindow(330);
-    if(audio.currentTime>3){settleBehaviorProgress();recordBehaviorEvent("replay",playlist[currentIndex],{position:audio.currentTime,duration:audio.duration,selectionSource:behaviorRuntime.source});audio.currentTime=0;resetBehaviorMediaClock();return;}
+    if(audio.currentTime>3){settleBehaviorProgress();recordBehaviorEvent("replay",playlist[currentIndex],{position:audio.currentTime,duration:audio.duration,selectionSource:behaviorRuntime.source});audio.currentTime=0;resetBehaviorMediaClock();syncMediaSessionPosition(true);return;}
     judgeAndRecordTransition();
-    if(overrideQueue){
-      const pos = overrideQueue.indexOf(currentIndex);
-      if(pos > 0){ loadTrack(overrideQueue[pos-1], true); return; }
-    }
     if(playMode==="shuffle"){
       const previous=previousShuffleIndex();
       if(previous!==null){pendingSelectionSource="shuffle-history";loadTrack(previous,true);return;}
+    }
+    if(overrideQueue){
+      const pos = overrideQueue.indexOf(currentIndex);
+      if(pos > 0){ loadTrack(overrideQueue[pos-1], true); return; }
     }
     let idx = currentIndex-1; if(idx<0) idx = playlist.length-1;
     loadTrack(idx, true);
@@ -9457,6 +10099,7 @@ window.GPModules.register = function register(name,factory){
     if(queuedIdx !== null){ beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx, true); return; }
     if(resumeAfterQueue())return;
     if(overrideQueue){
+      if(playMode === "shuffle" && overrideQueue.length > 1){pendingSelectionSource="shuffle";loadTrack(nextShuffleIndex(currentIndex, overrideQueue), true); return; }
       const pos = overrideQueue.indexOf(currentIndex);
       if(pos !== -1 && pos+1 < overrideQueue.length){pendingSelectionSource="recommendation";loadTrack(overrideQueue[pos+1], true); return; }
       overrideQueue = null;
@@ -10493,8 +11136,8 @@ window.GPModules.register = function register(name,factory){
 
   /* ================= audio events (bound to both decks) ================= */
   decks.forEach(d => {
-    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncTraditionalPiP();}});
-    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncTraditionalPiP();}});
+    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
+    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
     d.addEventListener("pause",()=>{
       if(d!==audio)return;
       // A native pause may arrive at the terminal media time before `ended`.
@@ -10504,7 +11147,7 @@ window.GPModules.register = function register(name,factory){
       const atNaturalEnd=Number.isFinite(d.duration)&&d.duration>0&&Number.isFinite(d.currentTime)&&d.currentTime>=d.duration-.05&&wantsPlayback&&isPlaying;
       if(atNaturalEnd){deferNativeEndPause(d);setPlaybackVisualState(false);syncTraditionalPiP();return;}
       emitListeningCheckpoint("pause");
-      setPlaybackVisualState(false);syncTraditionalPiP();
+      setPlaybackVisualState(false);syncMediaSessionPosition(true);syncTraditionalPiP();
       if(!pendingPlayToken)wantsPlayback=false;
     });
     d.addEventListener("error",()=>{
@@ -10515,13 +11158,18 @@ window.GPModules.register = function register(name,factory){
       if(d !== audio || !audio.duration) return;
       settleBehaviorProgress();
       seekProgress = audio.currentTime/audio.duration;
-      drawWaveform();
+      if(!document.hidden){
+        drawWaveform();
+        $("#curTime").textContent = fmtTime(audio.currentTime);
+      }
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP();
-      $("#curTime").textContent = fmtTime(audio.currentTime);
+      syncMediaSessionPosition(false);
       if(audio.currentTime - lastTimeMark > 4) flushHistory();
       maybeTriggerAutoCrossfade();
     });
-    d.addEventListener("loadedmetadata", () => { if(d === audio) $("#durTime").textContent = fmtTime(audio.duration); });
+    d.addEventListener("loadedmetadata", () => { if(d === audio){ $("#durTime").textContent = fmtTime(audio.duration); syncMediaSessionPosition(true); } });
+    d.addEventListener("seeked", () => { if(d === audio) syncMediaSessionPosition(true); });
+    d.addEventListener("ratechange", () => { if(d === audio) syncMediaSessionPosition(true); });
     d.addEventListener("ended", () => { if(d === audio) onEnded(); });
   });
 
@@ -10556,36 +11204,82 @@ window.GPModules.register = function register(name,factory){
   bindImmediateMotion($("#nextBtn"),"gp-skip-motion",300);
   bindImmediateMotion($("#prevBtn"),"gp-skip-motion",300);
 
-  /* 5.5.2: browsers do not expose Fn as a modifier. Fn+F11 therefore arrives
-     as ordinary F11 and cannot be distinguished from a raw function key.
-     Keep F9/F11 browser-owned; retain the requested F10 toggle and true media events. */
-  const functionKeyPlayback={F10:togglePlay,MediaTrackPrevious:prevTrack,MediaPlayPause:togglePlay,MediaTrackNext:nextTrack};
+  /* Global F9 / F10 / F11 and hardware media key transport control:
+     - In Electron, globalShortcut registers both bare F9/F10/F11 and hardware MediaPreviousTrack /
+       MediaPlayPause / MediaNextTrack so transport works globally at all times (before first manual
+       play, after pausing, unfocused, minimized to taskbar, or hidden to tray/background), delivered
+       via glassAPI.onMediaControl.
+     - Focused keydown handles bare keys as a fallback (browser mode or if another app owns the global
+       hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  const functionKeyAction={F9:"prev",F10:"toggle",F11:"next",MediaTrackPrevious:"prev",MediaPlayPause:"toggle",MediaTrackNext:"next"};
+  const playbackControlHandlers={prev:prevTrack,toggle:togglePlay,next:nextTrack,play:playAudio,pause:pauseAudio};
+  const playbackControlBucket={prev:"prev",next:"next",toggle:"playState",play:"playState",pause:"playState"};
   const playbackKeyActivation=new Map();
-  function playbackKeyName(event){return functionKeyPlayback[event.code]?event.code:(functionKeyPlayback[event.key]?event.key:null);}
+  function triggerPlaybackControl(actionName){
+    const action=playbackControlHandlers[actionName];if(!action)return;
+    const bucket=playbackControlBucket[actionName]||actionName;
+    const now=performance.now(),last=playbackKeyActivation.get(bucket)||-Infinity;
+    if(now-last<120)return;
+    playbackKeyActivation.set(bucket,now);
+    action();
+  }
+  function playbackKeyName(event){return functionKeyAction[event.code]?event.code:(functionKeyAction[event.key]?event.key:null);}
   function runPlaybackKey(event){
-    const key=playbackKeyName(event),action=functionKeyPlayback[key];if(!action)return;
+    if(event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
+    const key=playbackKeyName(event),actionName=functionKeyAction[key];if(!actionName)return;
     if(key.startsWith("Media")&&"mediaSession" in navigator)return;
     const target=event.target;
     if(target?.matches?.("input,textarea,select,[contenteditable='true']"))return;
     event.preventDefault();event.stopImmediatePropagation();
     if(event.repeat)return;
-    const now=performance.now(),last=playbackKeyActivation.get(key)||-Infinity;
-    if(now-last<120)return;
-    playbackKeyActivation.set(key,now);action();
+    triggerPlaybackControl(actionName);
   }
-  /* Edge exposes the same media press through Media Session. Listening to
+  /* Edge/Chromium exposes hardware media presses through Media Session. Listening to
      both keydown and Media Session makes press/release toggle twice. Use the
      keyboard route only as a fallback when Media Session is unavailable. */
   window.addEventListener("keydown",runPlaybackKey,true);
-  window.addEventListener("blur",()=>playbackKeyActivation.clear());
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)playbackKeyActivation.clear();});
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden&&currentIndex>=0&&audio.duration){
+      seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
+      drawWaveform();
+      $("#curTime").textContent=fmtTime(audio.currentTime);
+    }
+    if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+  });
+  try{
+    globalThis.glassAPI?.onMediaControl?.((action)=>{triggerPlaybackControl(action);});
+    globalThis.glassAPI?.onWindowMinimized?.(()=>{
+      if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+    });
+  }catch(error){}
   if("mediaSession" in navigator){
-    try{
-      navigator.mediaSession.setActionHandler("previoustrack",prevTrack);
-      navigator.mediaSession.setActionHandler("play",()=>{if(!isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("pause",()=>{if(isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("nexttrack",nextTrack);
-    }catch(error){}
+    const bindMediaSessionAction=(name,handler)=>{try{navigator.mediaSession.setActionHandler(name,handler);}catch(error){}};
+    bindMediaSessionAction("previoustrack",()=>triggerPlaybackControl("prev"));
+    bindMediaSessionAction("play",()=>triggerPlaybackControl("play"));
+    bindMediaSessionAction("pause",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("stop",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("nexttrack",()=>triggerPlaybackControl("next"));
+    bindMediaSessionAction("seekto",(details)=>{
+      if(!details||!Number.isFinite(details.seekTime)||!audio.duration)return;
+      const nextTime=Math.max(0,Math.min(audio.duration,details.seekTime));
+      if(details.fastSeek&&typeof audio.fastSeek==="function")audio.fastSeek(nextTime);
+      else audio.currentTime=nextTime;
+      seekProgress=nextTime/audio.duration;
+      if(!document.hidden){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekbackward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.max(0,audio.currentTime-offset);
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekforward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.min(audio.duration,audio.currentTime+offset);
+      syncMediaSessionPosition(true);
+    });
   }
   document.addEventListener("keydown", (e) => {
     if(e.target.matches?.("input,textarea,select,[contenteditable='true']")) return;
@@ -10698,18 +11392,17 @@ window.GPModules.register = function register(name,factory){
   defaultFolderButton?.addEventListener("click",async()=>{
     const chooseDefaultFolder=window.GP?.commands?.chooseDefaultMusicFolder;
     if(typeof chooseDefaultFolder!=="function"){
-      if(defaultFolderHint)defaultFolderHint.textContent=tr("当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
+      GP.i18n.setText(defaultFolderHint,"当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
       return;
     }
     defaultFolderButton.disabled=true;
     try{
       const count=Number(await chooseDefaultFolder())||0;
-      if(defaultFolderHint)defaultFolderHint.textContent=count
-        ?tr(`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found {count} audio files this time.`).replace("{count}",String(count))
-        :tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
+      if(count)GP.i18n.setText(defaultFolderHint,`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found ${count} audio files this time.`);
+      else GP.i18n.setText(defaultFolderHint,"默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
       showToast(count?tr("已保存默认文件夹；本次已完成导入。","Default folder saved; its music was imported this time."):tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder."));
     }catch(error){
-      if(error?.name!=="AbortError")showToast(tr("默认文件夹未保存。","The default folder was not saved."));
+      if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));
     }finally{defaultFolderButton.disabled=false;}
   });
 
@@ -10916,10 +11609,11 @@ window.GPModules.register = function register(name,factory){
   function renderDataVaultStatus({state,savedAt}){
     const hint=$("#dataVaultHint");
     if(!hint)return;
-    if(state==="unavailable")hint.textContent=tr("仅 localhost 可用","Only on localhost");
-    else if(state==="conflict")hint.textContent=tr("重新打开后合并","Reopen to merge");
-    else if(state==="failed")hint.textContent=tr("暂时无法保存","Couldn't save");
-    else hint.textContent=savedAt?tr(`上次保存：${new Date(savedAt).toLocaleString()}`,`Last saved: ${new Date(savedAt).toLocaleString()}`):tr("约每小时保存一次","Saves about hourly");
+    if(state==="unavailable")GP.i18n.setText(hint,"仅 localhost 可用","Only on localhost");
+    else if(state==="conflict")GP.i18n.setText(hint,"重新打开后合并","Reopen to merge");
+    else if(state==="failed")GP.i18n.setText(hint,"暂时无法保存","Couldn't save");
+    else if(savedAt)GP.i18n.setText(hint,`上次保存：${new Date(savedAt).toLocaleString()}`,`Last saved: ${new Date(savedAt).toLocaleString()}`);
+    else GP.i18n.setText(hint,"约每小时保存一次","Saves about hourly");
   }
   // Data import and export use the music import's progress window
   let dataTransferRunning=false;
@@ -11327,8 +12021,8 @@ window.GPModules.register = function register(name,factory){
     applyTheme(); updateVolIcon();
   }
   /* ================= stable Edge window fitting ================= */
-  const APP_MIN_WIDTH = 1040;
-  const APP_MIN_HEIGHT = 800;
+  const APP_MIN_WIDTH = 900;
+  const APP_MIN_HEIGHT = 640;
   const initialFrameRatio=(window.outerWidth&&window.innerWidth)?window.outerWidth/window.innerWidth:1;
   let viewportFitFrame = 0;
 
@@ -11359,12 +12053,12 @@ window.GPModules.register = function register(name,factory){
     const rasterStep=1/(64*Math.max(1,Math.round(window.devicePixelRatio||1)));
     const scale=rawScale>=.999?1:Math.max(.5,Math.floor(rawScale/rasterStep)*rasterStep);
     const shell = $("#appShell");
-    shell.style.width = (width / scale) + "px";
-    shell.style.height = (height / scale) + "px";
-    /* Chromium layout zoom keeps glyphs in the text rasterization pipeline.
-       Scaling the complete shell as one texture made fractional-size text rough. */
+    shell.style.width = scale === 1 ? "100vw" : (width / scale) + "px";
+    shell.style.height = scale === 1 ? "100vh" : (height / scale) + "px";
+    /* Chromium layout zoom keeps glyphs in the text rasterization pipeline when
+       scaling down tiny windows, and stays unset at 1:1 so ClearType stays crisp. */
     shell.style.transform = "none";
-    shell.style.zoom = scale;
+    shell.style.zoom = scale === 1 ? "" : String(scale);
     document.documentElement.style.setProperty("--ui-scale", scale.toFixed(4));
     document.body.classList.toggle("compact-window", scale < .999);
     fitActiveView();
@@ -11549,13 +12243,38 @@ window.GPModules.register = function register(name,factory){
   const playbackService=GPModules.createPlaybackService({bus,events:contracts.events,runtime:{play:playAudio,pause:pauseAudio,toggle:togglePlay,playTrack:(trackId,options={})=>audioEngine.loadTrack(trackId,options.autoplay!==false),next:nextTrack,previous:prevTrack,seek:audioEngine.seek,setVolume:audioEngine.setVolume,snapshot:audioEngine.getRuntimeSnapshot}});
   const queueService=GPModules.createQueueService({add:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"end"):false;},playNext:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"next"):false;},remove:removeQueuedAt,clear:clearPlayQueue,reorder:moveQueuedTrack,resolveNextTrack:()=>playQueue[0]||null,resolvePreviousTrack:()=>shuffleTimeline[shuffleTimelineCursor-1]||null,getVisibleQueue:()=>Object.freeze([...playQueue]),restoreLibraryOrder:releaseQueuePlaybackContext});
   const libraryService=GPModules.createLibraryService({pickFiles:adapters.file.pickAudioFiles,pickFolder:adapters.file.pickAudioFolder,importFiles:addFiles,rescan:rescanImportedLibrary,sort:mode=>{librarySortMode=mode;render($("#search")?.value||"");},search:query=>render(query),getTracks:()=>Object.freeze(playlist.map(track=>Object.freeze({id:track.id,title:track.title,artist:track.artist,album:track.album||""})))});
-  const autoImportDefaultFolder=files=>files.length?libraryService.importFiles(files):undefined;
-  const chooseDefaultMusicFolder=async()=>{const files=await fileAdapter.pickAndRememberAudioFolder();await autoImportDefaultFolder(files);return files.length;};
+  let folderImportTask=null;
+  const chooseDefaultMusicFolder=()=>{
+    if(folderImportTask)return folderImportTask;
+    folderImportTask=(async()=>{
+      let prepared=false;
+      try{
+        if(fileAdapter.hasNativeMusicFolder()){
+          // Choosing a new native root also changes the URLs used by the current startup batch.
+          if(importRunning&&importQuiet){importQuiet=false;openImportProgress(importProgressState?.total||0);}
+          await startupLibrary.catch(()=>{});
+        }
+        const files=await fileAdapter.pickAndRememberAudioFolder(async()=>{
+          // An explicit import must not disappear into the quiet startup import's busy guard.
+          await startupLibrary.catch(()=>{});
+          if(importRunning||metadataRescanRunning||dataTransferRunning)throw new Error("Another library operation is running");
+          openImportProgress(null);prepared=true;
+          await yieldToInputPriority();
+        });
+        await libraryService.importFiles(files,{prepared});
+        return files.length;
+      }catch(error){
+        if(prepared)finishImportProgress(null,error);
+        throw error;
+      }finally{folderImportTask=null;}
+    })();
+    return folderImportTask;
+  };
   if(fileAdapter.supportsPersistedAudioFolder()){
     $("#addFolderBtn")?.addEventListener("click",async event=>{
       event.preventDefault();event.stopImmediatePropagation();
       try{await chooseDefaultMusicFolder();}
-      catch(error){if(error?.name!=="AbortError")finishImportProgress(null,error);}
+      catch(error){if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));}
     },{capture:true});
   }
   const spectrumService=GPModules.createSpectrumService({analyzer:spectrumAnalyzer,storage:adapters.storage,bus,events:contracts.events});
@@ -11572,7 +12291,7 @@ window.GPModules.register = function register(name,factory){
   });
   const engines=Object.freeze({audio:audioEngine,bionic:bionicEngine,recognition:recognitionEngine,spectrum:spectrumAnalyzer,spatial:spatialRuntime,motion:motionEngine});
   const context=GPModules.createAppContext({store,bus,actions,selectors,contracts,adapters,engines,services});
-  const publicFacade=Object.freeze({generation:7,version:"7.8.0",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder}),selectors,getState:store.getState});
+  const publicFacade=Object.freeze({generation:8,version:"8.0.1",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder}),selectors,getState:store.getState});
   window.GP=publicFacade;
   /* Resume where you left off, paused (as CinemaX does): the song and the place in it, the manual queue, the page and the side
      panel. Saved as you go under glassPlayerSession; songs are found again by their audio identity (contentKey), as track ids
@@ -11610,17 +12329,21 @@ window.GPModules.register = function register(name,factory){
       if(saved.panel)$(`#panelTabs [data-tab="${saved.panel}"]:not(.active)`)?.click();
     }
     sessionReady=true;lastSession="";saveSession();
+    if(pendingAutoPlayOnReady&&playlist.length>0){
+      pendingAutoPlayOnReady=false;
+      playAudio();
+    }
   }
   setInterval(saveSession,2000);
   addEventListener("pagehide",saveSession);document.addEventListener("visibilitychange",()=>{if(document.hidden)saveSession();});
-  /* Electron: the remembered music folder loads at start-up, quietly in the background (no import dialog), and the session
-     resumes once it has. The browser build keeps 7.6.3's rule: it never imports by itself, so only the page and panel resume */
+  /* Electron: the remembered music folder hydrates unchanged songs straight from the saved manifest & cache with zero
+     audio reads, and shows the full manual-style import dialog only for new, modified, or uncached files. */
   const nativeFolder=fileAdapter.hasNativeMusicFolder();
-  const startupLibrary=nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?addFiles(files,{quiet:true,pickTrack:!readSession()?.track}):null):Promise.resolve();
-  startupLibrary.catch(error=>console.warn("[GP] Music folder load failed",error)).finally(restoreSession);
-  if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(hint)hint.textContent=dir
-    ?tr(`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`)
-    :tr("选择后，每次打开 Glass Player 都会自动载入，并回到上次的位置。","Once chosen, it loads every time Glass Player opens, right where you left off.");}).catch(()=>{});
+  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:false,pickTrack:!readSession()?.track})):null):Promise.resolve())
+    .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);})
+    .finally(restoreSession);
+  if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(dir)GP.i18n.setText(hint,`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`);
+    else GP.i18n.setText(hint,"选择后，每次打开 Glass Player 都会自动载入，并回到上次的位置。","Once chosen, it loads every time Glass Player opens, right where you left off.");}).catch(()=>{});
   showDataRestored();
   GPDataVault.start({beforeReload:()=>{historyStoreCache=null;historyStoreDirty=false;},onStatus:renderDataVaultStatus,onProgress:({percent,...detail})=>{if(rescanModalMode!=="dataRunning")openDataProgress(tr("正在载入你的数据","Loading Your Data"),tr("正在准备…","Getting ready…"));paintDataProgress(percent,detail);}});
 })();

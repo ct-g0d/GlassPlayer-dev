@@ -92,7 +92,7 @@
     getTrackFeatures(contentKey){return this.requireAdapter().get("trackFeatures",contentKey);},
     saveTrackFeatures(record){return this.requireAdapter().put("trackFeatures",record);},
     deleteTrackFeatures(contentKey){return this.requireAdapter().delete("trackFeatures",contentKey);},
-    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},
+    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},getAllTrackCaches(){return this.requireAdapter().getAll("trackCache");},getAllTrackFeatures(){return this.requireAdapter().getAll("trackFeatures");},
     getTrackCacheByFileIdentity(fileIdentity){return this.requireAdapter().getByIndex("trackCache","fileIdentity",fileIdentity);},
     getTrackCacheByEssenceKey(audioEssenceKey){return this.requireAdapter().getByIndex("trackCache","audioEssenceKey",audioEssenceKey);},
     getTrackCacheBySpectrumId(spectrumId){return this.requireAdapter().getByIndex("trackCache","spectrumId",spectrumId);},
