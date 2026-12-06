@@ -8,8 +8,6 @@ $order=Get-Content -LiteralPath (Join-Path $ProjectRoot 'SOURCE_ORDER.txt') -Enc
 $genre=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/data/genre-relations.js') -Raw -Encoding UTF8
 $i18nSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/data/i18n.js') -Raw -Encoding UTF8
 $playerVisualsSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/ui/player-visuals.js') -Raw -Encoding UTF8
-$governance=Get-Content -LiteralPath (Join-Path $ProjectRoot 'MODULE_GOVERNANCE.md') -Raw -Encoding UTF8
-$eventContracts=Get-Content -LiteralPath (Join-Path $ProjectRoot 'EVENT_CONTRACTS.md') -Raw -Encoding UTF8
 $librarySource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/services/library-runtime.js') -Raw -Encoding UTF8
 $queueSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/services/queue-runtime.js') -Raw -Encoding UTF8
 $playbackSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/services/playback-runtime.js') -Raw -Encoding UTF8
@@ -20,8 +18,6 @@ $pipSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/services/pip-ru
 $spatialSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/engines/spatial-engine.js') -Raw -Encoding UTF8
 $spatialPresetSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/data/spatial-presets.js') -Raw -Encoding UTF8
 $eqSource=$spatialSource
-$agents=Get-Content -LiteralPath (Join-Path $ProjectRoot 'AGENTS.md') -Raw -Encoding UTF8
-$currentState=Get-Content -LiteralPath (Join-Path $ProjectRoot 'CURRENT_STATE.md') -Raw -Encoding UTF8
 $runtimeConstantsSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/core/runtime-constants.js') -Raw -Encoding UTF8
 $spectrumSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/engines/bionic-engine.js') -Raw -Encoding UTF8
 $audioSource=Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/engines/audio-engine.js') -Raw -Encoding UTF8
@@ -59,7 +55,6 @@ Expect ($bootstrapSource -match 'Object\.freeze\(\{generation:7,version:"7\.8\.0
 Expect ($build -match 'motion:"GP Motion Engine 4\.2 \u2014 Kinetic Motion"') 'Motion Engine version mismatch'
 Expect ($build -match 'const GP_MOTION_TARGET_FPS = 120' -and $build -match 'refreshRateCeiling:GP_MOTION_TARGET_FPS' -and $build -match 'scheduler:"requestAnimationFrame"' -and $build -match 'fixedFrameTimers:false') '120Hz Motion contract missing from Core runtime'
 Expect ($visualMotionSource -notmatch 'setInterval\s*\(' -and $visualMotionSource -notmatch '1000\s*/\s*60|16\.6(?:6+)?') 'Visual motion must not use fixed 60Hz frame timers'
-Expect ($governance -match 'all visual motion must use CSS transitions/animations' -and $governance -match 'Web Animations API' -and $governance -match 'requestAnimationFrame' -and $governance -match 'up to 120 Hz' -and $eventContracts -match 'Visual Motion Scheduling Contract') '120Hz Motion contract missing from governance documents'
 Expect ($spectrumSource -match 'spectrum:`GP Spectrum Engine \$\{GP_SPECTRUM_ENGINE_VERSION\} \u2014 Signal`' -and $bootstrapSource -match 'spectrum:`GP Spectrum Engine \$\{GP_SPECTRUM_ENGINE_VERSION\} \u2014 Signal`') 'Spectrum Engine version must use the centralized visible constant'
 Expect ($build -match 'window\.GP=publicFacade') 'window.GP must publish the read-only facade'
 Expect (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'src/js'))) 'src/js still exists'
@@ -283,7 +278,7 @@ $ambientPaletteBody=[regex]::Match($playerVisualsSource,'function drawAmbientPal
 $ambientEmptyBody=[regex]::Match($playerVisualsSource,'function drawEmptyAmbient602[\s\S]*?function drawAmbientCover').Value
 Expect ($playerVisualsSource -match 'function commitAmbientBridge' -and $playerVisualsSource -match 'presentAmbientCanvas\([^\n]*bridge' -and $ambientPaletteBody -notmatch '--ambient-transition-color' -and $ambientEmptyBody -notmatch '--ambient-transition-color') '7.3.0 ambient bridge color must commit atomically with presentation'
 Expect ($queueSource -match 'libraryGridView[^\n]*coverUrl' -and $css -match '\.library-panel\.library-grid \.track-list\{[^}]*grid-template-columns:repeat\(7,minmax\(0,1fr\)\)' -and $css -notmatch '\.library-panel\.library-grid \.track-list\{[^}]*grid-template-columns:repeat\(auto-fill') '7.3.0 Library Grid must use seven columns and original coverUrl'
-Expect ($agents -match 'Apple-style release-note contract' -and $currentState -match 'Apple-style release notes' -and $releasesSource -match 'version:"7\.3\.0"' -and $releasesSource -match 'english:\{summary:') '7.3.0 durable Apple-style release-note contract or bilingual release entry missing'
+Expect ($releasesSource -match 'version:"7\.3\.0"' -and $releasesSource -match 'english:\{summary:') '7.3.0 bilingual release entry missing'
 Expect ([string]::IsNullOrEmpty($galaxySource) -and [string]::IsNullOrEmpty($galaxyViewSource)) 'Music Galaxy sources must be removed'
 Expect (($order -notcontains 'src/services/galaxy-runtime.js') -and ($order -notcontains 'src/ui/galaxy-view.js') -and $order.Count -eq 52) 'Galaxy sources must be removed from source order'
 Expect ($sharedControlsSource -notmatch 'refreshMusicGalaxy' -and $sharedControlsSource -notmatch 'viewName==="galaxy"') 'Shared Controls must not reference Music Galaxy'

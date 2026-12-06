@@ -10,9 +10,10 @@
  * - IPC handlers for window controls, vault persistence, and PiP/popup windows
  */
 
-const { app, BrowserWindow, protocol, ipcMain, screen, dialog } = require('electron');
+const { app, BrowserWindow, protocol, ipcMain, screen, dialog, globalShortcut, powerSaveBlocker } = require('electron');
 require('./userdata-d.cjs')(app, 'glassplayer');   // Chromium profile (Local Storage, IndexedDB, caches) on D (D:/Dev/Nexus/UserData), not C
 require('./gpu-warmup.cjs')(app);   // first animations smooth: shaders compiled as each page loads
+try { app.commandLine?.appendSwitch?.('autoplay-policy', 'no-user-gesture-required'); } catch {}
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -63,12 +64,92 @@ const MIME_TYPES = {
 
 let mainWindow = null;
 
+// Global F9 / F10 / F11 transport hotkeys (work everywhere: before first manual play, after pausing,
+// unfocused, minimized to taskbar, or hidden to tray/background).
+// Leave hardware/Bluetooth media keys (MediaPlayPause / MediaNextTrack / MediaPreviousTrack) unclaimed
+// by Win32 RegisterHotKey so Windows SMTC and Bluetooth AVRCP (e.g. Bose QC earbuds) route cleanly
+// through Chromium's navigator.mediaSession instead of being swallowed or conflicting with SMTC.
+// Track only keys we successfully registered so closing Glass Player never disturbs other apps' shortcuts.
+const MEDIA_HOTKEYS = [
+  ['F9', 'prev'],
+  ['F10', 'toggle'],
+  ['F11', 'next']
+];
+const INPUT_KEY_TO_MEDIA = {
+  F9: { accelerator: 'F9', action: 'prev' },
+  F10: { accelerator: 'F10', action: 'toggle' },
+  F11: { accelerator: 'F11', action: 'next' }
+};
+const MEDIA_HOTKEY_DEBOUNCE_MS = 120;
+const registeredMediaHotkeys = new Set();
+const lastMediaHotkeyAt = new Map();
+let playbackPowerBlockerId = null;
+
+function sendMediaControl(action) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const now = Date.now();
+  const last = lastMediaHotkeyAt.get(action) || 0;
+  if (now - last < MEDIA_HOTKEY_DEBOUNCE_MS) return;
+  lastMediaHotkeyAt.set(action, now);
+  try {
+    mainWindow.webContents.send('gp-media-control', action);
+  } catch {}
+}
+
+function registerMediaHotkeys() {
+  if (!globalShortcut || typeof globalShortcut.register !== 'function') return;
+  for (const [accelerator, action] of MEDIA_HOTKEYS) {
+    if (registeredMediaHotkeys.has(accelerator)) continue;
+    try {
+      const ok = globalShortcut.register(accelerator, () => sendMediaControl(action));
+      if (ok) {
+        registeredMediaHotkeys.add(accelerator);
+      } else {
+        console.warn(`[GP Hotkeys] Could not register global shortcut ${accelerator} (already in use)`);
+      }
+    } catch (err) {
+      console.warn(`[GP Hotkeys] Failed to register ${accelerator}:`, err?.message || err);
+    }
+  }
+}
+
+function unregisterMediaHotkeys() {
+  if (!globalShortcut || typeof globalShortcut.unregister !== 'function') {
+    registeredMediaHotkeys.clear();
+    return;
+  }
+  for (const accelerator of registeredMediaHotkeys) {
+    try { globalShortcut.unregister(accelerator); } catch {}
+  }
+  registeredMediaHotkeys.clear();
+}
+
+function setPlaybackPowerBlocker(active) {
+  if (!powerSaveBlocker || typeof powerSaveBlocker.start !== 'function') return;
+  if (active) {
+    if (playbackPowerBlockerId === null) {
+      try { playbackPowerBlockerId = powerSaveBlocker.start('prevent-app-suspension'); } catch {}
+    }
+  } else if (playbackPowerBlockerId !== null) {
+    try {
+      if (typeof powerSaveBlocker.isStarted !== 'function' || powerSaveBlocker.isStarted(playbackPowerBlockerId)) {
+        powerSaveBlocker.stop(playbackPowerBlockerId);
+      }
+    } catch {}
+    playbackPowerBlockerId = null;
+  }
+}
+
 /* The music folder: chosen once in Settings (a native folder dialog), remembered in data/music-folder.json, listed again at
    every start-up so the library is there without picking anything. Its songs are served as app://glassplayer/music/<path>
    through the same range-capable handler as the app's own files, and nothing outside the folder can be reached that way */
 const AUDIO_EXT = /\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i;
-const musicFolderFile = () => path.join(__dirname, 'data', 'music-folder.json');
-const musicManifestFile = () => path.join(path.dirname(musicFolderFile()), 'music-manifest.json');
+/* Glass Player's own data (the vault and this file): inside Mac X it lives in Mac X's data folder, data/glassplayer, with
+   everything else Mac X keeps (one storage folder, on D). On its own it stays in its folder's data/ as before */
+const macxData = process.env.MACX_DATA || process.env.NEXUS_DATA;
+const ownData = macxData ? path.join(macxData, 'glassplayer') : path.join(__dirname, 'data');
+const musicFolderFile = () => path.join(ownData, 'music-folder.json');
+const musicManifestFile = () => path.join(ownData, 'music-manifest.json');
 function musicFolder() {
   try {
     const dir = JSON.parse(fs.readFileSync(musicFolderFile(), 'utf8')).path;
@@ -119,7 +200,7 @@ async function scanMusicFolder(root) {
 }
 
 function setupProtocolHandler() {
-  vault.init({ appRoot: __dirname });
+  vault.init({ appRoot: __dirname, vaultDir: path.join(ownData, 'db') });
 
   protocol.handle('app', async (request) => {
     try {
@@ -304,6 +385,11 @@ function setupIpcHandlers() {
   ipcMain.handle('music-manifest-get', async () => readMusicManifest());
   ipcMain.handle('music-manifest-save', async (_event, payload) => writeMusicManifest(payload));
 
+  // Keep Windows from suspending Glass Player's background audio/SMTC thread while playing minimized
+  ipcMain.on('gp-playback-state', (_event, playing) => {
+    setPlaybackPowerBlocker(Boolean(playing));
+  });
+
   // Popup PiP sizing & corner monitoring
   const POPUP_SIZES = ['480x270', '340x84'];
   const CORNER_PX = 72;
@@ -385,11 +471,38 @@ function createMainWindow() {
     popup.on('closed', () => clearInterval(watch));
   });
 
+  registerMediaHotkeys();
+
+  // Fallback when a global F9/F10/F11 shortcut could not be claimed: intercept bare keys
+  // on the focused window before Electron's application menu (e.g. F11 togglefullscreen) handles them.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (!input || input.type !== 'keyDown') return;
+    if (input.control || input.alt || input.meta || input.shift) return;
+    const mapping = INPUT_KEY_TO_MEDIA[input.key];
+    if (!mapping || registeredMediaHotkeys.has(mapping.accelerator)) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) sendMediaControl(mapping.action);
+  });
+
+  // Notify renderer on minimize/restore so Media Session metadata & state stay freshly pushed to Windows Control Center
+  mainWindow.on('minimize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.webContents.send('gp-window-minimized', true); } catch {}
+    }
+  });
+  mainWindow.on('restore', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.webContents.send('gp-window-minimized', false); } catch {}
+    }
+  });
+
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
   });
 
   mainWindow.on('closed', () => {
+    unregisterMediaHotkeys();
+    setPlaybackPowerBlocker(false);
     mainWindow = null;
   });
 
@@ -408,6 +521,11 @@ app.whenReady().then(() => {
       createMainWindow();
     }
   });
+});
+
+app.on('will-quit', () => {
+  unregisterMediaHotkeys();
+  setPlaybackPowerBlocker(false);
 });
 
 app.on('window-all-closed', () => {

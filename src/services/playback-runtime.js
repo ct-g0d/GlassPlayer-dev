@@ -21,7 +21,57 @@
   }
   function reserveTrackDetailWindow(duration=330){trackDetailHoldUntil=Math.max(trackDetailHoldUntil,performance.now()+duration);}
 
+  let lastMediaSessionMetaKey="",lastMediaSessionPositionAt=0;
+  function buildMediaSessionArtwork(track){
+    if(!track)return [];
+    // Prefer the pre-generated 192x192 thumbnail so Windows Control Center (SMTC)
+    // updates instantaneously instead of decoding multi-MB full artwork on every skip.
+    const src=track.thumbUrl||track.coverUrl||"";
+    if(!src)return [];
+    const entry={src};
+    if(track.thumbUrl&&src===track.thumbUrl)entry.sizes="192x192";
+    return [entry];
+  }
+  function syncMediaSessionMetadata(track=playlist[currentIndex]||null,force=false){
+    if(!("mediaSession" in navigator)||typeof MediaMetadata==="undefined"||!track)return;
+    const title=track.title||track.name||"Glass Player",artist=track.artist||"",album=track.album||"";
+    const artwork=buildMediaSessionArtwork(track),artSrc=artwork[0]?.src||"";
+    const key=`${title}\0${artist}\0${album}\0${artSrc}`;
+    if(!force&&key===lastMediaSessionMetaKey&&navigator.mediaSession.metadata)return;
+    lastMediaSessionMetaKey=key;
+    try{navigator.mediaSession.metadata=new MediaMetadata({title,artist,album,artwork});}catch(error){}
+  }
+  function syncMediaSessionPosition(force=false){
+    if(!("mediaSession" in navigator)||typeof navigator.mediaSession.setPositionState!=="function")return;
+    const now=performance.now();
+    if(!force&&now-lastMediaSessionPositionAt<800)return;
+    const track=playlist[currentIndex]||null;
+    const duration=Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:(Number.isFinite(track?.duration)&&track.duration>0?track.duration:0);
+    if(!duration)return;
+    const position=Math.max(0,Math.min(duration,Number.isFinite(audio.currentTime)?audio.currentTime:0));
+    const rate=Number.isFinite(audio.playbackRate)&&audio.playbackRate>0?audio.playbackRate:(playbackRate||1);
+    lastMediaSessionPositionAt=now;
+    try{navigator.mediaSession.setPositionState({duration,playbackRate:rate,position});}catch(error){}
+  }
+  function syncMediaSessionState(playing=isPlaying){
+    const active=Boolean(playing);
+    if("mediaSession" in navigator){try{navigator.mediaSession.playbackState=active?"playing":"paused";}catch(error){}}
+    try{globalThis.glassAPI?.setPlaybackActive?.(active);}catch(error){}
+  }
+  function syncMediaSession(options={}){
+    const track=options.track||playlist[currentIndex]||null,force=Boolean(options.force);
+    const playing=typeof options.playing==="boolean"?options.playing:(isPlaying||wantsPlayback);
+    if(track)syncMediaSessionMetadata(track,force);
+    syncMediaSessionState(playing);
+    syncMediaSessionPosition(force);
+  }
+
   function updateNowPlayingUI(t){
+    // Push Media Session metadata & timeline synchronously (outside rAF) so Windows Control Center
+    // updates with zero lag and stays accurate even while the window is minimized.
+    syncMediaSessionMetadata(t,true);
+    syncMediaSessionPosition(true);
+    if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
     transitionNowPlayingMeta(t.title,t.artist);
     syncNowFormatTag(t);
     seekProgress = 0; drawWaveform();
@@ -35,9 +85,6 @@
       if(revision!==trackDetailRevision||currentIndex!==trackIndex)return;
       updateAmbient();if(!importRunning)renderMiniQueue({instantPosition:false});applyAdaptiveAccent();
       updateTrackInfoCard(t);if(soundPanelActive)loadWaveformFor(t);
-      if("mediaSession" in navigator&&typeof MediaMetadata!=="undefined"){
-        try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title||t.name||"Glass Player",artist:t.artist||"",album:t.album||"",artwork:t.coverUrl?[{src:t.coverUrl}]:[]});}catch(error){}
-      }
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP(true);
     };
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -49,10 +96,13 @@
   function loadTrack(idx, autoplay){
     if(!Number.isInteger(idx)||idx<0 || idx>=playlist.length) return;
     clearNativeEndPause();
-    const doCrossfade = crossfadeEnabled && currentIndex !== -1 && autoplay !== false && isPlaying;
+    // Keep the MediaSession continuous across natural track-end handoffs too (when isPlaying
+    // briefly dipped on terminal pause while wantsPlayback remained true) by swapping decks
+    // instead of clearing audio.src on the sole active media element.
+    const keepPlayingSession = currentIndex !== -1 && autoplay !== false && (isPlaying || wantsPlayback);
+    const doCrossfade = crossfadeEnabled && keepPlayingSession && isPlaying;
     if(doCrossfade){ crossfadeTo(idx); return; }
-    const doClickSafeSwap=currentIndex!==-1&&autoplay!==false&&isPlaying;
-    if(doClickSafeSwap){crossfadeTo(idx,.024);return;}
+    if(keepPlayingSession){crossfadeTo(idx,.024);return;}
 
     flushHistory();
     if(crossfadeSwapTimer){ clearTimeout(crossfadeSwapTimer); crossfadeSwapTimer=null; }
@@ -75,6 +125,7 @@
   function crossfadeTo(idx,durationOverride=null){
     if(!Number.isInteger(idx)||idx<0||idx>=playlist.length)return;
     clearNativeEndPause();
+    if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     ensureAudioCtx();
     flushHistory();
     if(crossfadeSwapTimer){ clearTimeout(crossfadeSwapTimer); crossfadeSwapTimer=null; }
@@ -165,7 +216,7 @@
   }
   function setPlaybackVisualState(playing,forceRender=false){
     const next=!!playing,changed=isPlaying!==next;isPlaying=next;
-    if("mediaSession" in navigator){try{navigator.mediaSession.playbackState=next?"playing":"paused";}catch(error){}}
+    if(next||!nativeEndPausePending)syncMediaSessionState(next);
     /* A later native pause event must not restart the 720 ms stop timeline.
        The record and reader are armed exactly once on the real state edge. */
     if(changed){syncDiscRotationTimeline(next);$("#diskReader").classList.toggle("engaged",next&&coverDisplayMode==="rotate");}
@@ -200,22 +251,34 @@
   function playAudio(){
     clearNativeEndPause();
     ensureAudioCtx();
+    if(audioCtx?.state === "suspended") audioCtx.resume().catch(()=>{});
     if(playMode!=="repeatOne"&&manualQueueActive&&!playingQueuedTrack&&playQueue.length){
       const queuedIdx=takeNextQueuedIndex();
       if(queuedIdx!==null){beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx,true);return;}
     }
-    if(currentIndex === -1){ if(playlist.length) loadTrack(0,true); return; }
+    if(currentIndex === -1){
+      if(playlist.length){ pendingAutoPlayOnReady=false; loadTrack(0,true); }
+      else pendingAutoPlayOnReady=true;
+      return;
+    }
+    pendingAutoPlayOnReady=false;
+    if(!audio.src && playlist[currentIndex]){
+      audio.src = ensureTrackMediaURL(playlist[currentIndex]);
+    }
     if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     const firstQueueAlignment=firstPlaybackQueueAlignment&&!manualQueueActive;
     if(firstQueueAlignment)positionCurrentQueueRow(false);
     const target=audio,token=++playbackIntentToken;wantsPlayback=true;pendingPlayToken=token;resetBehaviorMediaClock();
+    syncMediaSessionMetadata(playlist[currentIndex]||null,true);
     const desiredVolume=parseFloat($("#vol").value)||0.7,now=audioCtx.currentTime;
     masterGain.gain.cancelScheduledValues(now);masterGain.gain.setValueAtTime(0,now);
     target.play().then(()=>{
       if(pendingPlayToken===token)pendingPlayToken=0;
       if(token!==playbackIntentToken||!wantsPlayback||target!==audio){target.pause();return;}
       const fadeNow=audioCtx.currentTime;masterGain.gain.cancelScheduledValues(fadeNow);masterGain.gain.setValueAtTime(0,fadeNow);masterGain.gain.linearRampToValueAtTime(desiredVolume,fadeNow+.02);
-      setPlaybackVisualState(!target.paused&&!target.ended);
+      const active=!target.paused&&!target.ended;
+      setPlaybackVisualState(active);
+      if(active)syncMediaSession({force:true,playing:true});
       firstPlaybackQueueAlignment=false;
       queueAlignOnNextPlayback=false;
       if(!manualQueueActive&&!firstQueueAlignment)positionCurrentQueueRow(false);
@@ -229,7 +292,7 @@
     clearNativeEndPause();
     settleBehaviorProgress();emitListeningCheckpoint("pause");
     flushHistory();
-    playbackIntentToken++;pendingPlayToken=0;wantsPlayback=false;
+    playbackIntentToken++;pendingPlayToken=0;wantsPlayback=false;pendingAutoPlayOnReady=false;
     if(crossfadeSwapTimer){clearTimeout(crossfadeSwapTimer);crossfadeSwapTimer=null;}
     crossfading=false;
     if(audioCtx){
@@ -245,9 +308,14 @@
       },24);
     }else decks.forEach(deck=>deck.pause());
     setPlaybackVisualState(false);
+    syncMediaSessionPosition(true);
     if(!manualQueueActive)positionCurrentQueueRow(false);
   }
-  function togglePlay(){ if(audio.ended){playAudio();return;} (wantsPlayback||!audio.paused) ? pauseAudio() : playAudio(); }
+  function togglePlay(){
+    if(audio.ended){playAudio();return;}
+    if(pendingAutoPlayOnReady&&!playlist.length){pendingAutoPlayOnReady=false;return;}
+    (wantsPlayback||(isPlaying&&!audio.paused)) ? pauseAudio() : playAudio();
+  }
   function updatePlayIcon(){
     $("#playIcon").innerHTML = isPlaying ? '<rect x="7" y="5" width="4" height="14" rx="1.4"/><rect x="13" y="5" width="4" height="14" rx="1.4"/>' : '<path d="M9.25 5.7C8.5 5.25 8 5.62 8 6.5v11c0 .88.5 1.25 1.25.8l9.1-5.5c.78-.47.78-1.13 0-1.6z"/>';
     $("#miniEq").classList.toggle("playing", isPlaying);
@@ -297,7 +365,7 @@
   function prevTrack(){
     if(playlist.length===0) return;
     reserveAmbientTransitionWindow(340);reserveTrackDetailWindow(330);
-    if(audio.currentTime>3){settleBehaviorProgress();recordBehaviorEvent("replay",playlist[currentIndex],{position:audio.currentTime,duration:audio.duration,selectionSource:behaviorRuntime.source});audio.currentTime=0;resetBehaviorMediaClock();return;}
+    if(audio.currentTime>3){settleBehaviorProgress();recordBehaviorEvent("replay",playlist[currentIndex],{position:audio.currentTime,duration:audio.duration,selectionSource:behaviorRuntime.source});audio.currentTime=0;resetBehaviorMediaClock();syncMediaSessionPosition(true);return;}
     judgeAndRecordTransition();
     if(playMode==="shuffle"){
       const previous=previousShuffleIndex();

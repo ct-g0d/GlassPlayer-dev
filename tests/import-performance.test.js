@@ -172,10 +172,107 @@ async function testRememberedFolderUsesOnlyGrantedFileSystemAccess() {
   assert.equal(Array.from(await adapter.restoreRememberedAudioFolder()).length, 0, "startup must not request or silently read an ungranted folder");
 }
 
+async function testNativeFolderReportsSelectionBeforeScanning() {
+  let factory, scans = 0, canceled = false, releaseSelection;
+  const selected = new Promise(resolve => { releaseSelection = resolve; });
+  const sandbox = {
+    GPModules: {register(_name, value) { factory = value; }},
+    glassAPI: {music: {
+      choose: async () => canceled ? null : "music",
+      scan: async () => { scans++; return {name: "music", files: []}; }
+    }}
+  };
+  vm.runInNewContext(loadSource("src/adapters/browser/file-adapter.js"), sandbox);
+  const adapter = factory({});
+  let selectionStarted = false;
+  const picking = adapter.pickAndRememberAudioFolder(() => { selectionStarted = true; return selected; });
+  await new Promise(setImmediate);
+  assert.equal(selectionStarted, true, "accepted folder must announce selection before discovery");
+  assert.equal(scans, 0, "discovery must wait for the progress UI to be ready");
+  releaseSelection();
+  await picking;
+  assert.equal(scans, 1);
+  canceled = true;
+  await assert.rejects(adapter.pickAndRememberAudioFolder(() => assert.fail("cancellation must not open progress")), {name: "AbortError"});
+  assert.equal(scans, 1, "canceled selection must not scan");
+}
+
+async function testExplicitFolderImportWaitsForStartup() {
+  const source = loadSource("src/bootstrap/main.js");
+  const command = source.slice(source.indexOf("  let folderImportTask="), source.indexOf("  if(fileAdapter.supportsPersistedAudioFolder())"));
+  let finishStartup, pickerCalls = 0, imports = 0, failScan = false;
+  const progress = [], errors = [], files = [{name: "music.wav", type: "audio/wav"}];
+  const sandbox = {
+    importRunning: true, importQuiet: true, importProgressState: {total: 2},
+    metadataRescanRunning: false, dataTransferRunning: false,
+    startupLibrary: new Promise(resolve => { finishStartup = resolve; }),
+    openImportProgress(total) { progress.push(total); sandbox.importRunning = true; },
+    finishImportProgress(_stats, error) { errors.push(error); sandbox.importRunning = false; },
+    yieldToInputPriority: async () => {},
+    fileAdapter: {
+      hasNativeMusicFolder: () => true,
+      async pickAndRememberAudioFolder(onSelected) {
+        pickerCalls++;
+        assert.equal(sandbox.importRunning, false, "native root must not change during startup reads");
+        await onSelected();
+        assert.equal(progress.at(-1), null, "folder discovery must have visible progress");
+        if(failScan)throw new Error("scan failed");
+        return files;
+      }
+    },
+    libraryService: {async importFiles(received, options) {
+      imports++;
+      assert.equal(received, files);
+      assert.equal(options.prepared, true, "discovery reservation must transfer into the actual import");
+      sandbox.importRunning = false;
+    }}
+  };
+  vm.runInNewContext(`${command}\nglobalThis.chooseFolder=chooseDefaultMusicFolder;`, sandbox);
+  const first = sandbox.chooseFolder();
+  assert.equal(sandbox.chooseFolder(), first, "both folder buttons must share an in-flight request");
+  assert.equal(sandbox.importQuiet, false, "explicit action must reveal a running quiet startup import");
+  assert.equal(pickerCalls, 0, "native folder selection must wait for startup");
+  sandbox.importRunning = false;
+  finishStartup();
+  assert.equal(await first, 1);
+  assert.equal(imports, 1, "explicit import must not be silently discarded by the busy guard");
+  failScan = true;
+  await assert.rejects(sandbox.chooseFolder(), /scan failed/);
+  assert.equal(errors.length, 1, "scan errors must finish the progress dialog");
+  assert.equal(sandbox.importRunning, false, "scan errors must release the import reservation");
+  failScan = false;
+  await sandbox.chooseFolder();
+  assert.equal(imports, 2, "retry must work after a failed scan");
+}
+
+async function testStartupImportFailureReleasesBusyState() {
+  const source = loadSource("src/bootstrap/main.js");
+  const startup = source.slice(source.indexOf("  const startupLibrary="), source.indexOf("  if(nativeFolder)globalThis.glassAPI"));
+  const failures = [];
+  let busy = true, restored = false;
+  const sandbox = {
+    nativeFolder: true,
+    fileAdapter: {restoreRememberedAudioFolder: async () => [{}]},
+    readSession: () => null,
+    addFiles: async () => { throw new Error("unreadable song"); },
+    finishImportProgress(_stats, error) { busy = false; failures.push(error.message); },
+    restoreSession() { restored = true; },
+    console: {warn() {}}
+  };
+  vm.runInNewContext(`${startup}\nglobalThis.startup= startupLibrary;`, sandbox);
+  await sandbox.startup;
+  assert.equal(busy, false, "startup failure must not permanently block manual imports");
+  assert.deepEqual(failures, ["unreadable song"]);
+  assert.equal(restored, true, "session restoration must still run after import failure");
+}
+
 (async () => {
   await testYieldDoesNotWaitForVisibleAnimationFrame();
   await testImportFinalizationCoalescesNeuralWork();
   await testRememberedFolderUsesOnlyGrantedFileSystemAccess();
+  await testNativeFolderReportsSelectionBeforeScanning();
+  await testExplicitFolderImportWaitsForStartup();
+  await testStartupImportFailureReleasesBusyState();
   console.log("PASS import performance regression tests");
 })().catch(error => {
   console.error(error.stack || error);

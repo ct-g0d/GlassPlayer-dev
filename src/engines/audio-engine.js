@@ -18,6 +18,7 @@
   let currentIndex = -1;
   let isPlaying = false;
   let wantsPlayback = false;
+  let pendingAutoPlayOnReady = false;
   let playbackIntentToken = 0;
   let pendingPlayToken = 0;
   let playMode = "sequential";      // sequential | shuffle | repeatOne
@@ -35,6 +36,15 @@
   const deckA = new Audio(); deckA.preload = "auto";
   const deckB = new Audio(); deckB.preload = "auto";
   const decks = [deckA, deckB];
+  // Keep both audio decks attached in the live DOM so Chromium's MediaSession / Windows SMTC
+  // always tracks them reliably even while the window is minimized.
+  if (typeof document !== "undefined" && document.body) {
+    decks.forEach(deck => {
+      deck.hidden = true;
+      deck.setAttribute("aria-hidden", "true");
+      document.body.appendChild(deck);
+    });
+  }
   let activeIdx = 0;
   let audio = decks[activeIdx]; // always points at the currently "active" deck; reassigned on crossfade swap
 
@@ -59,6 +69,7 @@
   function applyPlaybackRate(rate,{syncSlider=true,persist=false}={}){
     playbackRate=Math.max(.5,Math.min(2,Number(rate)||1));
     decks.forEach(deck=>{deck.defaultPlaybackRate=playbackRate;deck.playbackRate=playbackRate;if("preservesPitch" in deck)deck.preservesPitch=true;});
+    if(typeof syncMediaSessionPosition==="function")syncMediaSessionPosition(true);
     if(syncSlider){const text=formatPlaybackRate(playbackRate),value=$("#playbackSpeedValue");if(value)value.textContent=text;$$("#playbackSpeedPop [data-rate]").forEach(button=>button.classList.toggle("active",Math.abs(Number(button.dataset.rate)-playbackRate)<.005));const presets=$(".playback-speed-presets");if(presets&&typeof updateGlider==="function")requestAnimationFrame(()=>updateGlider(presets,true));}
     if(persist)savePrefs();
   }
@@ -131,7 +142,7 @@
   }
   function ensureAudioCtx(options={}){
     const resume=options.resume!==false;
-    if(audioCtx) { if(resume&&audioCtx.state === "suspended") audioCtx.resume(); return; }
+    if(audioCtx) { if(resume&&audioCtx.state === "suspended") audioCtx.resume().catch(()=>{}); return; }
     const AudioContextConstructor=window.AudioContext||window.webkitAudioContext;
     /* Continuous local FLAC playback benefits from the browser's playback
        buffer instead of the smallest interactive buffer. This changes no PCM

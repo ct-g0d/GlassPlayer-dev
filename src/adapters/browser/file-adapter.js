@@ -24,10 +24,11 @@
         arrayBuffer:()=>fetch(url).then(response=>response.arrayBuffer()),stream:()=>{const body=new TransformStream();fetch(url).then(response=>response.body.pipeTo(body.writable));return body.readable;}});
     }
     async function nativeFolderFiles(){const listing=await nativeMusic.scan();return listing?listing.files.map(entry=>diskFile(entry,listing.name)):[];}
-    async function pickAndRememberAudioFolder(){
-      if(nativeMusic){if(!await nativeMusic.choose())throw Object.assign(new Error("No folder chosen"),{name:"AbortError"});return nativeFolderFiles();}
+    async function pickAndRememberAudioFolder(onSelected=()=>{}){
+      if(nativeMusic){if(!await nativeMusic.choose())throw Object.assign(new Error("No folder chosen"),{name:"AbortError"});await onSelected();return nativeFolderFiles();}
       if(!supportsPersistedAudioFolder())return pick(folderInput);
       const handle=await globalThis.showDirectoryPicker({mode:"read"});
+      await onSelected();
       if(await hasReadPermission(handle))try{await storage.saveRecommendation({id:DEFAULT_MUSIC_FOLDER_ID,folderHandle:handle,savedAt:Date.now()});}catch(error){console.warn("Default music folder persistence failed",error);}
       return filesFromDirectory(handle);
     }

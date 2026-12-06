@@ -207,8 +207,8 @@
 
   /* ================= audio events (bound to both decks) ================= */
   decks.forEach(d => {
-    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncTraditionalPiP();}});
-    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncTraditionalPiP();}});
+    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
+    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
     d.addEventListener("pause",()=>{
       if(d!==audio)return;
       // A native pause may arrive at the terminal media time before `ended`.
@@ -218,7 +218,7 @@
       const atNaturalEnd=Number.isFinite(d.duration)&&d.duration>0&&Number.isFinite(d.currentTime)&&d.currentTime>=d.duration-.05&&wantsPlayback&&isPlaying;
       if(atNaturalEnd){deferNativeEndPause(d);setPlaybackVisualState(false);syncTraditionalPiP();return;}
       emitListeningCheckpoint("pause");
-      setPlaybackVisualState(false);syncTraditionalPiP();
+      setPlaybackVisualState(false);syncMediaSessionPosition(true);syncTraditionalPiP();
       if(!pendingPlayToken)wantsPlayback=false;
     });
     d.addEventListener("error",()=>{
@@ -229,13 +229,18 @@
       if(d !== audio || !audio.duration) return;
       settleBehaviorProgress();
       seekProgress = audio.currentTime/audio.duration;
-      drawWaveform();
+      if(!document.hidden){
+        drawWaveform();
+        $("#curTime").textContent = fmtTime(audio.currentTime);
+      }
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP();
-      $("#curTime").textContent = fmtTime(audio.currentTime);
+      syncMediaSessionPosition(false);
       if(audio.currentTime - lastTimeMark > 4) flushHistory();
       maybeTriggerAutoCrossfade();
     });
-    d.addEventListener("loadedmetadata", () => { if(d === audio) $("#durTime").textContent = fmtTime(audio.duration); });
+    d.addEventListener("loadedmetadata", () => { if(d === audio){ $("#durTime").textContent = fmtTime(audio.duration); syncMediaSessionPosition(true); } });
+    d.addEventListener("seeked", () => { if(d === audio) syncMediaSessionPosition(true); });
+    d.addEventListener("ratechange", () => { if(d === audio) syncMediaSessionPosition(true); });
     d.addEventListener("ended", () => { if(d === audio) onEnded(); });
   });
 
@@ -270,36 +275,83 @@
   bindImmediateMotion($("#nextBtn"),"gp-skip-motion",300);
   bindImmediateMotion($("#prevBtn"),"gp-skip-motion",300);
 
-  /* 5.5.2: browsers do not expose Fn as a modifier. Fn+F11 therefore arrives
-     as ordinary F11 and cannot be distinguished from a raw function key.
-     Keep F9/F11 browser-owned; retain the requested F10 toggle and true media events. */
-  const functionKeyPlayback={F10:togglePlay,MediaTrackPrevious:prevTrack,MediaPlayPause:togglePlay,MediaTrackNext:nextTrack};
+  /* Global F9 / F10 / F11 hotkeys + native SMTC / Bluetooth AVRCP Media Session transport control:
+     - In Electron, globalShortcut registers only bare F9/F10/F11 so those custom shortcuts work
+       globally at all times (before first manual play, after pausing, unfocused, minimized, or hidden),
+       delivered via glassAPI.onMediaControl.
+     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) are left unclaimed by Win32
+       RegisterHotKey so Windows SMTC routes play/pause/next/previous natively into navigator.mediaSession.
+     - Focused keydown handles bare F9/F10/F11 as a fallback (browser mode or if another app owns the
+       global hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  const functionKeyAction={F9:"prev",F10:"toggle",F11:"next",MediaTrackPrevious:"prev",MediaPlayPause:"toggle",MediaTrackNext:"next"};
+  const playbackControlHandlers={prev:prevTrack,toggle:togglePlay,next:nextTrack,play:playAudio,pause:pauseAudio};
+  const playbackControlBucket={prev:"prev",next:"next",toggle:"playState",play:"playState",pause:"playState"};
   const playbackKeyActivation=new Map();
-  function playbackKeyName(event){return functionKeyPlayback[event.code]?event.code:(functionKeyPlayback[event.key]?event.key:null);}
+  function triggerPlaybackControl(actionName){
+    const action=playbackControlHandlers[actionName];if(!action)return;
+    const bucket=playbackControlBucket[actionName]||actionName;
+    const now=performance.now(),last=playbackKeyActivation.get(bucket)||-Infinity;
+    if(now-last<120)return;
+    playbackKeyActivation.set(bucket,now);
+    action();
+  }
+  function playbackKeyName(event){return functionKeyAction[event.code]?event.code:(functionKeyAction[event.key]?event.key:null);}
   function runPlaybackKey(event){
-    const key=playbackKeyName(event),action=functionKeyPlayback[key];if(!action)return;
+    if(event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
+    const key=playbackKeyName(event),actionName=functionKeyAction[key];if(!actionName)return;
     if(key.startsWith("Media")&&"mediaSession" in navigator)return;
     const target=event.target;
     if(target?.matches?.("input,textarea,select,[contenteditable='true']"))return;
     event.preventDefault();event.stopImmediatePropagation();
     if(event.repeat)return;
-    const now=performance.now(),last=playbackKeyActivation.get(key)||-Infinity;
-    if(now-last<120)return;
-    playbackKeyActivation.set(key,now);action();
+    triggerPlaybackControl(actionName);
   }
-  /* Edge exposes the same media press through Media Session. Listening to
+  /* Edge/Chromium exposes hardware media presses through Media Session. Listening to
      both keydown and Media Session makes press/release toggle twice. Use the
      keyboard route only as a fallback when Media Session is unavailable. */
   window.addEventListener("keydown",runPlaybackKey,true);
-  window.addEventListener("blur",()=>playbackKeyActivation.clear());
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)playbackKeyActivation.clear();});
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden&&currentIndex>=0&&audio.duration){
+      seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
+      drawWaveform();
+      $("#curTime").textContent=fmtTime(audio.currentTime);
+    }
+    if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+  });
+  try{
+    globalThis.glassAPI?.onMediaControl?.((action)=>{triggerPlaybackControl(action);});
+    globalThis.glassAPI?.onWindowMinimized?.(()=>{
+      if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+    });
+  }catch(error){}
   if("mediaSession" in navigator){
-    try{
-      navigator.mediaSession.setActionHandler("previoustrack",prevTrack);
-      navigator.mediaSession.setActionHandler("play",()=>{if(!isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("pause",()=>{if(isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("nexttrack",nextTrack);
-    }catch(error){}
+    const bindMediaSessionAction=(name,handler)=>{try{navigator.mediaSession.setActionHandler(name,handler);}catch(error){}};
+    bindMediaSessionAction("previoustrack",()=>triggerPlaybackControl("prev"));
+    bindMediaSessionAction("play",()=>triggerPlaybackControl("play"));
+    bindMediaSessionAction("pause",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("stop",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("nexttrack",()=>triggerPlaybackControl("next"));
+    bindMediaSessionAction("seekto",(details)=>{
+      if(!details||!Number.isFinite(details.seekTime)||!audio.duration)return;
+      const nextTime=Math.max(0,Math.min(audio.duration,details.seekTime));
+      if(details.fastSeek&&typeof audio.fastSeek==="function")audio.fastSeek(nextTime);
+      else audio.currentTime=nextTime;
+      seekProgress=nextTime/audio.duration;
+      if(!document.hidden){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekbackward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.max(0,audio.currentTime-offset);
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekforward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.min(audio.duration,audio.currentTime+offset);
+      syncMediaSessionPosition(true);
+    });
   }
   document.addEventListener("keydown", (e) => {
     if(e.target.matches?.("input,textarea,select,[contenteditable='true']")) return;

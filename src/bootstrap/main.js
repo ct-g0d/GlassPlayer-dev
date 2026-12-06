@@ -90,13 +90,38 @@
   const playbackService=GPModules.createPlaybackService({bus,events:contracts.events,runtime:{play:playAudio,pause:pauseAudio,toggle:togglePlay,playTrack:(trackId,options={})=>audioEngine.loadTrack(trackId,options.autoplay!==false),next:nextTrack,previous:prevTrack,seek:audioEngine.seek,setVolume:audioEngine.setVolume,snapshot:audioEngine.getRuntimeSnapshot}});
   const queueService=GPModules.createQueueService({add:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"end"):false;},playNext:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"next"):false;},remove:removeQueuedAt,clear:clearPlayQueue,reorder:moveQueuedTrack,resolveNextTrack:()=>playQueue[0]||null,resolvePreviousTrack:()=>shuffleTimeline[shuffleTimelineCursor-1]||null,getVisibleQueue:()=>Object.freeze([...playQueue]),restoreLibraryOrder:releaseQueuePlaybackContext});
   const libraryService=GPModules.createLibraryService({pickFiles:adapters.file.pickAudioFiles,pickFolder:adapters.file.pickAudioFolder,importFiles:addFiles,rescan:rescanImportedLibrary,sort:mode=>{librarySortMode=mode;render($("#search")?.value||"");},search:query=>render(query),getTracks:()=>Object.freeze(playlist.map(track=>Object.freeze({id:track.id,title:track.title,artist:track.artist,album:track.album||""})))});
-  const autoImportDefaultFolder=files=>files.length?libraryService.importFiles(files):undefined;
-  const chooseDefaultMusicFolder=async()=>{const files=await fileAdapter.pickAndRememberAudioFolder();await autoImportDefaultFolder(files);return files.length;};
+  let folderImportTask=null;
+  const chooseDefaultMusicFolder=()=>{
+    if(folderImportTask)return folderImportTask;
+    folderImportTask=(async()=>{
+      let prepared=false;
+      try{
+        if(fileAdapter.hasNativeMusicFolder()){
+          // Choosing a new native root also changes the URLs used by the current startup batch.
+          if(importRunning&&importQuiet){importQuiet=false;openImportProgress(importProgressState?.total||0);}
+          await startupLibrary.catch(()=>{});
+        }
+        const files=await fileAdapter.pickAndRememberAudioFolder(async()=>{
+          // An explicit import must not disappear into the quiet startup import's busy guard.
+          await startupLibrary.catch(()=>{});
+          if(importRunning||metadataRescanRunning||dataTransferRunning)throw new Error("Another library operation is running");
+          openImportProgress(null);prepared=true;
+          await yieldToInputPriority();
+        });
+        await libraryService.importFiles(files,{prepared});
+        return files.length;
+      }catch(error){
+        if(prepared)finishImportProgress(null,error);
+        throw error;
+      }finally{folderImportTask=null;}
+    })();
+    return folderImportTask;
+  };
   if(fileAdapter.supportsPersistedAudioFolder()){
     $("#addFolderBtn")?.addEventListener("click",async event=>{
       event.preventDefault();event.stopImmediatePropagation();
       try{await chooseDefaultMusicFolder();}
-      catch(error){if(error?.name!=="AbortError")finishImportProgress(null,error);}
+      catch(error){if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));}
     },{capture:true});
   }
   const spectrumService=GPModules.createSpectrumService({analyzer:spectrumAnalyzer,storage:adapters.storage,bus,events:contracts.events});
@@ -151,17 +176,21 @@
       if(saved.panel)$(`#panelTabs [data-tab="${saved.panel}"]:not(.active)`)?.click();
     }
     sessionReady=true;lastSession="";saveSession();
+    if(pendingAutoPlayOnReady&&playlist.length>0){
+      pendingAutoPlayOnReady=false;
+      playAudio();
+    }
   }
   setInterval(saveSession,2000);
   addEventListener("pagehide",saveSession);document.addEventListener("visibilitychange",()=>{if(document.hidden)saveSession();});
-  /* Electron: the remembered music folder loads at start-up with the live progress modal (closing automatically when done),
-     and the session resumes once it has. The browser build keeps 7.6.3's rule: it never imports by itself, so only the page and panel resume */
+  /* Electron: the remembered music folder hydrates unchanged songs straight from the saved manifest & cache with zero
+     audio reads, and shows the full manual-style import dialog only for new, modified, or uncached files. */
   const nativeFolder=fileAdapter.hasNativeMusicFolder();
-  const startupLibrary=nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:false,pickTrack:!readSession()?.track})):null):Promise.resolve();
-  startupLibrary.catch(error=>{console.warn("[GP] Music folder load failed",error);if(importRunning)finishImportProgress(null,error);}).finally(restoreSession);
-  if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(hint)hint.textContent=dir
-    ?tr(`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`)
-    :tr("选择后，每次打开 Glass Player 都会自动载入，并回到上次的位置。","Once chosen, it loads every time Glass Player opens, right where you left off.");}).catch(()=>{});
+  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:false,pickTrack:!readSession()?.track})):null):Promise.resolve())
+    .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);})
+    .finally(restoreSession);
+  if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(dir)GP.i18n.setText(hint,`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`);
+    else GP.i18n.setText(hint,"选择后，每次打开 Glass Player 都会自动载入，并回到上次的位置。","Once chosen, it loads every time Glass Player opens, right where you left off.");}).catch(()=>{});
   showDataRestored();
   GPDataVault.start({beforeReload:()=>{historyStoreCache=null;historyStoreDirty=false;},onStatus:renderDataVaultStatus,onProgress:({percent,...detail})=>{if(rescanModalMode!=="dataRunning")openDataProgress(tr("正在载入你的数据","Loading Your Data"),tr("正在准备…","Getting ready…"));paintDataProgress(percent,detail);}});
 })();

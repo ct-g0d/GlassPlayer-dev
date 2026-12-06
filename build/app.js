@@ -46,6 +46,7 @@ window.GPModules.register = function register(name,factory){
   let currentIndex = -1;
   let isPlaying = false;
   let wantsPlayback = false;
+  let pendingAutoPlayOnReady = false;
   let playbackIntentToken = 0;
   let pendingPlayToken = 0;
   let playMode = "sequential";      // sequential | shuffle | repeatOne
@@ -63,6 +64,15 @@ window.GPModules.register = function register(name,factory){
   const deckA = new Audio(); deckA.preload = "auto";
   const deckB = new Audio(); deckB.preload = "auto";
   const decks = [deckA, deckB];
+  // Keep both audio decks attached in the live DOM so Chromium's MediaSession / Windows SMTC
+  // always tracks them reliably even while the window is minimized.
+  if (typeof document !== "undefined" && document.body) {
+    decks.forEach(deck => {
+      deck.hidden = true;
+      deck.setAttribute("aria-hidden", "true");
+      document.body.appendChild(deck);
+    });
+  }
   let activeIdx = 0;
   let audio = decks[activeIdx]; // always points at the currently "active" deck; reassigned on crossfade swap
 
@@ -87,6 +97,7 @@ window.GPModules.register = function register(name,factory){
   function applyPlaybackRate(rate,{syncSlider=true,persist=false}={}){
     playbackRate=Math.max(.5,Math.min(2,Number(rate)||1));
     decks.forEach(deck=>{deck.defaultPlaybackRate=playbackRate;deck.playbackRate=playbackRate;if("preservesPitch" in deck)deck.preservesPitch=true;});
+    if(typeof syncMediaSessionPosition==="function")syncMediaSessionPosition(true);
     if(syncSlider){const text=formatPlaybackRate(playbackRate),value=$("#playbackSpeedValue");if(value)value.textContent=text;$$("#playbackSpeedPop [data-rate]").forEach(button=>button.classList.toggle("active",Math.abs(Number(button.dataset.rate)-playbackRate)<.005));const presets=$(".playback-speed-presets");if(presets&&typeof updateGlider==="function")requestAnimationFrame(()=>updateGlider(presets,true));}
     if(persist)savePrefs();
   }
@@ -159,7 +170,7 @@ window.GPModules.register = function register(name,factory){
   }
   function ensureAudioCtx(options={}){
     const resume=options.resume!==false;
-    if(audioCtx) { if(resume&&audioCtx.state === "suspended") audioCtx.resume(); return; }
+    if(audioCtx) { if(resume&&audioCtx.state === "suspended") audioCtx.resume().catch(()=>{}); return; }
     const AudioContextConstructor=window.AudioContext||window.webkitAudioContext;
     /* Continuous local FLAC playback benefits from the browser's playback
        buffer instead of the smallest interactive buffer. This changes no PCM
@@ -833,7 +844,7 @@ window.GPModules.register = function register(name,factory){
     return Object.freeze({store:parts.store,bus:parts.bus,actions:parts.actions,selectors:parts.selectors,contracts:parts.contracts,adapters:Object.freeze({...parts.adapters}),engines:Object.freeze({...parts.engines}),services:Object.freeze({...parts.services})});
   });
   GPModules.register("createBrowserClockAdapter",function createBrowserClockAdapter(){return Object.freeze({now:()=>Date.now(),date:()=>new Date(),setTimeout:(fn,ms)=>window.setTimeout(fn,ms),clearTimeout:id=>window.clearTimeout(id),requestFrame:fn=>window.requestAnimationFrame(fn),cancelFrame:id=>window.cancelAnimationFrame(id)});});
-  GPModules.register("createBrowserMediaSessionAdapter",function createBrowserMediaSessionAdapter(){const session=navigator.mediaSession||null;return Object.freeze({supported:!!session,setMetadata:value=>{if(session)session.metadata=value;},setPlaybackState:value=>{if(session)session.playbackState=value;},setActionHandler:(name,handler)=>{if(session)session.setActionHandler(name,handler);}});});
+  GPModules.register("createBrowserMediaSessionAdapter",function createBrowserMediaSessionAdapter(){const session=navigator.mediaSession||null;return Object.freeze({supported:!!session,setMetadata:value=>{if(session)session.metadata=value;},setPlaybackState:value=>{if(session)session.playbackState=value;},setPositionState:value=>{if(session&&typeof session.setPositionState==="function")session.setPositionState(value);},setActionHandler:(name,handler)=>{if(session)session.setActionHandler(name,handler);}});});
   GPModules.register("createBrowserFileAdapter",function createBrowserFileAdapter({fileInput,folderInput,storage}){
     const DEFAULT_MUSIC_FOLDER_ID="defaultMusicFolder";
     function pick(input){return new Promise(resolve=>{if(!input){resolve([]);return;}const done=()=>{input.removeEventListener("change",done);resolve(Array.from(input.files||[]));};input.addEventListener("change",done,{once:true});input.click();});}
@@ -860,10 +871,11 @@ window.GPModules.register = function register(name,factory){
         arrayBuffer:()=>fetch(url).then(response=>response.arrayBuffer()),stream:()=>{const body=new TransformStream();fetch(url).then(response=>response.body.pipeTo(body.writable));return body.readable;}});
     }
     async function nativeFolderFiles(){const listing=await nativeMusic.scan();return listing?listing.files.map(entry=>diskFile(entry,listing.name)):[];}
-    async function pickAndRememberAudioFolder(){
-      if(nativeMusic){if(!await nativeMusic.choose())throw Object.assign(new Error("No folder chosen"),{name:"AbortError"});return nativeFolderFiles();}
+    async function pickAndRememberAudioFolder(onSelected=()=>{}){
+      if(nativeMusic){if(!await nativeMusic.choose())throw Object.assign(new Error("No folder chosen"),{name:"AbortError"});await onSelected();return nativeFolderFiles();}
       if(!supportsPersistedAudioFolder())return pick(folderInput);
       const handle=await globalThis.showDirectoryPicker({mode:"read"});
+      await onSelected();
       if(await hasReadPermission(handle))try{await storage.saveRecommendation({id:DEFAULT_MUSIC_FOLDER_ID,folderHandle:handle,savedAt:Date.now()});}catch(error){console.warn("Default music folder persistence failed",error);}
       return filesFromDirectory(handle);
     }
@@ -933,6 +945,9 @@ window.GPModules.register = function register(name,factory){
   Object.assign(UI_EN,{"导出与导入":"Export and Import","约每小时保存一次":"Saves about hourly","磁盘数据库":"Disk Database","约每小时保存一次到 data/db，只写入有变化的内容。":"Saved to data/db about once an hour, writing only what changed.","导出数据":"Export Data","把听歌历史、偏好、分析缓存和封面保存为一个文件。":"Save your listening history, preferences, analysis cache and covers as one file.","导出":"Export","导入数据":"Import Data","从导出的文件恢复。只会添加和更新，不会删除现有记录；偏好会被文件中的设置替换。":"Restore from an exported file. It only adds and updates, never deletes records. Preferences are replaced by the ones in the file.","导入":"Import"});
   Object.assign(UI_EN,{"无损":"Lossless","播放全部":"Play All","新建歌单":"New Playlist","新建歌单…":"New Playlist…","新建歌单名称":"New playlist name","重命名":"Rename","删除歌单":"Delete playlist","未命名歌单":"Untitled Playlist","歌单：全部歌曲":"Playlists: All Songs","还没有自建歌单，先去歌单里新建一个吧":"No custom playlists yet — create one from Playlists","下载报告":"Download Report","高刷新率流动视觉":"Fluid 120Hz Motion","平滑连续播放":"Seamless Continuous Playback","按键播控":"Keyboard Controls","重置界面偏好":"Reset Interface Preferences","恢复默认":"Restore Defaults","已恢复默认设置":"Settings restored to defaults"});
   Object.assign(UI_EN,{"启用 120Hz 流畅动效与光斑流动":"Smooth 120Hz motion and flowing glow","基于硬件刷新率自适应调度，在支持高刷的显示设备上呈现丝滑的玻璃界面交互。":"Follows your display's refresh rate, so the glass interface moves smoothly on high-refresh screens."});
+  Object.assign(UI_EN,{"单曲播放结束时自动衔接下一首":"Move straight into the next song when one ends","保持队列连续过渡，并在切歌时保留自然的无缝播放体验。":"Keeps the queue flowing, with natural, gapless changes between songs.","启用键盘快捷键 (Space 暂停/播放, 方向键控制)":"Enable keyboard shortcuts (Space to play/pause, arrow keys to control)","支持使用空格键快速暂停/恢复播放，左右方向键快进快退，上下方向键微调音量。":"Space pauses and resumes, Left and Right skip back and forward, Up and Down adjust the volume.","将主题色、字体排版、背景效果与交叉淡入淡出恢复为出厂默认设置；不会删除听歌历史和导入歌曲。":"Restores the accent color, typography, background effect and crossfade to their defaults. Listening history and imported songs are kept.","播放速度快捷选项":"Playback speed presets","键盘快捷键":"Keyboard shortcuts","ZHAN G1 / Bang & Olufsen：温和扩展低频与高频，保持人声自然和宽阔声像":"ZHAN G1 / Bang & Olufsen: gently extends bass and treble while keeping vocals natural and the stage wide"});
+  // Text set from code in both languages (folder and save hints): kept on the element so a language switch can redo it
+  function setText(el,zh,en){if(!el)return;el.dataset.trZh=zh;el.dataset.trEn=en;el.textContent=tr(zh,en);}
   const i18nTextOriginal=new WeakMap();
   const i18nAttrOriginal=new WeakMap();
   function translatedValue(key){if(uiLanguage==="zh")return key;return UI_EN[key]||key;}
@@ -957,6 +972,7 @@ window.GPModules.register = function register(name,factory){
     if(typeof renderHistory==="function")renderHistory();
     if(typeof updateTrackInfoCard==="function"&&currentIndex>=0)updateTrackInfoCard(playlist[currentIndex]);
     GP.i18n.translateTree(document.body);
+    $$("[data-tr-zh]").forEach(el=>{el.textContent=tr(el.dataset.trZh,el.dataset.trEn);});
     if(typeof setEQPresetLabel==="function")setEQPresetLabel(eqPresetKey);
     if(typeof renderSpatialInfo==="function")renderSpatialInfo();
     if(typeof renderLoudnessInfo==="function")renderLoudnessInfo();
@@ -971,7 +987,7 @@ window.GPModules.register = function register(name,factory){
   }
     function getLanguage(){return uiLanguage;}
     function setLanguage(value){uiLanguage=value==="en"?"en":"zh";applyLanguage();}
-    return Object.freeze({tr,translateTree,applyLanguage,getLanguage,setLanguage});
+    return Object.freeze({tr,setText,translateTree,applyLanguage,getLanguage,setLanguage});
   })();
   const tr=(...args)=>GP.i18n.tr(...args);
   const applyLanguage=(...args)=>GP.i18n.applyLanguage(...args);
@@ -9229,37 +9245,33 @@ window.GPModules.register = function register(name,factory){
   function releaseImportBackgroundWork(){
     pendingPostImportTracks.length=0;pendingImportHistorySync=false;
   }
-  /* Manual imports show the progress modal and wait for Done; start-up auto-load shows the same live x/xx progress modal
-     and closes it automatically once loading completes (staying open only on error). Updating the existing text node's data
-     avoids childList mutations so app-splash.cjs can fade out and reveal the live progress modal immediately. */
-  let importQuiet=false,importAutoClose=false;
-  function setImportModalText(element,text){
-    if(!element)return;
-    if(element.childNodes.length===1&&element.firstChild.nodeType===3)element.firstChild.data=text;
-    else element.textContent=text;
-  }
+  /* Imports you start (Add Files, Add Folder, drop) show the progress window, as in 7.7.1. The start-up load of the
+     remembered music folder stays quiet in the background and says nothing unless it fails. */
+  let importQuiet=false;
   function openImportProgress(total){
     clearTimeout(importCompletionTimer);
-    closeAllMotionPopovers();
     importRunning=true;
-    if(typeof dataTransferRunning!=="undefined"&&dataTransferRunning)return;
+    if(importQuiet)return;
+    closeAllMotionPopovers();
     rescanModalMode="importRunning";
     $("#rescanModal").classList.add("is-scanning");
-    setImportModalText($("#rescanModalTitle"),tr("正在导入音乐","Importing Music"));
-    setImportModalText($("#rescanModalMessage"),tr(`正在准备识别 ${total} 首歌曲…`,`Preparing to identify ${total} songs…`));
+    $("#rescanModalTitle").textContent=tr("正在导入音乐","Importing Music");
+    $("#rescanModalMessage").textContent=total===null
+      ?tr("正在查找文件夹中的音乐…","Finding music in the folder…")
+      :tr(`正在准备识别 ${total} 首歌曲…`,`Preparing to identify ${total} songs…`);
     $("#rescanProgress").classList.add("show");$("#rescanProgressFill").style.width="0%";
     $("#rescanCancelBtn").style.display="none";
-    $("#rescanConfirmBtn").disabled=true;setImportModalText($("#rescanConfirmBtn"),tr("导入中…","Importing…"));
+    $("#rescanConfirmBtn").disabled=true;$("#rescanConfirmBtn").textContent=tr("导入中…","Importing…");
     $("#rescanModal").classList.add("show");
     startImportSpinner();
   }
   let importProgressFrame=0,importProgressState=null;
   function paintImportProgress(){
-    importProgressFrame=0;const state=importProgressState;if(!state||rescanModalMode!=="importRunning")return;
+    importProgressFrame=0;const state=importProgressState;if(!state||rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog to paint
     $("#rescanProgressFill").style.width=`${state.safe}%`;
-    setImportModalText($("#rescanModalMessage"),state.phase==="identity"
+    $("#rescanModalMessage").textContent=state.phase==="identity"
       ?tr(`正在识别歌曲身份 ${state.completed} / ${state.total}…`,`Identifying songs ${state.completed} / ${state.total}…`)
-      :tr(`正在恢复或读取歌曲信息 ${state.completed} / ${state.total}…`,`Restoring or reading song data ${state.completed} / ${state.total}…`));
+      :tr(`正在恢复或读取歌曲信息 ${state.completed} / ${state.total}…`,`Restoring or reading song data ${state.completed} / ${state.total}…`);
   }
   function updateImportProgress(percent,completed,total,phase){
     importProgressState={safe:Math.max(0,Math.min(100,percent)),completed,total,phase};
@@ -9267,9 +9279,9 @@ window.GPModules.register = function register(name,factory){
   }
   const yieldImportFrame=()=>yieldToInputPriority();
   function updateImportCommitProgress(percent,phase){
-    if(rescanModalMode!=="importRunning")return;
+    if(rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog
     $("#rescanProgressFill").style.width=`${percent}%`;
-    setImportModalText($("#rescanModalMessage"),phase==="render"
+    $("#rescanModalMessage").textContent=phase==="render"
       ?tr("正在更新歌单与界面…","Updating library and interface…")
       :phase==="analysis"
         ?tr("正在完成音频特征分析…","Completing audio feature analysis…")
@@ -9279,41 +9291,32 @@ window.GPModules.register = function register(name,factory){
             ?tr("正在生成并保存每日推荐…","Generating and saving Daily Mix…")
         :phase==="organize"
           ?tr("正在整理历史、推荐与背景…","Finalizing history, recommendations and background…")
-          :tr("正在安全保存导入结果…","Saving imported songs…"));
+          :tr("正在安全保存导入结果…","Saving imported songs…");
   }
   function finishImportProgress(stats,error=null){
     if(importProgressFrame)cancelAnimationFrame(importProgressFrame);importProgressFrame=0;importProgressState=null;
     importRunning=false;
-    const autoClose=importAutoClose;importQuiet=false;importAutoClose=false;
-    stopImportSpinner();
-    const modalActive=rescanModalMode==="importRunning";
-    if(modalActive&&autoClose&&!error){
-      $("#rescanModal").classList.remove("show","is-scanning");
-      rescanModalMode="closed";
-      requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();
-      return;
-    }
-    if(modalActive||error){
+    const quiet=importQuiet;importQuiet=false;
+    if(!quiet){
       rescanModalMode=error?"importError":"importDone";
+      stopImportSpinner();
       $("#rescanModal").classList.remove("is-scanning");
-      $("#rescanCancelBtn").style.display="none";
-      $("#rescanProgress").classList.add("show");
       $("#rescanProgressFill").style.width="100%";
-      setImportModalText($("#rescanModalTitle"),error?tr("导入未完成","Import Incomplete"):tr("导入完成","Import Complete"));
-      setImportModalText($("#rescanModalMessage"),error
+      $("#rescanModalTitle").textContent=error?tr("导入未完成","Import Incomplete"):tr("导入完成","Import Complete");
+      $("#rescanModalMessage").textContent=error
         ?tr("导入过程中出现错误；已经成功加入的歌曲会保留。","An error interrupted the import. Songs already added remain available.")
-        :tr(`已处理 ${stats?.files||0} 首歌曲，缓存命中 ${stats?.cacheHits||0} 首，新增 ${stats?.cacheMisses||0} 首${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}。`,`Processed ${stats?.files||0} songs, restored ${stats?.cacheHits||0} from cache, added ${stats?.cacheMisses||0}${stats?.duplicates?`, and skipped ${stats.duplicates} duplicates`:""}.`));
-      $("#rescanConfirmBtn").disabled=false;setImportModalText($("#rescanConfirmBtn"),tr("完成","Done"));
-      $("#rescanModal").classList.add("show");
-    }else{
-      requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();
+        :tr(`已处理 ${stats?.files||0} 首歌曲，缓存命中 ${stats?.cacheHits||0} 首，新增 ${stats?.cacheMisses||0} 首${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}。`,`Processed ${stats?.files||0} songs, restored ${stats?.cacheHits||0} from cache, added ${stats?.cacheMisses||0}${stats?.duplicates?`, and skipped ${stats.duplicates} duplicates`:""}.`);
+      $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=tr("完成","Done");
+      return;   // closing the dialog repositions the queue and releases the background work
     }
+    requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();
+    if(error)showToast(tr("导入未完成：已经成功加入的歌曲会保留","Import incomplete: songs already added remain available"));
   }
   async function settleImportProgress(stats,error=null){
     if(rescanModalMode==="importRunning")$("#rescanProgressFill").style.width="100%";
-    if(rescanModalMode==="importRunning")setImportModalText($("#rescanModalMessage"),error
+    if(rescanModalMode==="importRunning")$("#rescanModalMessage").textContent=error
       ?tr("正在保留已完成的导入结果…","Preserving completed import results…")
-      :tr("所有初始化已经完成…","All initialization is complete…"));
+      :tr("所有初始化已经完成…","All initialization is complete…");
     await yieldToInputPriority();await new Promise(resolve=>{
       // 7.3.2: close on paint commit instead of a fixed 240 ms wait.
       if(!document.hidden&&typeof requestAnimationFrame==="function")requestAnimationFrame(()=>requestAnimationFrame(resolve));
@@ -9333,15 +9336,13 @@ window.GPModules.register = function register(name,factory){
     if(overrideQueue&&!overrideQueue.length)overrideQueue=null;
     if(playMode==="shuffle"&&currentIndex>=0){shuffleTimeline=[currentIndex];shuffleTimelineCursor=0;}
   }
-  async function addFiles(fileList,options={}){   // options.quiet: skip duplicate toast; options.autoClose: close the progress modal automatically on completion; options.pickTrack:false leaves the choice to the resumed session
+  async function addFiles(fileList,options={}){   // options.quiet: the start-up load of the music folder, no toast; options.pickTrack:false leaves the choice to the resumed session
     const all = Array.from(fileList);
     const audioFiles = all.filter(f => f.type.startsWith("audio/") || /\.(mp3|wav|m4a|flac|ogg|aac|wma)$/i.test(f.name));
-    if(audioFiles.length === 0) return;
-    if(importRunning||metadataRescanRunning)return;
+    if(audioFiles.length === 0){if(options.prepared)finishImportProgress({files:0});return;}
+    if((importRunning&&!options.prepared)||metadataRescanRunning)return;
     importQuiet=options.quiet===true;
-    importAutoClose=options.autoClose===true;
     openImportProgress(audioFiles.length);
-    try{
 
     const renderStart=libraryRenderCommits;
     const startedAt=performance.now();
@@ -9421,10 +9422,6 @@ window.GPModules.register = function register(name,factory){
     // decoding continues in the background slot and refreshes Daily Mix when
     // done, so large imports no longer block the modal.
     queueSpectrumAnalysis(tracks,{foreground:false});
-    }catch(error){
-      if(importRunning)finishImportProgress(null,error);
-      throw error;
-    }
   }
 
   function saveMusicManifestFromPlaylist(){
@@ -9522,7 +9519,6 @@ window.GPModules.register = function register(name,factory){
       await addFiles(changedFiles,{quiet:false,pickTrack:options.pickTrack&&hydratedTracks.length===0});
     }
   }
-
 
   let metadataRescanRunning=false;
   const retiredArtworkUrls=new Set();
@@ -9664,6 +9660,7 @@ window.GPModules.register = function register(name,factory){
     track.sourceKey=songIdentity(artist,title);track.fileSize=file.size;track.fileLastModified=file.lastModified||0;track.mimeType=file.type||"";
     track.relativePath=file.webkitRelativePath||track.relativePath||"";track.format=audioFormatFromName(file.name);track.bitrateKbps=estimateTrackBitrate(file.size,track.duration);
     replaceTrackArtwork(track,coverBlob,thumbBlob);
+    if(playlist[currentIndex]===track&&typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
     const base=previous||createPersistentTrackSnapshot(track,null),spectrumId=track.spectrumId||track.audioEssenceKey||track.contentKey;
     const aliases=Array.from(new Set([...(base.identityLinks?.artistAliases||[]),beforeVersion.metadata.artist,artist].filter(Boolean)));
     const titleAliases=Array.from(new Set([...(base.identityLinks?.titleAliases||[]),beforeVersion.metadata.title,title].filter(Boolean)));
@@ -9733,7 +9730,57 @@ window.GPModules.register = function register(name,factory){
   }
   function reserveTrackDetailWindow(duration=330){trackDetailHoldUntil=Math.max(trackDetailHoldUntil,performance.now()+duration);}
 
+  let lastMediaSessionMetaKey="",lastMediaSessionPositionAt=0;
+  function buildMediaSessionArtwork(track){
+    if(!track)return [];
+    // Prefer the pre-generated 192x192 thumbnail so Windows Control Center (SMTC)
+    // updates instantaneously instead of decoding multi-MB full artwork on every skip.
+    const src=track.thumbUrl||track.coverUrl||"";
+    if(!src)return [];
+    const entry={src};
+    if(track.thumbUrl&&src===track.thumbUrl)entry.sizes="192x192";
+    return [entry];
+  }
+  function syncMediaSessionMetadata(track=playlist[currentIndex]||null,force=false){
+    if(!("mediaSession" in navigator)||typeof MediaMetadata==="undefined"||!track)return;
+    const title=track.title||track.name||"Glass Player",artist=track.artist||"",album=track.album||"";
+    const artwork=buildMediaSessionArtwork(track),artSrc=artwork[0]?.src||"";
+    const key=`${title}\0${artist}\0${album}\0${artSrc}`;
+    if(!force&&key===lastMediaSessionMetaKey&&navigator.mediaSession.metadata)return;
+    lastMediaSessionMetaKey=key;
+    try{navigator.mediaSession.metadata=new MediaMetadata({title,artist,album,artwork});}catch(error){}
+  }
+  function syncMediaSessionPosition(force=false){
+    if(!("mediaSession" in navigator)||typeof navigator.mediaSession.setPositionState!=="function")return;
+    const now=performance.now();
+    if(!force&&now-lastMediaSessionPositionAt<800)return;
+    const track=playlist[currentIndex]||null;
+    const duration=Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:(Number.isFinite(track?.duration)&&track.duration>0?track.duration:0);
+    if(!duration)return;
+    const position=Math.max(0,Math.min(duration,Number.isFinite(audio.currentTime)?audio.currentTime:0));
+    const rate=Number.isFinite(audio.playbackRate)&&audio.playbackRate>0?audio.playbackRate:(playbackRate||1);
+    lastMediaSessionPositionAt=now;
+    try{navigator.mediaSession.setPositionState({duration,playbackRate:rate,position});}catch(error){}
+  }
+  function syncMediaSessionState(playing=isPlaying){
+    const active=Boolean(playing);
+    if("mediaSession" in navigator){try{navigator.mediaSession.playbackState=active?"playing":"paused";}catch(error){}}
+    try{globalThis.glassAPI?.setPlaybackActive?.(active);}catch(error){}
+  }
+  function syncMediaSession(options={}){
+    const track=options.track||playlist[currentIndex]||null,force=Boolean(options.force);
+    const playing=typeof options.playing==="boolean"?options.playing:(isPlaying||wantsPlayback);
+    if(track)syncMediaSessionMetadata(track,force);
+    syncMediaSessionState(playing);
+    syncMediaSessionPosition(force);
+  }
+
   function updateNowPlayingUI(t){
+    // Push Media Session metadata & timeline synchronously (outside rAF) so Windows Control Center
+    // updates with zero lag and stays accurate even while the window is minimized.
+    syncMediaSessionMetadata(t,true);
+    syncMediaSessionPosition(true);
+    if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
     transitionNowPlayingMeta(t.title,t.artist);
     syncNowFormatTag(t);
     seekProgress = 0; drawWaveform();
@@ -9747,9 +9794,6 @@ window.GPModules.register = function register(name,factory){
       if(revision!==trackDetailRevision||currentIndex!==trackIndex)return;
       updateAmbient();if(!importRunning)renderMiniQueue({instantPosition:false});applyAdaptiveAccent();
       updateTrackInfoCard(t);if(soundPanelActive)loadWaveformFor(t);
-      if("mediaSession" in navigator&&typeof MediaMetadata!=="undefined"){
-        try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title||t.name||"Glass Player",artist:t.artist||"",album:t.album||"",artwork:t.coverUrl?[{src:t.coverUrl}]:[]});}catch(error){}
-      }
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP(true);
     };
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -9761,10 +9805,13 @@ window.GPModules.register = function register(name,factory){
   function loadTrack(idx, autoplay){
     if(!Number.isInteger(idx)||idx<0 || idx>=playlist.length) return;
     clearNativeEndPause();
-    const doCrossfade = crossfadeEnabled && currentIndex !== -1 && autoplay !== false && isPlaying;
+    // Keep the MediaSession continuous across natural track-end handoffs too (when isPlaying
+    // briefly dipped on terminal pause while wantsPlayback remained true) by swapping decks
+    // instead of clearing audio.src on the sole active media element.
+    const keepPlayingSession = currentIndex !== -1 && autoplay !== false && (isPlaying || wantsPlayback);
+    const doCrossfade = crossfadeEnabled && keepPlayingSession && isPlaying;
     if(doCrossfade){ crossfadeTo(idx); return; }
-    const doClickSafeSwap=currentIndex!==-1&&autoplay!==false&&isPlaying;
-    if(doClickSafeSwap){crossfadeTo(idx,.024);return;}
+    if(keepPlayingSession){crossfadeTo(idx,.024);return;}
 
     flushHistory();
     if(crossfadeSwapTimer){ clearTimeout(crossfadeSwapTimer); crossfadeSwapTimer=null; }
@@ -9787,6 +9834,7 @@ window.GPModules.register = function register(name,factory){
   function crossfadeTo(idx,durationOverride=null){
     if(!Number.isInteger(idx)||idx<0||idx>=playlist.length)return;
     clearNativeEndPause();
+    if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     ensureAudioCtx();
     flushHistory();
     if(crossfadeSwapTimer){ clearTimeout(crossfadeSwapTimer); crossfadeSwapTimer=null; }
@@ -9877,7 +9925,7 @@ window.GPModules.register = function register(name,factory){
   }
   function setPlaybackVisualState(playing,forceRender=false){
     const next=!!playing,changed=isPlaying!==next;isPlaying=next;
-    if("mediaSession" in navigator){try{navigator.mediaSession.playbackState=next?"playing":"paused";}catch(error){}}
+    if(next||!nativeEndPausePending)syncMediaSessionState(next);
     /* A later native pause event must not restart the 720 ms stop timeline.
        The record and reader are armed exactly once on the real state edge. */
     if(changed){syncDiscRotationTimeline(next);$("#diskReader").classList.toggle("engaged",next&&coverDisplayMode==="rotate");}
@@ -9912,22 +9960,34 @@ window.GPModules.register = function register(name,factory){
   function playAudio(){
     clearNativeEndPause();
     ensureAudioCtx();
+    if(audioCtx?.state === "suspended") audioCtx.resume().catch(()=>{});
     if(playMode!=="repeatOne"&&manualQueueActive&&!playingQueuedTrack&&playQueue.length){
       const queuedIdx=takeNextQueuedIndex();
       if(queuedIdx!==null){beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx,true);return;}
     }
-    if(currentIndex === -1){ if(playlist.length) loadTrack(0,true); return; }
+    if(currentIndex === -1){
+      if(playlist.length){ pendingAutoPlayOnReady=false; loadTrack(0,true); }
+      else pendingAutoPlayOnReady=true;
+      return;
+    }
+    pendingAutoPlayOnReady=false;
+    if(!audio.src && playlist[currentIndex]){
+      audio.src = ensureTrackMediaURL(playlist[currentIndex]);
+    }
     if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     const firstQueueAlignment=firstPlaybackQueueAlignment&&!manualQueueActive;
     if(firstQueueAlignment)positionCurrentQueueRow(false);
     const target=audio,token=++playbackIntentToken;wantsPlayback=true;pendingPlayToken=token;resetBehaviorMediaClock();
+    syncMediaSessionMetadata(playlist[currentIndex]||null,true);
     const desiredVolume=parseFloat($("#vol").value)||0.7,now=audioCtx.currentTime;
     masterGain.gain.cancelScheduledValues(now);masterGain.gain.setValueAtTime(0,now);
     target.play().then(()=>{
       if(pendingPlayToken===token)pendingPlayToken=0;
       if(token!==playbackIntentToken||!wantsPlayback||target!==audio){target.pause();return;}
       const fadeNow=audioCtx.currentTime;masterGain.gain.cancelScheduledValues(fadeNow);masterGain.gain.setValueAtTime(0,fadeNow);masterGain.gain.linearRampToValueAtTime(desiredVolume,fadeNow+.02);
-      setPlaybackVisualState(!target.paused&&!target.ended);
+      const active=!target.paused&&!target.ended;
+      setPlaybackVisualState(active);
+      if(active)syncMediaSession({force:true,playing:true});
       firstPlaybackQueueAlignment=false;
       queueAlignOnNextPlayback=false;
       if(!manualQueueActive&&!firstQueueAlignment)positionCurrentQueueRow(false);
@@ -9941,7 +10001,7 @@ window.GPModules.register = function register(name,factory){
     clearNativeEndPause();
     settleBehaviorProgress();emitListeningCheckpoint("pause");
     flushHistory();
-    playbackIntentToken++;pendingPlayToken=0;wantsPlayback=false;
+    playbackIntentToken++;pendingPlayToken=0;wantsPlayback=false;pendingAutoPlayOnReady=false;
     if(crossfadeSwapTimer){clearTimeout(crossfadeSwapTimer);crossfadeSwapTimer=null;}
     crossfading=false;
     if(audioCtx){
@@ -9957,9 +10017,14 @@ window.GPModules.register = function register(name,factory){
       },24);
     }else decks.forEach(deck=>deck.pause());
     setPlaybackVisualState(false);
+    syncMediaSessionPosition(true);
     if(!manualQueueActive)positionCurrentQueueRow(false);
   }
-  function togglePlay(){ if(audio.ended){playAudio();return;} (wantsPlayback||!audio.paused) ? pauseAudio() : playAudio(); }
+  function togglePlay(){
+    if(audio.ended){playAudio();return;}
+    if(pendingAutoPlayOnReady&&!playlist.length){pendingAutoPlayOnReady=false;return;}
+    (wantsPlayback||(isPlaying&&!audio.paused)) ? pauseAudio() : playAudio();
+  }
   function updatePlayIcon(){
     $("#playIcon").innerHTML = isPlaying ? '<rect x="7" y="5" width="4" height="14" rx="1.4"/><rect x="13" y="5" width="4" height="14" rx="1.4"/>' : '<path d="M9.25 5.7C8.5 5.25 8 5.62 8 6.5v11c0 .88.5 1.25 1.25.8l9.1-5.5c.78-.47.78-1.13 0-1.6z"/>';
     $("#miniEq").classList.toggle("playing", isPlaying);
@@ -10009,7 +10074,7 @@ window.GPModules.register = function register(name,factory){
   function prevTrack(){
     if(playlist.length===0) return;
     reserveAmbientTransitionWindow(340);reserveTrackDetailWindow(330);
-    if(audio.currentTime>3){settleBehaviorProgress();recordBehaviorEvent("replay",playlist[currentIndex],{position:audio.currentTime,duration:audio.duration,selectionSource:behaviorRuntime.source});audio.currentTime=0;resetBehaviorMediaClock();return;}
+    if(audio.currentTime>3){settleBehaviorProgress();recordBehaviorEvent("replay",playlist[currentIndex],{position:audio.currentTime,duration:audio.duration,selectionSource:behaviorRuntime.source});audio.currentTime=0;resetBehaviorMediaClock();syncMediaSessionPosition(true);return;}
     judgeAndRecordTransition();
     if(playMode==="shuffle"){
       const previous=previousShuffleIndex();
@@ -11097,8 +11162,8 @@ window.GPModules.register = function register(name,factory){
 
   /* ================= audio events (bound to both decks) ================= */
   decks.forEach(d => {
-    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncTraditionalPiP();}});
-    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncTraditionalPiP();}});
+    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
+    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
     d.addEventListener("pause",()=>{
       if(d!==audio)return;
       // A native pause may arrive at the terminal media time before `ended`.
@@ -11108,7 +11173,7 @@ window.GPModules.register = function register(name,factory){
       const atNaturalEnd=Number.isFinite(d.duration)&&d.duration>0&&Number.isFinite(d.currentTime)&&d.currentTime>=d.duration-.05&&wantsPlayback&&isPlaying;
       if(atNaturalEnd){deferNativeEndPause(d);setPlaybackVisualState(false);syncTraditionalPiP();return;}
       emitListeningCheckpoint("pause");
-      setPlaybackVisualState(false);syncTraditionalPiP();
+      setPlaybackVisualState(false);syncMediaSessionPosition(true);syncTraditionalPiP();
       if(!pendingPlayToken)wantsPlayback=false;
     });
     d.addEventListener("error",()=>{
@@ -11119,13 +11184,18 @@ window.GPModules.register = function register(name,factory){
       if(d !== audio || !audio.duration) return;
       settleBehaviorProgress();
       seekProgress = audio.currentTime/audio.duration;
-      drawWaveform();
+      if(!document.hidden){
+        drawWaveform();
+        $("#curTime").textContent = fmtTime(audio.currentTime);
+      }
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP();
-      $("#curTime").textContent = fmtTime(audio.currentTime);
+      syncMediaSessionPosition(false);
       if(audio.currentTime - lastTimeMark > 4) flushHistory();
       maybeTriggerAutoCrossfade();
     });
-    d.addEventListener("loadedmetadata", () => { if(d === audio) $("#durTime").textContent = fmtTime(audio.duration); });
+    d.addEventListener("loadedmetadata", () => { if(d === audio){ $("#durTime").textContent = fmtTime(audio.duration); syncMediaSessionPosition(true); } });
+    d.addEventListener("seeked", () => { if(d === audio) syncMediaSessionPosition(true); });
+    d.addEventListener("ratechange", () => { if(d === audio) syncMediaSessionPosition(true); });
     d.addEventListener("ended", () => { if(d === audio) onEnded(); });
   });
 
@@ -11160,36 +11230,83 @@ window.GPModules.register = function register(name,factory){
   bindImmediateMotion($("#nextBtn"),"gp-skip-motion",300);
   bindImmediateMotion($("#prevBtn"),"gp-skip-motion",300);
 
-  /* 5.5.2: browsers do not expose Fn as a modifier. Fn+F11 therefore arrives
-     as ordinary F11 and cannot be distinguished from a raw function key.
-     Keep F9/F11 browser-owned; retain the requested F10 toggle and true media events. */
-  const functionKeyPlayback={F10:togglePlay,MediaTrackPrevious:prevTrack,MediaPlayPause:togglePlay,MediaTrackNext:nextTrack};
+  /* Global F9 / F10 / F11 hotkeys + native SMTC / Bluetooth AVRCP Media Session transport control:
+     - In Electron, globalShortcut registers only bare F9/F10/F11 so those custom shortcuts work
+       globally at all times (before first manual play, after pausing, unfocused, minimized, or hidden),
+       delivered via glassAPI.onMediaControl.
+     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) are left unclaimed by Win32
+       RegisterHotKey so Windows SMTC routes play/pause/next/previous natively into navigator.mediaSession.
+     - Focused keydown handles bare F9/F10/F11 as a fallback (browser mode or if another app owns the
+       global hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  const functionKeyAction={F9:"prev",F10:"toggle",F11:"next",MediaTrackPrevious:"prev",MediaPlayPause:"toggle",MediaTrackNext:"next"};
+  const playbackControlHandlers={prev:prevTrack,toggle:togglePlay,next:nextTrack,play:playAudio,pause:pauseAudio};
+  const playbackControlBucket={prev:"prev",next:"next",toggle:"playState",play:"playState",pause:"playState"};
   const playbackKeyActivation=new Map();
-  function playbackKeyName(event){return functionKeyPlayback[event.code]?event.code:(functionKeyPlayback[event.key]?event.key:null);}
+  function triggerPlaybackControl(actionName){
+    const action=playbackControlHandlers[actionName];if(!action)return;
+    const bucket=playbackControlBucket[actionName]||actionName;
+    const now=performance.now(),last=playbackKeyActivation.get(bucket)||-Infinity;
+    if(now-last<120)return;
+    playbackKeyActivation.set(bucket,now);
+    action();
+  }
+  function playbackKeyName(event){return functionKeyAction[event.code]?event.code:(functionKeyAction[event.key]?event.key:null);}
   function runPlaybackKey(event){
-    const key=playbackKeyName(event),action=functionKeyPlayback[key];if(!action)return;
+    if(event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
+    const key=playbackKeyName(event),actionName=functionKeyAction[key];if(!actionName)return;
     if(key.startsWith("Media")&&"mediaSession" in navigator)return;
     const target=event.target;
     if(target?.matches?.("input,textarea,select,[contenteditable='true']"))return;
     event.preventDefault();event.stopImmediatePropagation();
     if(event.repeat)return;
-    const now=performance.now(),last=playbackKeyActivation.get(key)||-Infinity;
-    if(now-last<120)return;
-    playbackKeyActivation.set(key,now);action();
+    triggerPlaybackControl(actionName);
   }
-  /* Edge exposes the same media press through Media Session. Listening to
+  /* Edge/Chromium exposes hardware media presses through Media Session. Listening to
      both keydown and Media Session makes press/release toggle twice. Use the
      keyboard route only as a fallback when Media Session is unavailable. */
   window.addEventListener("keydown",runPlaybackKey,true);
-  window.addEventListener("blur",()=>playbackKeyActivation.clear());
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)playbackKeyActivation.clear();});
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden&&currentIndex>=0&&audio.duration){
+      seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
+      drawWaveform();
+      $("#curTime").textContent=fmtTime(audio.currentTime);
+    }
+    if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+  });
+  try{
+    globalThis.glassAPI?.onMediaControl?.((action)=>{triggerPlaybackControl(action);});
+    globalThis.glassAPI?.onWindowMinimized?.(()=>{
+      if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+    });
+  }catch(error){}
   if("mediaSession" in navigator){
-    try{
-      navigator.mediaSession.setActionHandler("previoustrack",prevTrack);
-      navigator.mediaSession.setActionHandler("play",()=>{if(!isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("pause",()=>{if(isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("nexttrack",nextTrack);
-    }catch(error){}
+    const bindMediaSessionAction=(name,handler)=>{try{navigator.mediaSession.setActionHandler(name,handler);}catch(error){}};
+    bindMediaSessionAction("previoustrack",()=>triggerPlaybackControl("prev"));
+    bindMediaSessionAction("play",()=>triggerPlaybackControl("play"));
+    bindMediaSessionAction("pause",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("stop",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("nexttrack",()=>triggerPlaybackControl("next"));
+    bindMediaSessionAction("seekto",(details)=>{
+      if(!details||!Number.isFinite(details.seekTime)||!audio.duration)return;
+      const nextTime=Math.max(0,Math.min(audio.duration,details.seekTime));
+      if(details.fastSeek&&typeof audio.fastSeek==="function")audio.fastSeek(nextTime);
+      else audio.currentTime=nextTime;
+      seekProgress=nextTime/audio.duration;
+      if(!document.hidden){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekbackward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.max(0,audio.currentTime-offset);
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekforward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.min(audio.duration,audio.currentTime+offset);
+      syncMediaSessionPosition(true);
+    });
   }
   document.addEventListener("keydown", (e) => {
     if(e.target.matches?.("input,textarea,select,[contenteditable='true']")) return;
@@ -11302,18 +11419,17 @@ window.GPModules.register = function register(name,factory){
   defaultFolderButton?.addEventListener("click",async()=>{
     const chooseDefaultFolder=window.GP?.commands?.chooseDefaultMusicFolder;
     if(typeof chooseDefaultFolder!=="function"){
-      if(defaultFolderHint)defaultFolderHint.textContent=tr("当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
+      GP.i18n.setText(defaultFolderHint,"当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
       return;
     }
     defaultFolderButton.disabled=true;
     try{
       const count=Number(await chooseDefaultFolder())||0;
-      if(defaultFolderHint)defaultFolderHint.textContent=count
-        ?tr(`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found {count} audio files this time.`).replace("{count}",String(count))
-        :tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
+      if(count)GP.i18n.setText(defaultFolderHint,`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found ${count} audio files this time.`);
+      else GP.i18n.setText(defaultFolderHint,"默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
       showToast(count?tr("已保存默认文件夹；本次已完成导入。","Default folder saved; its music was imported this time."):tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder."));
     }catch(error){
-      if(error?.name!=="AbortError")showToast(tr("默认文件夹未保存。","The default folder was not saved."));
+      if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));
     }finally{defaultFolderButton.disabled=false;}
   });
 
@@ -11520,10 +11636,11 @@ window.GPModules.register = function register(name,factory){
   function renderDataVaultStatus({state,savedAt}){
     const hint=$("#dataVaultHint");
     if(!hint)return;
-    if(state==="unavailable")hint.textContent=tr("仅 localhost 可用","Only on localhost");
-    else if(state==="conflict")hint.textContent=tr("重新打开后合并","Reopen to merge");
-    else if(state==="failed")hint.textContent=tr("暂时无法保存","Couldn't save");
-    else hint.textContent=savedAt?tr(`上次保存：${new Date(savedAt).toLocaleString()}`,`Last saved: ${new Date(savedAt).toLocaleString()}`):tr("约每小时保存一次","Saves about hourly");
+    if(state==="unavailable")GP.i18n.setText(hint,"仅 localhost 可用","Only on localhost");
+    else if(state==="conflict")GP.i18n.setText(hint,"重新打开后合并","Reopen to merge");
+    else if(state==="failed")GP.i18n.setText(hint,"暂时无法保存","Couldn't save");
+    else if(savedAt)GP.i18n.setText(hint,`上次保存：${new Date(savedAt).toLocaleString()}`,`Last saved: ${new Date(savedAt).toLocaleString()}`);
+    else GP.i18n.setText(hint,"约每小时保存一次","Saves about hourly");
   }
   // Data import and export use the music import's progress window
   let dataTransferRunning=false;
@@ -11931,8 +12048,8 @@ window.GPModules.register = function register(name,factory){
     applyTheme(); updateVolIcon();
   }
   /* ================= stable Edge window fitting ================= */
-  const APP_MIN_WIDTH = 1040;
-  const APP_MIN_HEIGHT = 800;
+  const APP_MIN_WIDTH = 900;
+  const APP_MIN_HEIGHT = 640;
   const initialFrameRatio=(window.outerWidth&&window.innerWidth)?window.outerWidth/window.innerWidth:1;
   let viewportFitFrame = 0;
 
@@ -11963,12 +12080,12 @@ window.GPModules.register = function register(name,factory){
     const rasterStep=1/(64*Math.max(1,Math.round(window.devicePixelRatio||1)));
     const scale=rawScale>=.999?1:Math.max(.5,Math.floor(rawScale/rasterStep)*rasterStep);
     const shell = $("#appShell");
-    shell.style.width = (width / scale) + "px";
-    shell.style.height = (height / scale) + "px";
-    /* Chromium layout zoom keeps glyphs in the text rasterization pipeline.
-       Scaling the complete shell as one texture made fractional-size text rough. */
+    shell.style.width = scale === 1 ? "100vw" : (width / scale) + "px";
+    shell.style.height = scale === 1 ? "100vh" : (height / scale) + "px";
+    /* Chromium layout zoom keeps glyphs in the text rasterization pipeline when
+       scaling down tiny windows, and stays unset at 1:1 so ClearType stays crisp. */
     shell.style.transform = "none";
-    shell.style.zoom = scale;
+    shell.style.zoom = scale === 1 ? "" : String(scale);
     document.documentElement.style.setProperty("--ui-scale", scale.toFixed(4));
     document.body.classList.toggle("compact-window", scale < .999);
     fitActiveView();
@@ -12153,13 +12270,38 @@ window.GPModules.register = function register(name,factory){
   const playbackService=GPModules.createPlaybackService({bus,events:contracts.events,runtime:{play:playAudio,pause:pauseAudio,toggle:togglePlay,playTrack:(trackId,options={})=>audioEngine.loadTrack(trackId,options.autoplay!==false),next:nextTrack,previous:prevTrack,seek:audioEngine.seek,setVolume:audioEngine.setVolume,snapshot:audioEngine.getRuntimeSnapshot}});
   const queueService=GPModules.createQueueService({add:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"end"):false;},playNext:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"next"):false;},remove:removeQueuedAt,clear:clearPlayQueue,reorder:moveQueuedTrack,resolveNextTrack:()=>playQueue[0]||null,resolvePreviousTrack:()=>shuffleTimeline[shuffleTimelineCursor-1]||null,getVisibleQueue:()=>Object.freeze([...playQueue]),restoreLibraryOrder:releaseQueuePlaybackContext});
   const libraryService=GPModules.createLibraryService({pickFiles:adapters.file.pickAudioFiles,pickFolder:adapters.file.pickAudioFolder,importFiles:addFiles,rescan:rescanImportedLibrary,sort:mode=>{librarySortMode=mode;render($("#search")?.value||"");},search:query=>render(query),getTracks:()=>Object.freeze(playlist.map(track=>Object.freeze({id:track.id,title:track.title,artist:track.artist,album:track.album||""})))});
-  const autoImportDefaultFolder=files=>files.length?libraryService.importFiles(files):undefined;
-  const chooseDefaultMusicFolder=async()=>{const files=await fileAdapter.pickAndRememberAudioFolder();await autoImportDefaultFolder(files);return files.length;};
+  let folderImportTask=null;
+  const chooseDefaultMusicFolder=()=>{
+    if(folderImportTask)return folderImportTask;
+    folderImportTask=(async()=>{
+      let prepared=false;
+      try{
+        if(fileAdapter.hasNativeMusicFolder()){
+          // Choosing a new native root also changes the URLs used by the current startup batch.
+          if(importRunning&&importQuiet){importQuiet=false;openImportProgress(importProgressState?.total||0);}
+          await startupLibrary.catch(()=>{});
+        }
+        const files=await fileAdapter.pickAndRememberAudioFolder(async()=>{
+          // An explicit import must not disappear into the quiet startup import's busy guard.
+          await startupLibrary.catch(()=>{});
+          if(importRunning||metadataRescanRunning||dataTransferRunning)throw new Error("Another library operation is running");
+          openImportProgress(null);prepared=true;
+          await yieldToInputPriority();
+        });
+        await libraryService.importFiles(files,{prepared});
+        return files.length;
+      }catch(error){
+        if(prepared)finishImportProgress(null,error);
+        throw error;
+      }finally{folderImportTask=null;}
+    })();
+    return folderImportTask;
+  };
   if(fileAdapter.supportsPersistedAudioFolder()){
     $("#addFolderBtn")?.addEventListener("click",async event=>{
       event.preventDefault();event.stopImmediatePropagation();
       try{await chooseDefaultMusicFolder();}
-      catch(error){if(error?.name!=="AbortError")finishImportProgress(null,error);}
+      catch(error){if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));}
     },{capture:true});
   }
   const spectrumService=GPModules.createSpectrumService({analyzer:spectrumAnalyzer,storage:adapters.storage,bus,events:contracts.events});
@@ -12214,17 +12356,21 @@ window.GPModules.register = function register(name,factory){
       if(saved.panel)$(`#panelTabs [data-tab="${saved.panel}"]:not(.active)`)?.click();
     }
     sessionReady=true;lastSession="";saveSession();
+    if(pendingAutoPlayOnReady&&playlist.length>0){
+      pendingAutoPlayOnReady=false;
+      playAudio();
+    }
   }
   setInterval(saveSession,2000);
   addEventListener("pagehide",saveSession);document.addEventListener("visibilitychange",()=>{if(document.hidden)saveSession();});
-  /* Electron: the remembered music folder loads at start-up with the live progress modal (closing automatically when done),
-     and the session resumes once it has. The browser build keeps 7.6.3's rule: it never imports by itself, so only the page and panel resume */
+  /* Electron: the remembered music folder hydrates unchanged songs straight from the saved manifest & cache with zero
+     audio reads, and shows the full manual-style import dialog only for new, modified, or uncached files. */
   const nativeFolder=fileAdapter.hasNativeMusicFolder();
-  const startupLibrary=nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:false,pickTrack:!readSession()?.track})):null):Promise.resolve();
-  startupLibrary.catch(error=>{console.warn("[GP] Music folder load failed",error);if(importRunning)finishImportProgress(null,error);}).finally(restoreSession);
-  if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(hint)hint.textContent=dir
-    ?tr(`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`)
-    :tr("选择后，每次打开 Glass Player 都会自动载入，并回到上次的位置。","Once chosen, it loads every time Glass Player opens, right where you left off.");}).catch(()=>{});
+  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:false,pickTrack:!readSession()?.track})):null):Promise.resolve())
+    .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);})
+    .finally(restoreSession);
+  if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(dir)GP.i18n.setText(hint,`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`);
+    else GP.i18n.setText(hint,"选择后，每次打开 Glass Player 都会自动载入，并回到上次的位置。","Once chosen, it loads every time Glass Player opens, right where you left off.");}).catch(()=>{});
   showDataRestored();
   GPDataVault.start({beforeReload:()=>{historyStoreCache=null;historyStoreDirty=false;},onStatus:renderDataVaultStatus,onProgress:({percent,...detail})=>{if(rescanModalMode!=="dataRunning")openDataProgress(tr("正在载入你的数据","Loading Your Data"),tr("正在准备…","Getting ready…"));paintDataProgress(percent,detail);}});
 })();
