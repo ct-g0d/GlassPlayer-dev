@@ -15,16 +15,41 @@
       ]
     },
     {
+      version:"8.0.1", date:"2026-12-06", kind:"patch",
+      summary:"VELVET DRIFT：全新声学氛围流随机播放与 30 首平滑过渡曲线，告别冷热曲风突变；新增本地曲库清单与增量比对，打开即秒载未变动歌曲。",
+      sections:[
+        {title:"氛围流随机播放",items:[
+          "重构随机播放算法，结合缓存能量、节奏动态、MFCC 音色与细分的离线曲风图谱（拆分华语流行、抒情、舞曲流行、独立流行）评估曲目过渡，避免慢歌直接跳入高能舞曲。",
+          "相同氛围下自然支持中英文等跨语种衔接，并在约 30 首歌的跨度内平滑渐变切换音乐氛围与曲风。",
+          "新增早跳排斥与会话防重复衰减，兼顾大曲库艺人平衡与全库覆盖率；修复自建歌单与「我喜欢」中随机播放未生效以及移除歌曲后随机返回历史错位的问题。"
+        ]},
+        {title:"零等待曲库启动",items:[
+          "新增 music-manifest.json 本地清单与 IndexedDB 批量读取：启动时按路径、大小与修改时间快速比对，未变动的歌曲直接秒级恢复，不再重复读取音频文件。",
+          "仅对新增或修改的歌曲执行增量导入，并使用与手动导入一致的进度窗口与完成摘要。"
+        ]}
+      ],english:{summary:"VELVET DRIFT introduces an acoustic atmosphere-flow shuffle with a smooth 30-song drift arc and zero-wait manifest hydration so unchanged libraries load instantly.",sections:[
+        {title:"Atmosphere Flow Shuffle",items:[
+          "Rebuilt shuffle around cached arousal, rhythmic flux, dynamic range, tempo, MFCC timbre and a split genre graph (separating Mandopop/Cantopop, Ballad, Dance-Pop and Indie Pop) to prevent jarring mood cliffs.",
+          "Cross-language transitions flow freely whenever the atmosphere matches, gradually fading across moods and genres over a 30-song arc.",
+          "Added synchronous early-skip repulsion and session repeat-bag decay for broader library coverage, plus fixes for playlist/Liked shuffle and shuffle-history re-indexing on track removal."
+        ]},
+        {title:"Zero-Wait Library Startup",items:[
+          "Added an atomic music-manifest.json index with bulk IndexedDB hydration: unchanged tracks restore directly from cache at startup without re-reading audio files.",
+          "Only new or modified files run through import, using the exact same loading dialog and completion summary as manual folder imports."
+        ]}
+      ]}
+    },
+    {
       version:"7.8.0", date:"2026-11-06", kind:"minor",
       summary:"ENCORE UPDATE：Glass Player 现在会记住你的音乐文件夹。打开它，音乐就在你上次离开的地方，暂停着等你按下播放。",
       sections:[
         {title:"从上次停下的地方继续",items:["打开时回到上次的歌曲和播放位置，并保持暂停。","播放队列、所在页面和侧边面板也一并恢复。"]},
         {title:"默认音乐文件夹",items:["在设置中用系统对话框选择一次，之后每次打开都会自动载入。","歌曲直接从磁盘播放，拖动进度条依然即时跳转。"]},
-        {title:"导入",items:["导入在后台进行，不再弹出进度窗口；完成后用一条提示告诉你结果。","启动时载入音乐文件夹不会打扰你。"]}
+        {title:"导入",items:["在音乐库或设置中选择文件夹时，会显示查找音乐和导入的进度；导入完成后点击完成关闭。","启动时载入音乐文件夹不会打扰你；手动导入会等待正在进行的启动导入完成。"]}
       ],english:{summary:"ENCORE UPDATE remembers your music folder. Open Glass Player and your music is right where you left it, paused until you press play.",sections:[
         {title:"Right Where You Left Off",items:["Opening returns to the last song and the exact place in it, paused.","Your queue, the page you were on and the side panel come back too."]},
         {title:"Default Music Folder",items:["Choose it once in Settings with the system folder dialog, and it loads every time Glass Player opens.","Songs play straight from disk, and seeking stays instant."]},
-        {title:"Importing",items:["Importing runs in the background with no progress window, and a short notice tells you when it's done.","Loading the music folder at startup happens quietly."]}
+        {title:"Importing",items:["Choosing a folder in Library or Settings shows discovery and import progress; click Done when it finishes.","Loading the music folder at startup happens quietly; manual imports wait for a running startup import to finish."]}
       ]}
     },
     {
@@ -2614,6 +2639,7 @@
 
   const RELEASE_EN={
     "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "8.0.1":"VELVET DRIFT brings acoustic atmosphere-flow shuffle with a 30-song drift arc and zero-wait manifest hydration for instant startups.",
     "7.8.0":"ENCORE UPDATE remembers your music folder and opens right where you left off, paused.",
     "7.7.1":"FINAL PRESSING is the last intentionally maintained version of Glass Player. From here, it becomes part of my superapp, MacX.",
     "7.7.0":"LOCALIZATION UPDATE saves your data to your local disk and adds export and import in Settings. When today has no listening yet, Listening History opens on the most recent period that does.",
@@ -4065,14 +4091,14 @@
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
     const releaseButton=({release,i})=>`<button class="release-button ripple-target" data-release-index="${i}"><strong>${escapeHTML(release.version)}</strong></button>`;
-    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="7"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="7.4"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
+    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="8"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="8.0"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
     index.innerHTML = `<div class="release-index-label">${tr("选择版本","Select Version")}</div>${direct.map(releaseButton).join("")}${tree}`;
     if(!index.dataset.wired){index.addEventListener("click", e => {const summary=e.target.closest("summary");if(summary&&index.contains(summary)){e.preventDefault();toggleReleaseBranch(summary.parentElement);return;}const button = e.target.closest(".release-button");if(button)selectRelease(Number(button.dataset.releaseIndex),true);});index.dataset.wired="1";}
     selectRelease(1,false);
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 7.8.0 — ENCORE UPDATE`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.0.1 — VELVET DRIFT`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -4087,7 +4113,7 @@
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 7.8.0 ENCORE UPDATE.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.0.1 VELVET DRIFT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}

@@ -47,6 +47,7 @@
   
 
 
+  Object.assign(UI_EN,{"版本 8.0.1":"Ver. 8.0.1","当前版本 8.0.1 — VELVET DRIFT":"Current Version 8.0.1 — VELVET DRIFT","版本 8.0.1 — VELVET DRIFT":"Ver. 8.0.1 — VELVET DRIFT","VELVET DRIFT":"VELVET DRIFT"});
   Object.assign(UI_EN,{"版本 7.8.0":"Ver. 7.8.0","当前版本 7.8.0 — ENCORE UPDATE":"Current Version 7.8.0 — ENCORE UPDATE","版本 7.8.0 — ENCORE UPDATE":"Ver. 7.8.0 — ENCORE UPDATE","ENCORE UPDATE":"ENCORE UPDATE","FINAL PRESSING":"FINAL PRESSING"});
   Object.assign(UI_EN,{"版本 7.7.0":"Ver. 7.7.0","当前版本 7.7.0 — LOCALIZATION UPDATE":"Current Version 7.7.0 — LOCALIZATION UPDATE","版本 7.7.0 — LOCALIZATION UPDATE":"Ver. 7.7.0 — LOCALIZATION UPDATE","LOCALIZATION UPDATE":"LOCALIZATION UPDATE"});
   Object.assign(UI_EN,{"导出与导入":"Export and Import","约每小时保存一次":"Saves about hourly","磁盘数据库":"Disk Database","约每小时保存一次到 data/db，只写入有变化的内容。":"Saved to data/db about once an hour, writing only what changed.","导出数据":"Export Data","把听歌历史、偏好、分析缓存和封面保存为一个文件。":"Save your listening history, preferences, analysis cache and covers as one file.","导出":"Export","导入数据":"Import Data","从导出的文件恢复。只会添加和更新，不会删除现有记录；偏好会被文件中的设置替换。":"Restore from an exported file. It only adds and updates, never deletes records. Preferences are replaced by the ones in the file.","导入":"Import"});

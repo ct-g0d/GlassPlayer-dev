@@ -68,11 +68,33 @@ let mainWindow = null;
    through the same range-capable handler as the app's own files, and nothing outside the folder can be reached that way */
 const AUDIO_EXT = /\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i;
 const musicFolderFile = () => path.join(__dirname, 'data', 'music-folder.json');
+const musicManifestFile = () => path.join(path.dirname(musicFolderFile()), 'music-manifest.json');
 function musicFolder() {
   try {
     const dir = JSON.parse(fs.readFileSync(musicFolderFile(), 'utf8')).path;
     return dir && fs.statSync(dir).isDirectory() ? dir : null;
   } catch { return null; }
+}
+async function readMusicManifest() {
+  try {
+    const raw = await fsp.readFile(musicManifestFile(), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.entries !== 'object') return null;
+    return parsed;
+  } catch { return null; }
+}
+async function writeMusicManifest(payload) {
+  if (!payload || typeof payload !== 'object' || typeof payload.entries !== 'object') return false;
+  await fsp.mkdir(path.dirname(musicManifestFile()), { recursive: true });
+  const tmp = musicManifestFile() + '.' + Date.now() + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify({
+    version: 1,
+    folder: typeof payload.folder === 'string' ? payload.folder : (musicFolder() || ''),
+    savedAt: Date.now(),
+    entries: payload.entries
+  }), 'utf8');
+  await fsp.rename(tmp, musicManifestFile());
+  return true;
 }
 async function rememberMusicFolder(dir) {
   await fsp.mkdir(path.dirname(musicFolderFile()), { recursive: true });
@@ -279,6 +301,8 @@ function setupIpcHandlers() {
     return result.filePaths[0];
   });
   ipcMain.handle('music-folder-scan', async () => { const root = musicFolder(); return root ? scanMusicFolder(root) : null; });
+  ipcMain.handle('music-manifest-get', async () => readMusicManifest());
+  ipcMain.handle('music-manifest-save', async (_event, payload) => writeMusicManifest(payload));
 
   // Popup PiP sizing & corner monitoring
   const POPUP_SIZES = ['480x270', '340x84'];
