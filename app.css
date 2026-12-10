@@ -1066,6 +1066,11 @@ input[type="range"]:not(.eq-slider).dragging::-webkit-slider-thumb{ margin-top:-
   /* ================= 7.1.1 HOTFIX BUILD ================= */
   .brand-name-track{ display:inline-block; min-width:max-content; }
   .brand-name.brand-name-overflow .brand-name-track{ animation:gpBrandMarquee 5.2s ease-in-out infinite; }
+  /* While minimized or hidden in background/tray, freeze all CSS animations so Chromium's
+     compositor and GPU stay completely idle even with backgroundThrottling:false for audio. */
+  body.gp-window-hidden *, body.gp-window-hidden *::before, body.gp-window-hidden *::after{
+    animation-play-state:paused !important;
+  }
   @keyframes gpBrandMarquee{ 0%,18%{transform:translateX(0)} 48%,70%{transform:translateX(calc(-1 * var(--brand-scroll-distance,0px)))} 88%,100%{transform:translateX(0)} }
 
   /* Keep the ambient and its foreground panes visibly separate without

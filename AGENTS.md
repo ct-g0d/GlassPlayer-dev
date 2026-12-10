@@ -12,3 +12,6 @@ Hard architectural gates (singleton AudioContext/Deck A/B/GPModules, `SOURCE_ORD
 - Motion stays refresh-driven and elapsed-time based (120 Hz capable); popovers share the Snooze material; titles sample actual behind-surface contrast.
 - Keep English and Chinese (`src/data/i18n.js`) strings complete and consistent; release notes in `src/data/releases.js` stay user-facing (no placeholder/roadmap wording).
 - If a visual/product rule breaks twice, turn it into a test in `tests/` rather than adding prose here.
+
+## Workflow
+- **Git & PRs:** Branch off `nexus-hosted`, open a PR, verify checks pass, and **always merge your PR** once ready—then sync local `nexus-hosted` and delete the merged branch. Never leave completed PRs sitting open unless asked.

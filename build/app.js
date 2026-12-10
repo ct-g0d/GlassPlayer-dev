@@ -61,6 +61,9 @@ window.GPModules.register = function register(name,factory){
   let ambientToken = 0;
   let soundPanelActive = false;
   let loudnessNormalizationEnabled = false;
+  let gpWindowHidden = false;
+  let gpDeferredVisualSync = false;
+  function isWindowVisuallyHidden(){ return Boolean((typeof document !== "undefined" && document.hidden) || gpWindowHidden); }
   const deckA = new Audio(); deckA.preload = "auto";
   const deckB = new Audio(); deckB.preload = "auto";
   const decks = [deckA, deckB];
@@ -80,7 +83,7 @@ window.GPModules.register = function register(name,factory){
   let eqResponseProbeFilters=[],eqResponseFrequencies=null,eqResponseMagnitude=null,eqResponsePhase=null,eqResponseProduct=null;
   const deckGains = [null, null];
   const deckNormalizationGains = [null, null];
-  let audioDiagnosticTimer=0,audioDiagnosticTaps=null,audioDiagnosticTick=0;
+  let audioDiagnosticTimer=0,audioDiagnosticTaps=null,audioDiagnosticTick=0,audioDiagnosticNodes=null,audioDiagnosticSplitter=null;
   const audioDiagnosticState={version:GP_FUSION_ENGINE_VERSION,firstExceed:null,latest:null,samples:[]};
   function holdAudioParam(param,now){
     if(!param)return;
@@ -150,10 +153,20 @@ window.GPModules.register = function register(name,factory){
     for(const sample of record.data){const absolute=Math.abs(sample);if(absolute>peak)peak=absolute;squares+=sample*sample;}
     return{peak,rms:Math.sqrt(squares/Math.max(1,record.data.length))};
   }
-  function installAudioDiagnostics(nodes){
-    if(audioDiagnosticTimer)return;
-    const splitter=audioCtx.createChannelSplitter(2);nodes.final.connect(splitter);
-    const left=audioCtx.createAnalyser(),right=audioCtx.createAnalyser();left.fftSize=right.fftSize=512;left.smoothingTimeConstant=right.smoothingTimeConstant=0;splitter.connect(left,0);splitter.connect(right,1);
+  function stopAudioDiagnostics(){
+    if(audioDiagnosticTimer){clearInterval(audioDiagnosticTimer);audioDiagnosticTimer=0;}
+    if(audioDiagnosticTaps){
+      for(const key of ["mix","eq","spatial","final"]){try{audioDiagnosticNodes?.[key]?.disconnect(audioDiagnosticTaps[key].tap);}catch{}}
+      try{audioDiagnosticSplitter?.disconnect();}catch{}
+      try{audioDiagnosticNodes?.final?.disconnect(audioDiagnosticSplitter);}catch{}
+      audioDiagnosticTaps=null;audioDiagnosticSplitter=null;
+    }
+  }
+  function startAudioDiagnostics(){
+    if(audioDiagnosticTimer||!audioCtx||!audioDiagnosticNodes)return;
+    const nodes=audioDiagnosticNodes;
+    audioDiagnosticSplitter=audioCtx.createChannelSplitter(2);nodes.final.connect(audioDiagnosticSplitter);
+    const left=audioCtx.createAnalyser(),right=audioCtx.createAnalyser();left.fftSize=right.fftSize=512;left.smoothingTimeConstant=right.smoothingTimeConstant=0;audioDiagnosticSplitter.connect(left,0);audioDiagnosticSplitter.connect(right,1);
     audioDiagnosticTaps={mix:createAudioDiagnosticAnalyser(nodes.mix),eq:createAudioDiagnosticAnalyser(nodes.eq),spatial:createAudioDiagnosticAnalyser(nodes.spatial),final:createAudioDiagnosticAnalyser(nodes.final),left:{tap:left,data:new Float32Array(512)},right:{tap:right,data:new Float32Array(512)}};
     audioDiagnosticTimer=setInterval(()=>{
       if(!audioCtx||!audioDiagnosticTaps||!isPlaying)return;
@@ -166,7 +179,21 @@ window.GPModules.register = function register(name,factory){
       if(first&&!audioDiagnosticState.firstExceed)audioDiagnosticState.firstExceed={node:first,...snapshot};
       audioDiagnosticState.latest=snapshot;if(first||audioDiagnosticTick++%20===0){audioDiagnosticState.samples.push(snapshot);if(audioDiagnosticState.samples.length>240)audioDiagnosticState.samples.shift();}
     },100);
-    window.__GP_AUDIO_DIAGNOSTICS__=Object.freeze({get version(){return audioDiagnosticState.version;},get latest(){return audioDiagnosticState.latest;},get firstExceed(){return audioDiagnosticState.firstExceed;},get samples(){return audioDiagnosticState.samples.slice();},reset(){audioDiagnosticState.firstExceed=null;audioDiagnosticState.samples.length=0;}});
+  }
+  function installAudioDiagnostics(nodes){
+    // Keep diagnostics opt-in so 6 extra AnalyserNodes and a 10 Hz biquad/FFT polling timer
+    // do not burn CPU on the audio & main threads during normal listening.
+    audioDiagnosticNodes=nodes;
+    window.__GP_AUDIO_DIAGNOSTICS__=Object.freeze({
+      get version(){return audioDiagnosticState.version;},
+      get active(){return Boolean(audioDiagnosticTimer);},
+      get latest(){return audioDiagnosticState.latest;},
+      get firstExceed(){return audioDiagnosticState.firstExceed;},
+      get samples(){return audioDiagnosticState.samples.slice();},
+      enable(){startAudioDiagnostics();},
+      disable(){stopAudioDiagnostics();},
+      reset(){audioDiagnosticState.firstExceed=null;audioDiagnosticState.samples.length=0;}
+    });
   }
   function ensureAudioCtx(options={}){
     const resume=options.resume!==false;
@@ -227,7 +254,7 @@ window.GPModules.register = function register(name,factory){
     });
   }
   function paintMiniEq(timestamp=performance.now()){
-    miniEqFrame=0;if(!isPlaying||!analyser||document.hidden){resetMiniEq();return;}
+    miniEqFrame=0;if(!isPlaying||!analyser||isWindowVisuallyHidden()){resetMiniEq();return;}
     if(timestamp-miniEqLastPaint<GP_MOTION_FRAME_MS-.35){miniEqFrame=requestAnimationFrame(paintMiniEq);return;}
     const dt=Math.min(.05,Math.max(.001,(timestamp-(miniEqLastPaint||timestamp-GP_MOTION_FRAME_MS))/1000));miniEqLastPaint=timestamp;
     if(timestamp-miniEqLastSample>=42){
@@ -252,7 +279,7 @@ window.GPModules.register = function register(name,factory){
   function resetMiniEq(){if(miniEqFrame)cancelAnimationFrame(miniEqFrame);miniEqFrame=0;miniEqLastPaint=0;miniEqLastSample=0;miniEqLevels=[.18,.18,.18,.18];miniEqTargets=[.18,.18,.18,.18];miniEqHoldUntil=[0,0,0,0];drawMiniEq();}
   function syncMiniEqMeter(){
     const playerVisible=$(".view[data-view='player']")?.classList.contains("active");
-    if(isPlaying&&!document.hidden&&playerVisible){if(!miniEqFrame)miniEqFrame=requestAnimationFrame(paintMiniEq);}
+    if(isPlaying&&!isWindowVisuallyHidden()&&playerVisible){if(!miniEqFrame)miniEqFrame=requestAnimationFrame(paintMiniEq);}
     else resetMiniEq();
   }
   document.addEventListener("visibilitychange",syncMiniEqMeter);
@@ -6504,9 +6531,9 @@ window.GPModules.register = function register(name,factory){
     }
     return 0;
   }
-  function scheduleUserModelRefresh(){
+  function scheduleUserModelRefresh(minIntervalMs=60000){
     clearTimeout(neuralBuildTimer);
-    const delay=Math.max(700,60000-(Date.now()-lastNeuralBuildAt));
+    const interval=Math.max(60000,Number(minIntervalMs)||60000);const delay=Math.max(700,interval-(Date.now()-lastNeuralBuildAt));
     neuralBuildTimer=setTimeout(()=>refreshUserModel(),delay);
   }
   async function recordBehaviorEvent(type,track=null,context={}){
@@ -6519,7 +6546,7 @@ window.GPModules.register = function register(name,factory){
       updateFlowSession(type,track,context);
     }
     try{await GPDatabase.addBehaviorEvent(event);}catch(error){console.warn("Behavior event persistence failed",error);}
-    if(event.signal) scheduleUserModelRefresh();return event;
+    if(event.signal) scheduleUserModelRefresh(type==="listen_duration"?300000:60000);return event;
   }
   function mapAdd(map,key,value){if(!key)return;map[key]=(map[key]||0)+value;}
   function weightedMeanAdd(acc,value,weight){if(!Number.isFinite(value)||weight===0)return;acc.sum+=value*weight;acc.weight+=Math.abs(weight);}
@@ -7324,7 +7351,7 @@ window.GPModules.register = function register(name,factory){
   }
   function shouldDiscRotate(){
     if(!isPlayerViewActive())return false;
-    if(document.hidden)return false;
+    if(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)return false;
     if(isStaticCoverMode())return false;
     return true;
   }
@@ -7445,7 +7472,18 @@ window.GPModules.register = function register(name,factory){
         {transform:`translate3d(${-distance.toFixed(2)}px,0,0)`,offset:finish,easing:"linear"},
         {transform:`translate3d(${-distance.toFixed(2)}px,0,0)`,offset:1,easing:"linear"}
       ],{duration:total,iterations:Infinity,easing:"linear"});
+      if(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden){
+        try{titleMarqueeAnimation.pause();}catch(error){}
+      }
     }));
+  }
+  function syncTitleMarqueePlayback(){
+    if(!titleMarqueeAnimation)return;
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    try{
+      if(hidden)titleMarqueeAnimation.pause();
+      else if(titleMarqueeAnimation.playState==="paused")titleMarqueeAnimation.play();
+    }catch(error){}
   }
   function refreshNowTitleMarquee(){
     const host=$("#nowTitle");if(!host)return;
@@ -7623,7 +7661,9 @@ window.GPModules.register = function register(name,factory){
   }
 
   document.addEventListener("visibilitychange",()=>{
-    if(document.hidden){
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    syncTitleMarqueePlayback();
+    if(hidden){
       pauseDiscRotation();
     }else{
       if(isPlayerViewActive()){
@@ -9710,7 +9750,17 @@ window.GPModules.register = function register(name,factory){
   /* ================= playback engine ================= */
   let listeningKey = null;
   let lastTimeMark = 0;
-  let pauseCommitTimer=0,pauseEnvelopeToken=0;
+  let pauseCommitTimer=0,pauseEnvelopeToken=0,audioCtxSuspendTimer=0;
+  function cancelAudioCtxIdleSuspend(){if(audioCtxSuspendTimer){clearTimeout(audioCtxSuspendTimer);audioCtxSuspendTimer=0;}}
+  function scheduleAudioCtxIdleSuspend(){
+    cancelAudioCtxIdleSuspend();
+    audioCtxSuspendTimer=setTimeout(()=>{
+      audioCtxSuspendTimer=0;
+      if(!isPlaying&&!wantsPlayback&&audioCtx?.state==="running"){
+        audioCtx.suspend().catch(()=>{});
+      }
+    },1500);
+  }
   let nativeEndPauseTimer=0,nativeEndPauseToken=0,nativeEndPausePending=false;
   function clearNativeEndPause(){nativeEndPauseToken++;nativeEndPausePending=false;if(nativeEndPauseTimer){clearTimeout(nativeEndPauseTimer);nativeEndPauseTimer=0;}}
   function deferNativeEndPause(deck){
@@ -9792,6 +9842,12 @@ window.GPModules.register = function register(name,factory){
        auxiliary panels begin only after that compositor commit. */
     const commitDetails=()=>{
       if(revision!==trackDetailRevision||currentIndex!==trackIndex)return;
+      if(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden){
+        gpDeferredVisualSync=true;
+        if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
+        return;
+      }
+      gpDeferredVisualSync=false;
       updateAmbient();if(!importRunning)renderMiniQueue({instantPosition:false});applyAdaptiveAccent();
       updateTrackInfoCard(t);if(soundPanelActive)loadWaveformFor(t);
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP(true);
@@ -9834,6 +9890,7 @@ window.GPModules.register = function register(name,factory){
   function crossfadeTo(idx,durationOverride=null){
     if(!Number.isInteger(idx)||idx<0||idx>=playlist.length)return;
     clearNativeEndPause();
+    cancelAudioCtxIdleSuspend();
     if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     ensureAudioCtx();
     flushHistory();
@@ -9937,7 +9994,8 @@ window.GPModules.register = function register(name,factory){
   function runPlaybackMotion120(timestamp){
     playbackMotionFrame=0;
     const playerActive=!!$(".view[data-view='player']")?.classList.contains("active");
-    if(!isPlaying||audio.paused||audio.ended||document.hidden||!playerActive)return;
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    if(!isPlaying||audio.paused||audio.ended||hidden||!playerActive)return;
     if(timestamp-playbackMotionLastPaint>=GP_MOTION_FRAME_MS-.35){
       playbackMotionLastPaint=timestamp;
       if(audio.duration){
@@ -9953,12 +10011,14 @@ window.GPModules.register = function register(name,factory){
   }
   function syncPlaybackMotion120(){
     const playerActive=!!$(".view[data-view='player']")?.classList.contains("active");
-    if(isPlaying&&!document.hidden&&playerActive){if(!playbackMotionFrame)playbackMotionFrame=requestAnimationFrame(runPlaybackMotion120);}
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    if(isPlaying&&!hidden&&playerActive){if(!playbackMotionFrame)playbackMotionFrame=requestAnimationFrame(runPlaybackMotion120);}
     else{if(playbackMotionFrame)cancelAnimationFrame(playbackMotionFrame);playbackMotionFrame=0;playbackMotionLastPaint=0;}
   }
   document.addEventListener("visibilitychange",syncPlaybackMotion120);
   function playAudio(){
     clearNativeEndPause();
+    if(typeof cancelAudioCtxIdleSuspend==="function")cancelAudioCtxIdleSuspend();
     ensureAudioCtx();
     if(audioCtx?.state === "suspended") audioCtx.resume().catch(()=>{});
     if(playMode!=="repeatOne"&&manualQueueActive&&!playingQueuedTrack&&playQueue.length){
@@ -10014,6 +10074,7 @@ window.GPModules.register = function register(name,factory){
         const settleNow=audioCtx.currentTime;masterGain.gain.cancelScheduledValues(settleNow);masterGain.gain.setValueAtTime(desiredVolume,settleNow);
         deckGains.forEach((gain,index)=>{if(!gain)return;gain.gain.cancelScheduledValues(settleNow);gain.gain.setValueAtTime(index===activeIdx?1:0,settleNow);});
         pauseCommitTimer=0;
+        if(typeof scheduleAudioCtxIdleSuspend==="function")scheduleAudioCtxIdleSuspend();
       },24);
     }else decks.forEach(deck=>deck.pause());
     setPlaybackVisualState(false);
@@ -11184,7 +11245,7 @@ window.GPModules.register = function register(name,factory){
       if(d !== audio || !audio.duration) return;
       settleBehaviorProgress();
       seekProgress = audio.currentTime/audio.duration;
-      if(!document.hidden){
+      if(!(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)){
         drawWaveform();
         $("#curTime").textContent = fmtTime(audio.currentTime);
       }
@@ -11230,14 +11291,73 @@ window.GPModules.register = function register(name,factory){
   bindImmediateMotion($("#nextBtn"),"gp-skip-motion",300);
   bindImmediateMotion($("#prevBtn"),"gp-skip-motion",300);
 
-  /* Global F9 / F10 / F11 hotkeys + native SMTC / Bluetooth AVRCP Media Session transport control:
-     - In Electron, globalShortcut registers only bare F9/F10/F11 so those custom shortcuts work
-       globally at all times (before first manual play, after pausing, unfocused, minimized, or hidden),
-       delivered via glassAPI.onMediaControl.
-     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) are left unclaimed by Win32
-       RegisterHotKey so Windows SMTC routes play/pause/next/previous natively into navigator.mediaSession.
-     - Focused keydown handles bare F9/F10/F11 as a fallback (browser mode or if another app owns the
-       global hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  /* Global F9 / F10 / F11 hotkeys + native Windows SMTC / Bluetooth AVRCP Media Session priority:
+     - In Electron, globalShortcut registers ONLY bare F9/F10/F11 so keyboard function shortcuts stay
+       exclusively locked to Glass Player while it is open (front, minimized, or hidden in background/tray)
+       and release on close, WITHOUT registering MediaPlayPause/MediaNextTrack/MediaPreviousTrack (which
+       would disable Chromium's Windows SMTC session and break Bluetooth AVRCP earbud controls).
+     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) route natively through Windows SMTC
+       into navigator.mediaSession. When another app (e.g. a browser tab playing YouTube) steals Windows
+       SMTC, main.cjs notifies gp-reclaim-smtc and reclaimMediaSessionFocus() emits a clean SMTC
+       Paused -> Playing state edge (without interrupting the music decks) or a brief silent WAV pulse
+       when paused to bring Windows SMTC / Bluetooth AVRCP back to Glass Player.
+     - Focused keydown handles bare keys as a fallback (browser mode or if another app owns the global
+       hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  let smtcReclaimAudio=null,smtcReclaimUrl="",smtcReclaimTimer=0;
+  function ensureSmtcReclaimAudio(){
+    if(smtcReclaimAudio)return smtcReclaimAudio;
+    // 6.5s pure-silence 8kHz 8-bit unsigned PCM WAV (exceeds Chromium's 5s MediaSession floor; 0x80 = exact zero amplitude).
+    const sampleRate=8000,samples=52000;
+    const buffer=new ArrayBuffer(44+samples),view=new DataView(buffer),bytes=new Uint8Array(buffer);
+    const writeAscii=(offset,text)=>{for(let i=0;i<text.length;i++)view.setUint8(offset+i,text.charCodeAt(i));};
+    writeAscii(0,"RIFF");view.setUint32(4,36+samples,true);writeAscii(8,"WAVE");writeAscii(12,"fmt ");
+    view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);
+    view.setUint32(24,sampleRate,true);view.setUint32(28,sampleRate,true);view.setUint16(32,1,true);view.setUint16(34,8,true);
+    writeAscii(36,"data");view.setUint32(40,samples,true);
+    bytes.fill(128,44);
+    smtcReclaimUrl=URL.createObjectURL(new Blob([buffer],{type:"audio/wav"}));
+    const el=new Audio(smtcReclaimUrl);
+    el.preload="auto";el.hidden=true;el.setAttribute("aria-hidden","true");
+    if(typeof document!=="undefined"&&document.body)document.body.appendChild(el);
+    smtcReclaimAudio=el;
+    return el;
+  }
+  function reclaimMediaSessionFocus(){
+    if(!("mediaSession" in navigator))return;
+    const track=playlist[currentIndex]||playlist[0]||null;
+    if(track)syncMediaSessionMetadata(track,true);
+    if(smtcReclaimTimer){clearTimeout(smtcReclaimTimer);smtcReclaimTimer=0;}
+    if(isPlaying||wantsPlayback){
+      // Already playing real audio: force a clean SMTC Paused -> Playing transition without touching the decks
+      // so Windows NPSMSvc promotes MacX.Planner back to CurrentSession.
+      try{navigator.mediaSession.playbackState="paused";}catch(error){}
+      smtcReclaimTimer=setTimeout(()=>{
+        smtcReclaimTimer=0;
+        syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+      },90);
+      return;
+    }
+    try{
+      const el=ensureSmtcReclaimAudio();
+      try{el.currentTime=0;}catch{}
+      try{navigator.mediaSession.playbackState="playing";}catch(error){}
+      const playPromise=el.play();
+      const finish=()=>{
+        smtcReclaimTimer=0;
+        try{el.pause();}catch{}
+        syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+      };
+      if(playPromise&&typeof playPromise.then==="function"){
+        playPromise.then(()=>{smtcReclaimTimer=setTimeout(finish,160);}).catch(()=>{
+          syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+        });
+      }else{
+        smtcReclaimTimer=setTimeout(finish,160);
+      }
+    }catch(error){
+      syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+    }
+  }
   const functionKeyAction={F9:"prev",F10:"toggle",F11:"next",MediaTrackPrevious:"prev",MediaPlayPause:"toggle",MediaTrackNext:"next"};
   const playbackControlHandlers={prev:prevTrack,toggle:togglePlay,next:nextTrack,play:playAudio,pause:pauseAudio};
   const playbackControlBucket={prev:"prev",next:"next",toggle:"playState",play:"playState",pause:"playState"};
@@ -11265,19 +11385,47 @@ window.GPModules.register = function register(name,factory){
      both keydown and Media Session makes press/release toggle twice. Use the
      keyboard route only as a fallback when Media Session is unavailable. */
   window.addEventListener("keydown",runPlaybackKey,true);
-  document.addEventListener("visibilitychange",()=>{
-    if(!document.hidden&&currentIndex>=0&&audio.duration){
-      seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
-      drawWaveform();
-      $("#curTime").textContent=fmtTime(audio.currentTime);
+  function applyWindowVisualVisibility(){
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():Boolean(document.hidden);
+    document.body?.classList?.toggle?.("gp-window-hidden",hidden);
+    if(typeof syncTitleMarqueePlayback==="function")syncTitleMarqueePlayback();
+    if(typeof syncMiniEqMeter==="function")syncMiniEqMeter();
+    if(typeof syncPlaybackMotion120==="function")syncPlaybackMotion120();
+    if(hidden){
+      if(typeof pauseDiscRotation==="function")pauseDiscRotation();
+    }else{
+      if(currentIndex>=0&&audio.duration){
+        seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
+        if(typeof drawWaveform==="function")drawWaveform();
+        const curEl=typeof $==="function"?$("#curTime"):null;
+        if(curEl)curEl.textContent=fmtTime(audio.currentTime);
+      }
+      if(typeof gpDeferredVisualSync!=="undefined"&&gpDeferredVisualSync){
+        gpDeferredVisualSync=false;
+        const activeTrack=playlist[currentIndex]||null;
+        if(activeTrack){
+          if(typeof updateAmbient==="function")updateAmbient({instant:true});
+          if(typeof applyAdaptiveAccent==="function")applyAdaptiveAccent();
+          if(typeof updateArtDisplay==="function")updateArtDisplay({instant:true});
+          if(!importRunning&&typeof renderMiniQueue==="function")renderMiniQueue({instantPosition:true});
+          if(typeof updateTrackInfoCard==="function")updateTrackInfoCard(activeTrack);
+          if(typeof soundPanelActive!=="undefined"&&soundPanelActive&&typeof loadWaveformFor==="function")loadWaveformFor(activeTrack);
+        }
+      }else if(typeof isPlayerViewActive==="function"&&isPlayerViewActive()&&typeof updateArtDisplay==="function"){
+        updateArtDisplay({resync:true});
+      }
+      if(typeof syncDiscRotationTimeline==="function")syncDiscRotationTimeline(isPlaying||(!audio.paused&&!audio.ended));
     }
     if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
-  });
+  }
+  document.addEventListener("visibilitychange",applyWindowVisualVisibility);
   try{
     globalThis.glassAPI?.onMediaControl?.((action)=>{triggerPlaybackControl(action);});
-    globalThis.glassAPI?.onWindowMinimized?.(()=>{
-      if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+    globalThis.glassAPI?.onWindowMinimized?.((hidden)=>{
+      if(typeof gpWindowHidden!=="undefined")gpWindowHidden=Boolean(hidden);
+      applyWindowVisualVisibility();
     });
+    globalThis.glassAPI?.onReclaimSmtc?.(()=>{reclaimMediaSessionFocus();});
   }catch(error){}
   if("mediaSession" in navigator){
     const bindMediaSessionAction=(name,handler)=>{try{navigator.mediaSession.setActionHandler(name,handler);}catch(error){}};
@@ -11292,7 +11440,7 @@ window.GPModules.register = function register(name,factory){
       if(details.fastSeek&&typeof audio.fastSeek==="function")audio.fastSeek(nextTime);
       else audio.currentTime=nextTime;
       seekProgress=nextTime/audio.duration;
-      if(!document.hidden){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
+      if(!(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
       syncMediaSessionPosition(true);
     });
     bindMediaSessionAction("seekbackward",(details)=>{
