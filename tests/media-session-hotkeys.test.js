@@ -337,9 +337,13 @@ async function testMainProcessHotkeysAndLifecycle() {
   const sent = [];
   const winHandlers = new Map();
   const wcHandlers = new Map();
+  const wcOnceHandlers = new Map();
   const ipcOnHandlers = new Map();
   const powerState = { activeIds: new Set(), nextId: 1 };
   let readyCb = null;
+  let smtcGuardStarted = false;
+  let smtcGuardStopped = false;
+  let smtcOnStolen = null;
 
   const mockElectron = {
     app: {
@@ -359,7 +363,10 @@ async function testMainProcessHotkeysAndLifecycle() {
             if (!wcHandlers.has(ev)) wcHandlers.set(ev, []);
             wcHandlers.get(ev).push(fn);
           },
-          once: () => {},
+          once: (ev, fn) => {
+            if (!wcOnceHandlers.has(ev)) wcOnceHandlers.set(ev, []);
+            wcOnceHandlers.get(ev).push(fn);
+          },
           send: (ch, payload) => sent.push([ch, payload]),
           executeJavaScript: () => Promise.resolve(),
           insertCSS: () => Promise.resolve()
@@ -409,6 +416,18 @@ async function testMainProcessHotkeysAndLifecycle() {
       return () => {};
     }
     if (request === "./theme-sync.cjs") return { main: () => {} };
+    if (request === "./smtc-guard.cjs") {
+      return {
+        createSmtcPriorityGuard: ({ onStolen }) => {
+          smtcOnStolen = onStolen;
+          return {
+            start: () => { smtcGuardStarted = true; },
+            stop: () => { smtcGuardStopped = true; },
+            resetBackoff: () => {}
+          };
+        }
+      };
+    }
     return origLoad.call(this, request, parent, isMain);
   };
 
@@ -423,31 +442,42 @@ async function testMainProcessHotkeysAndLifecycle() {
   assert.equal(registered.has("F9"), true, "F9 registered globally");
   assert.equal(registered.has("F10"), true, "F10 registered globally");
   assert.equal(registered.has("F11"), false, "failed F11 registration not falsely tracked");
-  assert.equal(registered.has("MediaPreviousTrack"), false, "MediaPreviousTrack left to Windows SMTC / AVRCP");
-  assert.equal(registered.has("MediaPlayPause"), false, "MediaPlayPause left to Windows SMTC / AVRCP");
-  assert.equal(registered.has("MediaNextTrack"), false, "MediaNextTrack left to Windows SMTC / AVRCP");
+  // Hardware media keys MUST NOT be claimed via Electron globalShortcut because doing so disables
+  // Chromium's Windows SMTC session and breaks Bluetooth AVRCP earbuds (e.g. Bose QC).
+  assert.equal(registered.has("MediaPreviousTrack"), false, "MediaPreviousTrack must stay unclaimed for Windows SMTC / Bluetooth AVRCP");
+  assert.equal(registered.has("MediaPlayPause"), false, "MediaPlayPause must stay unclaimed for Windows SMTC / Bluetooth AVRCP");
+  assert.equal(registered.has("MediaNextTrack"), false, "MediaNextTrack must stay unclaimed for Windows SMTC / Bluetooth AVRCP");
 
   // Trigger global F9 and F10
   registered.get("F9")();
   registered.get("F10")();
   assert.deepEqual(sent.slice(0, 2), [["gp-media-control", "prev"], ["gp-media-control", "toggle"]]);
 
-  // Fallback before-input-event handles bare F11 when global F11 was unavailable,
-  // and does NOT swallow hardware Media* keys (those belong to Chromium Media Session / SMTC)
+  // Fallback before-input-event handles bare F11 when global F11 was unavailable
   const beforeInput = wcHandlers.get("before-input-event")[0];
   let prevented = false;
   beforeInput({ preventDefault: () => { prevented = true; } }, { type: "keyDown", key: "F11", isAutoRepeat: false });
   assert.equal(prevented, true);
   assert.deepEqual(sent[2], ["gp-media-control", "next"]);
-  let mediaPrevented = false;
-  beforeInput({ preventDefault: () => { mediaPrevented = true; } }, { type: "keyDown", key: "MediaPlayPause", isAutoRepeat: false });
-  assert.equal(mediaPrevented, false, "before-input-event must not swallow hardware media keys");
 
-  // Minimize/restore IPC fires and keeps global shortcuts registered
+  // SMTC priority guard starts on did-finish-load and forwards gp-reclaim-smtc when another app steals SMTC
+  (wcOnceHandlers.get("did-finish-load") || []).forEach((fn) => fn());
+  assert.equal(smtcGuardStarted, true, "SMTC priority guard starts after did-finish-load");
+  smtcOnStolen("Outlook.exe");
+  assert.deepEqual(sent[3], ["gp-reclaim-smtc", undefined]);
+
+  // Minimize/hide/restore/show IPC fires and keeps global shortcuts registered
   winHandlers.get("minimize").forEach((fn) => fn());
   winHandlers.get("restore").forEach((fn) => fn());
-  assert.deepEqual(sent.slice(3, 5), [["gp-window-minimized", true], ["gp-window-minimized", false]]);
-  assert.equal(registered.has("F10"), true, "hotkeys stay registered across minimize/restore");
+  winHandlers.get("hide").forEach((fn) => fn());
+  winHandlers.get("show").forEach((fn) => fn());
+  assert.deepEqual(sent.slice(4, 8), [
+    ["gp-window-minimized", true],
+    ["gp-window-minimized", false],
+    ["gp-window-minimized", true],
+    ["gp-window-minimized", false]
+  ]);
+  assert.equal(registered.has("F10"), true, "F9/F10 hotkeys stay registered across minimize/restore");
 
   // Power save blocker activates during playback and stops on pause/close
   const onPlayback = ipcOnHandlers.get("gp-playback-state");
@@ -458,13 +488,145 @@ async function testMainProcessHotkeysAndLifecycle() {
   onPlayback({}, true);
   assert.equal(powerState.activeIds.size, 1);
 
-  // Closing window unregisters ONLY our keys (never unregisterAll) and releases powerSaveBlocker
+  // Closing window stops SMTC guard, unregisters ONLY our keys (never unregisterAll), and releases powerSaveBlocker
   winHandlers.get("closed").forEach((fn) => fn());
+  assert.equal(smtcGuardStopped, true, "SMTC priority guard stops on window close");
   assert.equal(unregisterAllCalled, false, "must never call globalShortcut.unregisterAll()");
   assert.deepEqual(unregistered.sort(), ["F10", "F9"]);
   assert.equal(powerState.activeIds.size, 0);
 
-  console.log("  PASS: Main-process F9/F10/F11 globalShortcut (SMTC/AVRCP untouched), fallback F11, minimize IPC, and powerSaveBlocker");
+  // 5. Native window minimize/hide pauses visual loops even when document.hidden === false
+  //    (because backgroundThrottling:false keeps Chromium's PageVisibility visible)
+  const pip = readSource("src/services/pip-runtime.js");
+  const visSection = section(pip, "  function applyWindowVisualVisibility(", "\n  if(\"mediaSession\" in navigator)");
+  let minimizedCb = null;
+  const hiddenClasses = new Set();
+  const visLog = [];
+  const visSandbox = {
+    gpWindowHidden: false,
+    gpDeferredVisualSync: true,
+    isWindowVisuallyHidden() { return Boolean(visSandbox.document.hidden || visSandbox.gpWindowHidden); },
+    document: {
+      hidden: false,
+      body: { classList: { toggle: (cls, on) => { on ? hiddenClasses.add(cls) : hiddenClasses.delete(cls); } } },
+      addEventListener: () => {}
+    },
+    glassAPI: {
+      onMediaControl: () => {},
+      onWindowMinimized: (cb) => { minimizedCb = cb; },
+      onReclaimSmtc: () => {}
+    },
+    playlist: [{ id: 1, title: "Track" }],
+    currentIndex: 0,
+    isPlaying: true,
+    wantsPlayback: true,
+    importRunning: false,
+    soundPanelActive: false,
+    seekProgress: 0,
+    audio: { duration: 180, currentTime: 45, paused: false, ended: false },
+    $: () => ({ textContent: "" }),
+    fmtTime: (s) => `${s}s`,
+    syncTitleMarqueePlayback: () => visLog.push("marquee:" + visSandbox.isWindowVisuallyHidden()),
+    syncMiniEqMeter: () => visLog.push("minieq:" + visSandbox.isWindowVisuallyHidden()),
+    syncPlaybackMotion120: () => visLog.push("motion120:" + visSandbox.isWindowVisuallyHidden()),
+    pauseDiscRotation: () => visLog.push("disc:pause"),
+    syncDiscRotationTimeline: (playing) => visLog.push("disc:resume:" + playing),
+    drawWaveform: () => visLog.push("waveform"),
+    updateAmbient: (opts) => visLog.push("ambient:" + Boolean(opts?.instant)),
+    applyAdaptiveAccent: () => visLog.push("accent"),
+    updateArtDisplay: (opts) => visLog.push("art:" + Boolean(opts?.instant)),
+    renderMiniQueue: () => visLog.push("queue"),
+    updateTrackInfoCard: () => visLog.push("info"),
+    syncMediaSession: () => visLog.push("smtc")
+  };
+  vm.runInNewContext(visSection, visSandbox, { filename: "pip-runtime-visibility.js" });
+  assert.equal(typeof minimizedCb, "function", "onWindowMinimized listener bound");
+  minimizedCb(true);
+  assert.equal(visSandbox.gpWindowHidden, true);
+  assert.equal(hiddenClasses.has("gp-window-hidden"), true, "body gets gp-window-hidden class while minimized");
+  assert.ok(visLog.includes("disc:pause") && visLog.includes("minieq:true") && visLog.includes("motion120:true") && visLog.includes("marquee:true"));
+  visLog.length = 0;
+  minimizedCb(false);
+  assert.equal(visSandbox.gpWindowHidden, false);
+  assert.equal(hiddenClasses.has("gp-window-hidden"), false, "gp-window-hidden cleared on restore");
+  assert.equal(visSandbox.gpDeferredVisualSync, false, "deferred track visuals flushed on restore");
+  assert.ok(visLog.includes("ambient:true") && visLog.includes("art:true") && visLog.includes("waveform") && visLog.includes("disc:resume:true"));
+
+  console.log("  PASS: Main-process F9/F10/F11 globalShortcut (SMTC/AVRCP-safe), SMTC priority guard, minimize/hide visual pause, and powerSaveBlocker");
+}
+
+function testSmtcReclaimPlayingAndPaused() {
+  const pip = readSource("src/services/pip-runtime.js");
+  const reclaimSection = section(pip, "  let smtcReclaimAudio=null,", "\n  const functionKeyAction=");
+
+  const stateLog = [];
+  const syncCalls = [];
+  const audioEvents = [];
+  let timerCb = null;
+
+  class FakeAudio {
+    constructor(url) {
+      this.src = url;
+      this.currentTime = 0;
+    }
+    setAttribute() {}
+    play() { audioEvents.push("play"); return Promise.resolve(); }
+    pause() { audioEvents.push("pause"); }
+  }
+
+  const sandbox = {
+    Audio: FakeAudio,
+    Blob: class FakeBlob { constructor(parts, opts) { this.parts = parts; this.opts = opts; } },
+    URL: { createObjectURL: () => "blob:silent-wav" },
+    document: { body: { appendChild: () => {} } },
+    navigator: {
+      mediaSession: {
+        _state: "playing",
+        get playbackState() { return this._state; },
+        set playbackState(v) { this._state = v; stateLog.push(v); }
+      }
+    },
+    playlist: [{ id: 1, title: "Track A", artist: "Artist A" }],
+    currentIndex: 0,
+    isPlaying: true,
+    wantsPlayback: true,
+    syncMediaSessionMetadata: () => {},
+    syncMediaSession: (opts) => {
+      syncCalls.push(opts);
+      sandbox.navigator.mediaSession.playbackState = opts.playing ? "playing" : "paused";
+    },
+    setTimeout: (fn) => { timerCb = fn; return 42; },
+    clearTimeout: () => { timerCb = null; }
+  };
+
+  vm.runInNewContext(
+    `${reclaimSection}\nglobalThis.api = { reclaimMediaSessionFocus, setPlaying: (v) => { isPlaying = v; wantsPlayback = v; } };`,
+    sandbox,
+    { filename: "pip-runtime-reclaim.js" }
+  );
+
+  // 1. While actively playing: emits Paused -> Playing SMTC edge without touching silent helper audio
+  sandbox.api.reclaimMediaSessionFocus();
+  assert.deepEqual(stateLog, ["paused"], "playing reclaim starts with a paused edge");
+  assert.equal(audioEvents.length, 0, "playing reclaim does not spin up silent helper audio");
+  assert.equal(typeof timerCb, "function");
+  timerCb();
+  assert.deepEqual(stateLog, ["paused", "playing"], "playing reclaim finishes back on playing");
+  assert.equal(syncCalls.at(-1).playing, true);
+
+  // 2. While paused: plays 6.5s silent helper audio briefly and restores paused state
+  stateLog.length = 0;
+  sandbox.api.setPlaying(false);
+  sandbox.api.reclaimMediaSessionFocus();
+  assert.deepEqual(stateLog, ["playing"]);
+  assert.deepEqual(audioEvents, ["play"]);
+  return Promise.resolve().then(() => {
+    assert.equal(typeof timerCb, "function");
+    timerCb();
+    assert.deepEqual(audioEvents, ["play", "pause"]);
+    assert.equal(stateLog.at(-1), "paused");
+    console.log("  PASS: SMTC reclaim (playing Paused->Playing edge & paused silent helper pulse)");
+  });
 }
 
 (async () => {
@@ -472,6 +634,7 @@ async function testMainProcessHotkeysAndLifecycle() {
   testRendererHotkeysAndDebounce();
   testPrePlayAndPauseResumeToggleCycles();
   await testMainProcessHotkeysAndLifecycle();
+  await testSmtcReclaimPlayingAndPaused();
   console.log("PASS media session & global hotkey regression tests");
 })().catch((err) => {
   console.error("FAIL:", err);

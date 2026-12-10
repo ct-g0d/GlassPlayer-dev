@@ -30,6 +30,7 @@ const glassAPI = Object.freeze({
   isMaximized: () => ipcRenderer.invoke('window-is-maximized'),
   onMediaControl: (listener) => listen('gp-media-control', listener),
   onWindowMinimized: (listener) => listen('gp-window-minimized', listener),
+  onReclaimSmtc: (listener) => listen('gp-reclaim-smtc', listener),
   setPlaybackActive: (playing) => ipcRenderer.send('gp-playback-state', Boolean(playing)),
 
   // Vault methods

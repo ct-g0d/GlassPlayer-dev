@@ -19,6 +19,8 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const { Readable } = require('node:stream');
 const vault = require('./glassplayer-vault.cjs');
+let createSmtcPriorityGuard = null;
+try { createSmtcPriorityGuard = require('./smtc-guard.cjs').createSmtcPriorityGuard; } catch {}
 
 // 1. Register privileged 'app' scheme prior to app ready
 protocol.registerSchemesAsPrivileged([
@@ -65,11 +67,14 @@ const MIME_TYPES = {
 let mainWindow = null;
 
 // Global F9 / F10 / F11 transport hotkeys (work everywhere: before first manual play, after pausing,
-// unfocused, minimized to taskbar, or hidden to tray/background).
-// Leave hardware/Bluetooth media keys (MediaPlayPause / MediaNextTrack / MediaPreviousTrack) unclaimed
-// by Win32 RegisterHotKey so Windows SMTC and Bluetooth AVRCP (e.g. Bose QC earbuds) route cleanly
-// through Chromium's navigator.mediaSession instead of being swallowed or conflicting with SMTC.
-// Track only keys we successfully registered so closing Glass Player never disturbs other apps' shortcuts.
+// unfocused, minimized to taskbar, or hidden in background/tray).
+// IMPORTANT: NEVER register MediaPreviousTrack / MediaPlayPause / MediaNextTrack via Electron's
+// globalShortcut. Doing so routes into Chromium's MediaKeysListenerManagerImpl::StartWatchingMediaKey
+// and disables Chromium's native Windows SMTC session (causing Windows SMTC session count to drop to 0
+// and breaking Bluetooth AVRCP earbud controls such as Bose QuietComfort Earbuds).
+// Leave hardware/Bluetooth media keys to Windows SMTC -> navigator.mediaSession while smtc-guard.cjs
+// keeps MacX.Planner prioritized as the active SMTC session whenever Glass Player is open.
+// Track only keys we successfully registered so closing Glass Player cleanly returns them to Windows.
 const MEDIA_HOTKEYS = [
   ['F9', 'prev'],
   ['F10', 'toggle'],
@@ -84,6 +89,31 @@ const MEDIA_HOTKEY_DEBOUNCE_MS = 120;
 const registeredMediaHotkeys = new Set();
 const lastMediaHotkeyAt = new Map();
 let playbackPowerBlockerId = null;
+let smtcPriorityGuard = null;
+
+function startSmtcPriorityGuard() {
+  stopSmtcPriorityGuard();
+  if (typeof createSmtcPriorityGuard !== 'function') return;
+  let targetAumid = 'MacX.Planner';
+  try {
+    const appId = require('./native-window.cjs').appId;
+    if (appId) targetAumid = appId;
+  } catch {}
+  smtcPriorityGuard = createSmtcPriorityGuard({
+    targetAumid,
+    onStolen: () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      try { mainWindow.webContents.send('gp-reclaim-smtc'); } catch {}
+    }
+  });
+  smtcPriorityGuard.start();
+}
+
+function stopSmtcPriorityGuard() {
+  if (!smtcPriorityGuard) return;
+  try { smtcPriorityGuard.stop(); } catch {}
+  smtcPriorityGuard = null;
+}
 
 function sendMediaControl(action) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -388,6 +418,7 @@ function setupIpcHandlers() {
   // Keep Windows from suspending Glass Player's background audio/SMTC thread while playing minimized
   ipcMain.on('gp-playback-state', (_event, playing) => {
     setPlaybackPowerBlocker(Boolean(playing));
+    if (playing) smtcPriorityGuard?.resetBackoff?.();
   });
 
   // Popup PiP sizing & corner monitoring
@@ -484,16 +515,25 @@ function createMainWindow() {
     if (!input.isAutoRepeat) sendMediaControl(mapping.action);
   });
 
-  // Notify renderer on minimize/restore so Media Session metadata & state stay freshly pushed to Windows Control Center
-  mainWindow.on('minimize', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      try { mainWindow.webContents.send('gp-window-minimized', true); } catch {}
-    }
+  // Keep Windows SMTC (and Bluetooth AVRCP earbud controls) anchored to Glass Player whenever it is open.
+  mainWindow.webContents.once('did-finish-load', () => {
+    startSmtcPriorityGuard();
   });
-  mainWindow.on('restore', () => {
+
+  // Notify renderer on minimize/hide/restore/show so Media Session stays fresh AND visual
+  // rAF/canvas/CSS loops pause completely while the window is off-screen (backgroundThrottling
+  // stays false for glitch-free background audio, so Chromium keeps document.hidden === false).
+  const notifyWindowHidden = (hidden) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      try { mainWindow.webContents.send('gp-window-minimized', false); } catch {}
+      try { mainWindow.webContents.send('gp-window-minimized', Boolean(hidden)); } catch {}
     }
+  };
+  mainWindow.on('minimize', () => notifyWindowHidden(true));
+  mainWindow.on('hide', () => notifyWindowHidden(true));
+  mainWindow.on('restore', () => notifyWindowHidden(false));
+  mainWindow.on('show', () => {
+    const stillMinimized = typeof mainWindow.isMinimized === 'function' && mainWindow.isMinimized();
+    notifyWindowHidden(stillMinimized);
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -501,6 +541,7 @@ function createMainWindow() {
   });
 
   mainWindow.on('closed', () => {
+    stopSmtcPriorityGuard();
     unregisterMediaHotkeys();
     setPlaybackPowerBlocker(false);
     mainWindow = null;
@@ -524,6 +565,7 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  stopSmtcPriorityGuard();
   unregisterMediaHotkeys();
   setPlaybackPowerBlocker(false);
 });

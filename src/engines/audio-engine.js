@@ -33,6 +33,9 @@
   let ambientToken = 0;
   let soundPanelActive = false;
   let loudnessNormalizationEnabled = false;
+  let gpWindowHidden = false;
+  let gpDeferredVisualSync = false;
+  function isWindowVisuallyHidden(){ return Boolean((typeof document !== "undefined" && document.hidden) || gpWindowHidden); }
   const deckA = new Audio(); deckA.preload = "auto";
   const deckB = new Audio(); deckB.preload = "auto";
   const decks = [deckA, deckB];
@@ -52,7 +55,7 @@
   let eqResponseProbeFilters=[],eqResponseFrequencies=null,eqResponseMagnitude=null,eqResponsePhase=null,eqResponseProduct=null;
   const deckGains = [null, null];
   const deckNormalizationGains = [null, null];
-  let audioDiagnosticTimer=0,audioDiagnosticTaps=null,audioDiagnosticTick=0;
+  let audioDiagnosticTimer=0,audioDiagnosticTaps=null,audioDiagnosticTick=0,audioDiagnosticNodes=null,audioDiagnosticSplitter=null;
   const audioDiagnosticState={version:GP_FUSION_ENGINE_VERSION,firstExceed:null,latest:null,samples:[]};
   function holdAudioParam(param,now){
     if(!param)return;
@@ -122,10 +125,20 @@
     for(const sample of record.data){const absolute=Math.abs(sample);if(absolute>peak)peak=absolute;squares+=sample*sample;}
     return{peak,rms:Math.sqrt(squares/Math.max(1,record.data.length))};
   }
-  function installAudioDiagnostics(nodes){
-    if(audioDiagnosticTimer)return;
-    const splitter=audioCtx.createChannelSplitter(2);nodes.final.connect(splitter);
-    const left=audioCtx.createAnalyser(),right=audioCtx.createAnalyser();left.fftSize=right.fftSize=512;left.smoothingTimeConstant=right.smoothingTimeConstant=0;splitter.connect(left,0);splitter.connect(right,1);
+  function stopAudioDiagnostics(){
+    if(audioDiagnosticTimer){clearInterval(audioDiagnosticTimer);audioDiagnosticTimer=0;}
+    if(audioDiagnosticTaps){
+      for(const key of ["mix","eq","spatial","final"]){try{audioDiagnosticNodes?.[key]?.disconnect(audioDiagnosticTaps[key].tap);}catch{}}
+      try{audioDiagnosticSplitter?.disconnect();}catch{}
+      try{audioDiagnosticNodes?.final?.disconnect(audioDiagnosticSplitter);}catch{}
+      audioDiagnosticTaps=null;audioDiagnosticSplitter=null;
+    }
+  }
+  function startAudioDiagnostics(){
+    if(audioDiagnosticTimer||!audioCtx||!audioDiagnosticNodes)return;
+    const nodes=audioDiagnosticNodes;
+    audioDiagnosticSplitter=audioCtx.createChannelSplitter(2);nodes.final.connect(audioDiagnosticSplitter);
+    const left=audioCtx.createAnalyser(),right=audioCtx.createAnalyser();left.fftSize=right.fftSize=512;left.smoothingTimeConstant=right.smoothingTimeConstant=0;audioDiagnosticSplitter.connect(left,0);audioDiagnosticSplitter.connect(right,1);
     audioDiagnosticTaps={mix:createAudioDiagnosticAnalyser(nodes.mix),eq:createAudioDiagnosticAnalyser(nodes.eq),spatial:createAudioDiagnosticAnalyser(nodes.spatial),final:createAudioDiagnosticAnalyser(nodes.final),left:{tap:left,data:new Float32Array(512)},right:{tap:right,data:new Float32Array(512)}};
     audioDiagnosticTimer=setInterval(()=>{
       if(!audioCtx||!audioDiagnosticTaps||!isPlaying)return;
@@ -138,7 +151,21 @@
       if(first&&!audioDiagnosticState.firstExceed)audioDiagnosticState.firstExceed={node:first,...snapshot};
       audioDiagnosticState.latest=snapshot;if(first||audioDiagnosticTick++%20===0){audioDiagnosticState.samples.push(snapshot);if(audioDiagnosticState.samples.length>240)audioDiagnosticState.samples.shift();}
     },100);
-    window.__GP_AUDIO_DIAGNOSTICS__=Object.freeze({get version(){return audioDiagnosticState.version;},get latest(){return audioDiagnosticState.latest;},get firstExceed(){return audioDiagnosticState.firstExceed;},get samples(){return audioDiagnosticState.samples.slice();},reset(){audioDiagnosticState.firstExceed=null;audioDiagnosticState.samples.length=0;}});
+  }
+  function installAudioDiagnostics(nodes){
+    // Keep diagnostics opt-in so 6 extra AnalyserNodes and a 10 Hz biquad/FFT polling timer
+    // do not burn CPU on the audio & main threads during normal listening.
+    audioDiagnosticNodes=nodes;
+    window.__GP_AUDIO_DIAGNOSTICS__=Object.freeze({
+      get version(){return audioDiagnosticState.version;},
+      get active(){return Boolean(audioDiagnosticTimer);},
+      get latest(){return audioDiagnosticState.latest;},
+      get firstExceed(){return audioDiagnosticState.firstExceed;},
+      get samples(){return audioDiagnosticState.samples.slice();},
+      enable(){startAudioDiagnostics();},
+      disable(){stopAudioDiagnostics();},
+      reset(){audioDiagnosticState.firstExceed=null;audioDiagnosticState.samples.length=0;}
+    });
   }
   function ensureAudioCtx(options={}){
     const resume=options.resume!==false;
@@ -199,7 +226,7 @@
     });
   }
   function paintMiniEq(timestamp=performance.now()){
-    miniEqFrame=0;if(!isPlaying||!analyser||document.hidden){resetMiniEq();return;}
+    miniEqFrame=0;if(!isPlaying||!analyser||isWindowVisuallyHidden()){resetMiniEq();return;}
     if(timestamp-miniEqLastPaint<GP_MOTION_FRAME_MS-.35){miniEqFrame=requestAnimationFrame(paintMiniEq);return;}
     const dt=Math.min(.05,Math.max(.001,(timestamp-(miniEqLastPaint||timestamp-GP_MOTION_FRAME_MS))/1000));miniEqLastPaint=timestamp;
     if(timestamp-miniEqLastSample>=42){
@@ -224,7 +251,7 @@
   function resetMiniEq(){if(miniEqFrame)cancelAnimationFrame(miniEqFrame);miniEqFrame=0;miniEqLastPaint=0;miniEqLastSample=0;miniEqLevels=[.18,.18,.18,.18];miniEqTargets=[.18,.18,.18,.18];miniEqHoldUntil=[0,0,0,0];drawMiniEq();}
   function syncMiniEqMeter(){
     const playerVisible=$(".view[data-view='player']")?.classList.contains("active");
-    if(isPlaying&&!document.hidden&&playerVisible){if(!miniEqFrame)miniEqFrame=requestAnimationFrame(paintMiniEq);}
+    if(isPlaying&&!isWindowVisuallyHidden()&&playerVisible){if(!miniEqFrame)miniEqFrame=requestAnimationFrame(paintMiniEq);}
     else resetMiniEq();
   }
   document.addEventListener("visibilitychange",syncMiniEqMeter);

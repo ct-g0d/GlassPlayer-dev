@@ -1,7 +1,17 @@
   /* ================= playback engine ================= */
   let listeningKey = null;
   let lastTimeMark = 0;
-  let pauseCommitTimer=0,pauseEnvelopeToken=0;
+  let pauseCommitTimer=0,pauseEnvelopeToken=0,audioCtxSuspendTimer=0;
+  function cancelAudioCtxIdleSuspend(){if(audioCtxSuspendTimer){clearTimeout(audioCtxSuspendTimer);audioCtxSuspendTimer=0;}}
+  function scheduleAudioCtxIdleSuspend(){
+    cancelAudioCtxIdleSuspend();
+    audioCtxSuspendTimer=setTimeout(()=>{
+      audioCtxSuspendTimer=0;
+      if(!isPlaying&&!wantsPlayback&&audioCtx?.state==="running"){
+        audioCtx.suspend().catch(()=>{});
+      }
+    },1500);
+  }
   let nativeEndPauseTimer=0,nativeEndPauseToken=0,nativeEndPausePending=false;
   function clearNativeEndPause(){nativeEndPauseToken++;nativeEndPausePending=false;if(nativeEndPauseTimer){clearTimeout(nativeEndPauseTimer);nativeEndPauseTimer=0;}}
   function deferNativeEndPause(deck){
@@ -83,6 +93,12 @@
        auxiliary panels begin only after that compositor commit. */
     const commitDetails=()=>{
       if(revision!==trackDetailRevision||currentIndex!==trackIndex)return;
+      if(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden){
+        gpDeferredVisualSync=true;
+        if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
+        return;
+      }
+      gpDeferredVisualSync=false;
       updateAmbient();if(!importRunning)renderMiniQueue({instantPosition:false});applyAdaptiveAccent();
       updateTrackInfoCard(t);if(soundPanelActive)loadWaveformFor(t);
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP(true);
@@ -125,6 +141,7 @@
   function crossfadeTo(idx,durationOverride=null){
     if(!Number.isInteger(idx)||idx<0||idx>=playlist.length)return;
     clearNativeEndPause();
+    cancelAudioCtxIdleSuspend();
     if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
     ensureAudioCtx();
     flushHistory();
@@ -228,7 +245,8 @@
   function runPlaybackMotion120(timestamp){
     playbackMotionFrame=0;
     const playerActive=!!$(".view[data-view='player']")?.classList.contains("active");
-    if(!isPlaying||audio.paused||audio.ended||document.hidden||!playerActive)return;
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    if(!isPlaying||audio.paused||audio.ended||hidden||!playerActive)return;
     if(timestamp-playbackMotionLastPaint>=GP_MOTION_FRAME_MS-.35){
       playbackMotionLastPaint=timestamp;
       if(audio.duration){
@@ -244,12 +262,14 @@
   }
   function syncPlaybackMotion120(){
     const playerActive=!!$(".view[data-view='player']")?.classList.contains("active");
-    if(isPlaying&&!document.hidden&&playerActive){if(!playbackMotionFrame)playbackMotionFrame=requestAnimationFrame(runPlaybackMotion120);}
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    if(isPlaying&&!hidden&&playerActive){if(!playbackMotionFrame)playbackMotionFrame=requestAnimationFrame(runPlaybackMotion120);}
     else{if(playbackMotionFrame)cancelAnimationFrame(playbackMotionFrame);playbackMotionFrame=0;playbackMotionLastPaint=0;}
   }
   document.addEventListener("visibilitychange",syncPlaybackMotion120);
   function playAudio(){
     clearNativeEndPause();
+    if(typeof cancelAudioCtxIdleSuspend==="function")cancelAudioCtxIdleSuspend();
     ensureAudioCtx();
     if(audioCtx?.state === "suspended") audioCtx.resume().catch(()=>{});
     if(playMode!=="repeatOne"&&manualQueueActive&&!playingQueuedTrack&&playQueue.length){
@@ -305,6 +325,7 @@
         const settleNow=audioCtx.currentTime;masterGain.gain.cancelScheduledValues(settleNow);masterGain.gain.setValueAtTime(desiredVolume,settleNow);
         deckGains.forEach((gain,index)=>{if(!gain)return;gain.gain.cancelScheduledValues(settleNow);gain.gain.setValueAtTime(index===activeIdx?1:0,settleNow);});
         pauseCommitTimer=0;
+        if(typeof scheduleAudioCtxIdleSuspend==="function")scheduleAudioCtxIdleSuspend();
       },24);
     }else decks.forEach(deck=>deck.pause());
     setPlaybackVisualState(false);

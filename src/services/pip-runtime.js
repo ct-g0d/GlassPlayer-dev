@@ -229,7 +229,7 @@
       if(d !== audio || !audio.duration) return;
       settleBehaviorProgress();
       seekProgress = audio.currentTime/audio.duration;
-      if(!document.hidden){
+      if(!(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)){
         drawWaveform();
         $("#curTime").textContent = fmtTime(audio.currentTime);
       }
@@ -275,14 +275,73 @@
   bindImmediateMotion($("#nextBtn"),"gp-skip-motion",300);
   bindImmediateMotion($("#prevBtn"),"gp-skip-motion",300);
 
-  /* Global F9 / F10 / F11 hotkeys + native SMTC / Bluetooth AVRCP Media Session transport control:
-     - In Electron, globalShortcut registers only bare F9/F10/F11 so those custom shortcuts work
-       globally at all times (before first manual play, after pausing, unfocused, minimized, or hidden),
-       delivered via glassAPI.onMediaControl.
-     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) are left unclaimed by Win32
-       RegisterHotKey so Windows SMTC routes play/pause/next/previous natively into navigator.mediaSession.
-     - Focused keydown handles bare F9/F10/F11 as a fallback (browser mode or if another app owns the
-       global hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  /* Global F9 / F10 / F11 hotkeys + native Windows SMTC / Bluetooth AVRCP Media Session priority:
+     - In Electron, globalShortcut registers ONLY bare F9/F10/F11 so keyboard function shortcuts stay
+       exclusively locked to Glass Player while it is open (front, minimized, or hidden in background/tray)
+       and release on close, WITHOUT registering MediaPlayPause/MediaNextTrack/MediaPreviousTrack (which
+       would disable Chromium's Windows SMTC session and break Bluetooth AVRCP earbud controls).
+     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) route natively through Windows SMTC
+       into navigator.mediaSession. When another app (e.g. a browser tab playing YouTube) steals Windows
+       SMTC, main.cjs notifies gp-reclaim-smtc and reclaimMediaSessionFocus() emits a clean SMTC
+       Paused -> Playing state edge (without interrupting the music decks) or a brief silent WAV pulse
+       when paused to bring Windows SMTC / Bluetooth AVRCP back to Glass Player.
+     - Focused keydown handles bare keys as a fallback (browser mode or if another app owns the global
+       hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  let smtcReclaimAudio=null,smtcReclaimUrl="",smtcReclaimTimer=0;
+  function ensureSmtcReclaimAudio(){
+    if(smtcReclaimAudio)return smtcReclaimAudio;
+    // 6.5s pure-silence 8kHz 8-bit unsigned PCM WAV (exceeds Chromium's 5s MediaSession floor; 0x80 = exact zero amplitude).
+    const sampleRate=8000,samples=52000;
+    const buffer=new ArrayBuffer(44+samples),view=new DataView(buffer),bytes=new Uint8Array(buffer);
+    const writeAscii=(offset,text)=>{for(let i=0;i<text.length;i++)view.setUint8(offset+i,text.charCodeAt(i));};
+    writeAscii(0,"RIFF");view.setUint32(4,36+samples,true);writeAscii(8,"WAVE");writeAscii(12,"fmt ");
+    view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);
+    view.setUint32(24,sampleRate,true);view.setUint32(28,sampleRate,true);view.setUint16(32,1,true);view.setUint16(34,8,true);
+    writeAscii(36,"data");view.setUint32(40,samples,true);
+    bytes.fill(128,44);
+    smtcReclaimUrl=URL.createObjectURL(new Blob([buffer],{type:"audio/wav"}));
+    const el=new Audio(smtcReclaimUrl);
+    el.preload="auto";el.hidden=true;el.setAttribute("aria-hidden","true");
+    if(typeof document!=="undefined"&&document.body)document.body.appendChild(el);
+    smtcReclaimAudio=el;
+    return el;
+  }
+  function reclaimMediaSessionFocus(){
+    if(!("mediaSession" in navigator))return;
+    const track=playlist[currentIndex]||playlist[0]||null;
+    if(track)syncMediaSessionMetadata(track,true);
+    if(smtcReclaimTimer){clearTimeout(smtcReclaimTimer);smtcReclaimTimer=0;}
+    if(isPlaying||wantsPlayback){
+      // Already playing real audio: force a clean SMTC Paused -> Playing transition without touching the decks
+      // so Windows NPSMSvc promotes MacX.Planner back to CurrentSession.
+      try{navigator.mediaSession.playbackState="paused";}catch(error){}
+      smtcReclaimTimer=setTimeout(()=>{
+        smtcReclaimTimer=0;
+        syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+      },90);
+      return;
+    }
+    try{
+      const el=ensureSmtcReclaimAudio();
+      try{el.currentTime=0;}catch{}
+      try{navigator.mediaSession.playbackState="playing";}catch(error){}
+      const playPromise=el.play();
+      const finish=()=>{
+        smtcReclaimTimer=0;
+        try{el.pause();}catch{}
+        syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+      };
+      if(playPromise&&typeof playPromise.then==="function"){
+        playPromise.then(()=>{smtcReclaimTimer=setTimeout(finish,160);}).catch(()=>{
+          syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+        });
+      }else{
+        smtcReclaimTimer=setTimeout(finish,160);
+      }
+    }catch(error){
+      syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+    }
+  }
   const functionKeyAction={F9:"prev",F10:"toggle",F11:"next",MediaTrackPrevious:"prev",MediaPlayPause:"toggle",MediaTrackNext:"next"};
   const playbackControlHandlers={prev:prevTrack,toggle:togglePlay,next:nextTrack,play:playAudio,pause:pauseAudio};
   const playbackControlBucket={prev:"prev",next:"next",toggle:"playState",play:"playState",pause:"playState"};
@@ -310,19 +369,47 @@
      both keydown and Media Session makes press/release toggle twice. Use the
      keyboard route only as a fallback when Media Session is unavailable. */
   window.addEventListener("keydown",runPlaybackKey,true);
-  document.addEventListener("visibilitychange",()=>{
-    if(!document.hidden&&currentIndex>=0&&audio.duration){
-      seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
-      drawWaveform();
-      $("#curTime").textContent=fmtTime(audio.currentTime);
+  function applyWindowVisualVisibility(){
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():Boolean(document.hidden);
+    document.body?.classList?.toggle?.("gp-window-hidden",hidden);
+    if(typeof syncTitleMarqueePlayback==="function")syncTitleMarqueePlayback();
+    if(typeof syncMiniEqMeter==="function")syncMiniEqMeter();
+    if(typeof syncPlaybackMotion120==="function")syncPlaybackMotion120();
+    if(hidden){
+      if(typeof pauseDiscRotation==="function")pauseDiscRotation();
+    }else{
+      if(currentIndex>=0&&audio.duration){
+        seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
+        if(typeof drawWaveform==="function")drawWaveform();
+        const curEl=typeof $==="function"?$("#curTime"):null;
+        if(curEl)curEl.textContent=fmtTime(audio.currentTime);
+      }
+      if(typeof gpDeferredVisualSync!=="undefined"&&gpDeferredVisualSync){
+        gpDeferredVisualSync=false;
+        const activeTrack=playlist[currentIndex]||null;
+        if(activeTrack){
+          if(typeof updateAmbient==="function")updateAmbient({instant:true});
+          if(typeof applyAdaptiveAccent==="function")applyAdaptiveAccent();
+          if(typeof updateArtDisplay==="function")updateArtDisplay({instant:true});
+          if(!importRunning&&typeof renderMiniQueue==="function")renderMiniQueue({instantPosition:true});
+          if(typeof updateTrackInfoCard==="function")updateTrackInfoCard(activeTrack);
+          if(typeof soundPanelActive!=="undefined"&&soundPanelActive&&typeof loadWaveformFor==="function")loadWaveformFor(activeTrack);
+        }
+      }else if(typeof isPlayerViewActive==="function"&&isPlayerViewActive()&&typeof updateArtDisplay==="function"){
+        updateArtDisplay({resync:true});
+      }
+      if(typeof syncDiscRotationTimeline==="function")syncDiscRotationTimeline(isPlaying||(!audio.paused&&!audio.ended));
     }
     if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
-  });
+  }
+  document.addEventListener("visibilitychange",applyWindowVisualVisibility);
   try{
     globalThis.glassAPI?.onMediaControl?.((action)=>{triggerPlaybackControl(action);});
-    globalThis.glassAPI?.onWindowMinimized?.(()=>{
-      if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+    globalThis.glassAPI?.onWindowMinimized?.((hidden)=>{
+      if(typeof gpWindowHidden!=="undefined")gpWindowHidden=Boolean(hidden);
+      applyWindowVisualVisibility();
     });
+    globalThis.glassAPI?.onReclaimSmtc?.(()=>{reclaimMediaSessionFocus();});
   }catch(error){}
   if("mediaSession" in navigator){
     const bindMediaSessionAction=(name,handler)=>{try{navigator.mediaSession.setActionHandler(name,handler);}catch(error){}};
@@ -337,7 +424,7 @@
       if(details.fastSeek&&typeof audio.fastSeek==="function")audio.fastSeek(nextTime);
       else audio.currentTime=nextTime;
       seekProgress=nextTime/audio.duration;
-      if(!document.hidden){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
+      if(!(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
       syncMediaSessionPosition(true);
     });
     bindMediaSessionAction("seekbackward",(details)=>{

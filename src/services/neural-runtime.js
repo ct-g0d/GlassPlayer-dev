@@ -317,9 +317,9 @@
     }
     return 0;
   }
-  function scheduleUserModelRefresh(){
+  function scheduleUserModelRefresh(minIntervalMs=60000){
     clearTimeout(neuralBuildTimer);
-    const delay=Math.max(700,60000-(Date.now()-lastNeuralBuildAt));
+    const interval=Math.max(60000,Number(minIntervalMs)||60000);const delay=Math.max(700,interval-(Date.now()-lastNeuralBuildAt));
     neuralBuildTimer=setTimeout(()=>refreshUserModel(),delay);
   }
   async function recordBehaviorEvent(type,track=null,context={}){
@@ -332,7 +332,7 @@
       updateFlowSession(type,track,context);
     }
     try{await GPDatabase.addBehaviorEvent(event);}catch(error){console.warn("Behavior event persistence failed",error);}
-    if(event.signal) scheduleUserModelRefresh();return event;
+    if(event.signal) scheduleUserModelRefresh(type==="listen_duration"?300000:60000);return event;
   }
   function mapAdd(map,key,value){if(!key)return;map[key]=(map[key]||0)+value;}
   function weightedMeanAdd(acc,value,weight){if(!Number.isFinite(value)||weight===0)return;acc.sum+=value*weight;acc.weight+=Math.abs(weight);}

@@ -436,7 +436,7 @@
   }
   function shouldDiscRotate(){
     if(!isPlayerViewActive())return false;
-    if(document.hidden)return false;
+    if(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)return false;
     if(isStaticCoverMode())return false;
     return true;
   }
@@ -557,7 +557,18 @@
         {transform:`translate3d(${-distance.toFixed(2)}px,0,0)`,offset:finish,easing:"linear"},
         {transform:`translate3d(${-distance.toFixed(2)}px,0,0)`,offset:1,easing:"linear"}
       ],{duration:total,iterations:Infinity,easing:"linear"});
+      if(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden){
+        try{titleMarqueeAnimation.pause();}catch(error){}
+      }
     }));
+  }
+  function syncTitleMarqueePlayback(){
+    if(!titleMarqueeAnimation)return;
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    try{
+      if(hidden)titleMarqueeAnimation.pause();
+      else if(titleMarqueeAnimation.playState==="paused")titleMarqueeAnimation.play();
+    }catch(error){}
   }
   function refreshNowTitleMarquee(){
     const host=$("#nowTitle");if(!host)return;
@@ -735,7 +746,9 @@
   }
 
   document.addEventListener("visibilitychange",()=>{
-    if(document.hidden){
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
+    syncTitleMarqueePlayback();
+    if(hidden){
       pauseDiscRotation();
     }else{
       if(isPlayerViewActive()){
