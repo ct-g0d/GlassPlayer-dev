@@ -1203,6 +1203,8 @@
       playlist.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));if(track.contentKey)reservedAudioFingerprints.add(track.contentKey);});
       invalidateHistoryTrackIndex();
       syncHistoryMetadataForPlaylist();
+      persistHistoryStoreNow();
+      await refreshUserModel();
       render(searchInputSafe());renderMiniQueue();
       scheduleDailyMixRefresh(40);
       if(currentIndex>=0&&playlist[currentIndex]){

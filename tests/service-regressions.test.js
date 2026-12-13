@@ -246,12 +246,284 @@ async function testStartupManifestHydrationSkipsUnchangedAndImportsDiffOnly() {
   assert.ok(savedManifests.length >= 1, "manifest must be persisted after hydration");
 }
 
+function testHistoryNameSyncUnifiesAndPreservesDistinctTracks() {
+  const history = source("src/services/history-service.js");
+  const shared = source("src/ui/shared-controls.js");
+  const code = [
+    section(shared, "  function parseName(", "\n  function escapeHtml"),
+    section(shared, "  function trackKey(", "\n  function todayKey"),
+    section(history, "  let historyStoreCache=null", "\n  function flushHistory")
+  ].join("\n");
+
+  const initialStore = {
+    songs: {
+      // Case 1: Both canonical gpsid (stale name) AND legacy artist||title entry (substring artist + undated totalSeconds)
+      "gpsid:v1:gem-fullstop": {
+        artist: "G.E.M. 鄧紫棋",
+        title: "句号 - Full Stop",
+        playCount: 2,
+        totalSeconds: 460,
+        daily: {"2026-08-01": 460},
+        dailyPlays: {"2026-08-01": 2},
+        identity: {spectrumId: "gpsid:v1:gem-fullstop", artistAliases: ["G.E.M. 鄧紫棋"], titleAliases: ["句号 - Full Stop"]}
+      },
+      "G.E.M.||句号 - Full Stop": {
+        artist: "G.E.M.",
+        title: "句号 - Full Stop",
+        playCount: 1,
+        totalSeconds: 290
+      },
+      // Case 2: Legacy cross-script artist rename ("Eason Chan" -> "陈奕迅") with unique title alongside gpsid
+      "gpsid:v1:eason-transfer": {
+        artist: "陳奕迅",
+        title: "愛情轉移",
+        playCount: 3,
+        totalSeconds: 780,
+        daily: {"2026-08-02": 780},
+        dailyPlays: {"2026-08-02": 3}
+      },
+      "Eason Chan||愛情轉移": {
+        artist: "Eason Chan",
+        title: "愛情轉移",
+        playCount: 2,
+        totalSeconds: 520,
+        daily: {"2026-07-08": 520}
+      },
+      // Case 3: Migrated legacyContentKey + stale title
+      "gpsid:v1:old-key": {
+        artist: "David Tao",
+        title: "普通朋友 - Regular friends",
+        playCount: 4,
+        totalSeconds: 1000,
+        daily: {"2026-07-09": 1000},
+        dailyPlays: {"2026-07-09": 4}
+      },
+      // Case 4: Distinct versions of the same song in playlist MUST stay separate
+      "gpsid:v1:shots-orig": {
+        artist: "Imagine Dragons",
+        title: "Shots",
+        playCount: 5,
+        totalSeconds: 1100,
+        daily: {"2026-08-03": 1100},
+        dailyPlays: {"2026-08-03": 5}
+      },
+      "gpsid:v1:shots-remix": {
+        artist: "Imagine Dragons",
+        title: "Shots (Broiler Remix) (feat. Broiler)",
+        playCount: 3,
+        totalSeconds: 650,
+        daily: {"2026-08-04": 650},
+        dailyPlays: {"2026-08-04": 3}
+      },
+      // Case 5: Ambiguous legacy title shared by two different artists MUST NOT falsely merge
+      "Unknown||Happier": {
+        artist: "Some Cover Artist",
+        title: "Happier",
+        playCount: 1,
+        totalSeconds: 200,
+        daily: {"2026-07-10": 200}
+      },
+      "gpsid:v1:happier-m": {
+        artist: "Marshmello",
+        title: "Happier",
+        playCount: 2,
+        totalSeconds: 420,
+        daily: {"2026-08-05": 420},
+        dailyPlays: {"2026-08-05": 2}
+      },
+      "gpsid:v1:happier-e": {
+        artist: "Ed Sheeran",
+        title: "Happier",
+        playCount: 2,
+        totalSeconds: 410,
+        daily: {"2026-08-06": 410},
+        dailyPlays: {"2026-08-06": 2}
+      }
+    },
+    daily: {}
+  };
+
+  let persistedRaw = JSON.stringify(initialStore);
+  let persistedCount = 0;
+  let invalidated = 0;
+  const playlist = [
+    {
+      spectrumId: "gpsid:v1:gem-fullstop",
+      artist: "邓紫棋",
+      title: "句号",
+      album: "摩天动物园",
+      genre: "Mandopop",
+      duration: 234,
+      name: "邓紫棋 - 句号.flac",
+      identityLinks: {artistAliases: ["G.E.M. 鄧紫棋", "邓紫棋"], titleAliases: ["句号 - Full Stop", "句号"]},
+      metadataVersions: {before: {metadata: {artist: "G.E.M. 鄧紫棋", title: "句号 - Full Stop"}}}
+    },
+    {
+      spectrumId: "gpsid:v1:eason-transfer",
+      artist: "陈奕迅",
+      title: "愛情轉移",
+      album: "认了吧",
+      genre: "Mandopop",
+      duration: 260,
+      name: "陈奕迅 - 愛情轉移.flac"
+    },
+    {
+      spectrumId: "gpsid:v1:new-key",
+      legacyContentKeys: ["gpsid:v1:old-key"],
+      artist: "陶喆",
+      title: "普通朋友",
+      album: "I'm O.K.",
+      genre: "R&B",
+      duration: 255,
+      name: "陶喆 - 普通朋友.flac"
+    },
+    {spectrumId: "gpsid:v1:shots-orig", artist: "Imagine Dragons", title: "Shots", duration: 232, name: "Imagine Dragons - Shots.flac"},
+    {spectrumId: "gpsid:v1:shots-remix", artist: "Imagine Dragons", title: "Shots (Broiler Remix) (feat. Broiler)", duration: 191, name: "Imagine Dragons - Shots (Broiler Remix) (feat. Broiler).flac"},
+    {spectrumId: "gpsid:v1:happier-m", artist: "Marshmello", title: "Happier", duration: 214, name: "Marshmello - Happier.flac"},
+    {spectrumId: "gpsid:v1:happier-e", artist: "Ed Sheeran", title: "Happier", duration: 207, name: "Ed Sheeran - Happier.flac"}
+  ];
+
+  const sandbox = {
+    Array, Date, Map, Math, Number, Object, Set, String, JSON,
+    window: {},
+    clearTimeout() {}, setTimeout: () => 1,
+    GPBrowserStorage: {
+      getLocal: () => persistedRaw,
+      setLocal: (_k, v) => { persistedRaw = v; persistedCount++; }
+    },
+    historyRenderedSignatures: new Map(),
+    scheduleVisibleHistoryRefresh() {},
+    invalidateHistoryTrackIndex() { invalidated++; },
+    scheduleHistoryRender() {},
+    $: () => null,
+    playlist
+  };
+  vm.runInNewContext(`${code}\nglobalThis.sync=syncHistoryMetadataForPlaylist;`, sandbox, {filename: "history-sync.js"});
+
+  sandbox.sync();
+  const synced = JSON.parse(persistedRaw);
+
+  assert.equal(persistedCount, 1, "sync must persist unified history immediately");
+  assert.equal(invalidated, 1, "sync must invalidate the history track index");
+
+  // Case 1: merged and renamed to unified name, preserving undated legacy seconds
+  assert.equal(synced.songs["G.E.M.||句号 - Full Stop"], undefined, "legacy duplicate key must be merged and removed");
+  assert.equal(synced.songs["gpsid:v1:gem-fullstop"].artist, "邓紫棋");
+  assert.equal(synced.songs["gpsid:v1:gem-fullstop"].title, "句号");
+  assert.equal(synced.songs["gpsid:v1:gem-fullstop"].playCount, 3);
+  assert.equal(synced.songs["gpsid:v1:gem-fullstop"].totalSeconds, 750);
+  assert.equal(synced.songs["gpsid:v1:gem-fullstop"].legacyUndatedSeconds, 290, "undated legacy seconds must survive merge");
+
+  // Case 2: cross-script legacy artist merged into canonical gpsid and renamed
+  assert.equal(synced.songs["Eason Chan||愛情轉移"], undefined, "cross-script legacy entry with unique title must merge");
+  assert.equal(synced.songs["gpsid:v1:eason-transfer"].artist, "陈奕迅");
+  assert.equal(synced.songs["gpsid:v1:eason-transfer"].playCount, 5);
+  assert.equal(synced.songs["gpsid:v1:eason-transfer"].daily["2026-07-08"], 520);
+  assert.equal(synced.songs["gpsid:v1:eason-transfer"].daily["2026-08-02"], 780);
+
+  // Case 3: legacyContentKey migrated to new key and unified name
+  assert.equal(synced.songs["gpsid:v1:old-key"], undefined, "old contentKey must migrate to new key");
+  assert.equal(synced.songs["gpsid:v1:new-key"].artist, "陶喆");
+  assert.equal(synced.songs["gpsid:v1:new-key"].title, "普通朋友");
+  assert.equal(synced.songs["gpsid:v1:new-key"].playCount, 4);
+
+  // Case 4: distinct versions remain intact and unmerged
+  assert.equal(synced.songs["gpsid:v1:shots-orig"].playCount, 5);
+  assert.equal(synced.songs["gpsid:v1:shots-remix"].playCount, 3);
+
+  // Case 5: ambiguous legacy title does NOT merge into either Happier track
+  assert.ok(synced.songs["Unknown||Happier"], "ambiguous legacy entry must not be merged into an unrelated artist");
+  assert.equal(synced.songs["gpsid:v1:happier-m"].playCount, 2);
+  assert.equal(synced.songs["gpsid:v1:happier-e"].playCount, 2);
+}
+
+function testHistoryCompareLabelFollowsSelectedRange() {
+  const html = source("index.html");
+  assert.match(html, /id="historyCompareLabel"/, "history comparison card label must have a targetable id");
+
+  const history = source("src/services/history-service.js");
+  const code = [
+    section(history, "  const HISTORY_COMPARE_LABELS=", "\n  function renderHistoryComparison"),
+    section(history, "  function renderHistoryComparison(", "\n  function renderHistoryRanking"),
+    section(history, "  function calendarHistoryRange(", "\n  function sumPlayCountRange"),
+    section(history, "  const historyRenderedSignatures=", "\n  let historyModeRenderFrame=")
+  ].join("\n");
+
+  const labelEl = {textContent: "昨日对比", dataset: {}};
+  const compareEl = {textContent: "", innerHTML: "", className: ""};
+  const statNumberEl = {textContent: ""};
+  const topSongEl = {textContent: ""};
+  const topArtistEl = {textContent: ""};
+  const topListEl = {innerHTML: "", dataset: {}};
+  let activeRange = "day";
+  const sandbox = {
+    Array, Date, Map, Math, Number, Object, Set, String,
+    uiLanguage: "en",
+    historyStoreRevision: 1,
+    lastVisibleHistoryRefreshAt: 0,
+    playlist: [],
+    GP: {
+      i18n: {
+        setText(el, zh, en) {
+          el.dataset.trZh = zh;
+          el.dataset.trEn = en;
+          el.textContent = sandbox.uiLanguage === "zh" ? zh : en;
+        }
+      }
+    },
+    tr: (zh, en) => sandbox.uiLanguage === "zh" ? zh : en,
+    fmtDuration: sec => `${Math.round(sec)}s`,
+    loadHistoryStore: () => ({songs: {}, daily: {"2026-11-10": 600, "2026-12-10": 900}}),
+    sumSongInRange: () => 0,
+    renderHistoryRanking() {},
+    setBatchedScrollHTML() {},
+    updateGlider() {},
+    requestAnimationFrame: () => 1,
+    $: sel => ({
+      "#historyCompareLabel": labelEl,
+      "#historyCompare": compareEl,
+      "#statNumber": statNumberEl,
+      "#historyStatTopSong": topSongEl,
+      "#historyStatTopArtist": topArtistEl,
+      "#topList": topListEl,
+      "#historyModeSeg button.active": {dataset: {historyMode: "time"}},
+      "#rangeSeg button.active": {dataset: {r: activeRange}},
+      ".view.active": {dataset: {view: "history"}}
+    })[sel] || null,
+    $$: () => []
+  };
+  vm.runInNewContext(`${code}\nglobalThis.renderHistory=renderHistory;globalThis.setChosen=()=>{historyOpeningRangeChosen=true;};`, sandbox, {filename: "history-range-label.js"});
+  sandbox.setChosen();
+
+  const expected = {
+    day: ["昨日对比", "Compared with Yesterday"],
+    week: ["上周对比", "Compared with Last Week"],
+    month: ["上月对比", "Compared with Last Month"],
+    year: ["去年对比", "Compared with Last Year"],
+    all: ["累计趋势", "Overall Trend"]
+  };
+  for (const [range, [zh, en]] of Object.entries(expected)) {
+    activeRange = range;
+    sandbox.uiLanguage = "en";
+    sandbox.renderHistory();
+    assert.equal(labelEl.textContent, en, `EN label for ${range} must match selected range`);
+    assert.equal(labelEl.dataset.trZh, zh);
+    assert.equal(labelEl.dataset.trEn, en);
+
+    sandbox.uiLanguage = "zh";
+    sandbox.renderHistory();
+    assert.equal(labelEl.textContent, zh, `ZH label for ${range} must match selected range`);
+  }
+}
+
 (async () => {
   testCollectionConsumesSelectedTrackAndKeepsQueueMode();
   testLegacyUndatedSecondsStayInAllTimeTotals();
   testNaturalEndPauseWaitsForEnded();
   testNeuralFlowShuffleAvoidsWhiplashAndRespectsSkipRepulsion();
   testCollectionShuffleAndTimelineRemapOnRemove();
+  testHistoryNameSyncUnifiesAndPreservesDistinctTracks();
+  testHistoryCompareLabelFollowsSelectedRange();
   await testStartupManifestHydrationSkipsUnchangedAndImportsDiffOnly();
   console.log("PASS service regression tests");
 })().catch(error => {
