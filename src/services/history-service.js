@@ -36,38 +36,90 @@
     ensureSongEntry(store,stable,track);saveHistoryStore(store);
   }
   function normalizeHistoryToken(value){return String(value||"").normalize("NFKC").toLocaleLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g,"").replace(/[\s\p{P}\p{S}]+/gu,"");}
-  function historyIdentityCandidates(track){
+  function normalizeHistoryExactToken(value){return String(value||"").normalize("NFKC").toLocaleLowerCase().replace(/\s*(?:\(\d+\)|\[\d+\]|副本|copy)\s*$/i,"").replace(/[\s\p{P}\p{S}]+/gu,"");}
+  function meaningfulParsedArtist(parsed){const token=normalizeHistoryExactToken(parsed?.artist);return token&&token!=="未知艺人"&&token!=="unknownartist"?parsed.artist:null;}
+  function historyIdentityCandidates(track,existingEntry=null){
     const parsed=parseName(track?.name||track?.file?.name||""),versions=track?.metadataVersions||{};
-    const artists=new Set([track?.artist,...(track?.identityLinks?.artistAliases||[]),versions.before?.metadata?.artist,versions.after?.metadata?.artist]);
-    const titles=new Set([track?.title,parsed?.title,...(track?.identityLinks?.titleAliases||[]),versions.before?.metadata?.title,versions.after?.metadata?.title]);
-    return {artists:new Set([...artists].map(normalizeHistoryToken).filter(Boolean)),titles:new Set([...titles].map(normalizeHistoryToken).filter(Boolean))};
+    const parsedBefore=versions.before?.fileName?parseName(versions.before.fileName):null;
+    const parsedAfter=versions.after?.fileName?parseName(versions.after.fileName):null;
+    const artists=new Set([track?.artist,meaningfulParsedArtist(parsed),meaningfulParsedArtist(parsedBefore),meaningfulParsedArtist(parsedAfter),...(track?.identityLinks?.artistAliases||[]),...(existingEntry?.identity?.artistAliases||[]),versions.before?.metadata?.artist,versions.after?.metadata?.artist]);
+    const titles=new Set([track?.title,parsed?.title,parsedBefore?.title,parsedAfter?.title,...(track?.identityLinks?.titleAliases||[]),...(existingEntry?.identity?.titleAliases||[]),versions.before?.metadata?.title,versions.after?.metadata?.title]);
+    return {artists:new Set([...artists].map(normalizeHistoryExactToken).filter(Boolean)),titles:new Set([...titles].map(normalizeHistoryExactToken).filter(Boolean))};
+  }
+  function artistsCompatible(trackArtists,entryArtists){
+    for(const artist of entryArtists){
+      if(trackArtists.has(artist))return true;
+      if(artist.length<2||artist==="未知艺人"||artist==="unknownartist")continue;
+      for(const candidate of trackArtists){
+        if(candidate.length>=2&&candidate!=="未知艺人"&&candidate!=="unknownartist"&&(artist.includes(candidate)||candidate.includes(artist)))return true;
+      }
+    }
+    return false;
+  }
+  function trackHistoryIds(track){
+    return new Set([spectrumHistoryKey(track),track?.spectrumId,track?.audioEssenceKey,track?.contentKey,...(track?.legacyContentKeys||[])].filter(Boolean));
+  }
+  function findMatchingHistoryEntryKeys(store,track,ownedStableKeys=null,uniqueTitleOwners=null){
+    const songs=store?.songs||{};
+    const stable=spectrumHistoryKey(track),legacy=trackKey(track),trackIds=trackHistoryIds(track);
+    const candidates=historyIdentityCandidates(track,songs[stable]||null);
+    const matches=[];
+    const add=key=>{if(key&&Object.prototype.hasOwnProperty.call(songs,key)&&!matches.includes(key))matches.push(key);};
+    add(stable);add(legacy);
+    for(const [key,entry] of Object.entries(songs)){
+      if(!entry||matches.includes(key))continue;
+      const identity=entry.identity||{};
+      const entryIds=[key,identity.spectrumId,identity.audioEssenceKey,entry.spectrumId,...(identity.legacyContentKeys||[])].filter(Boolean);
+      if(entryIds.some(id=>trackIds.has(id))){add(key);continue;}
+      const ownedByOther=ownedStableKeys&&key!==stable&&(ownedStableKeys.has(key)||(identity.spectrumId&&ownedStableKeys.has(identity.spectrumId)&&!trackIds.has(identity.spectrumId)));
+      if(ownedByOther)continue;
+      const keyParts=key.includes("||")?key.split("||"):[];
+      const entryArtists=[entry.artist,keyParts[0],...(identity.artistAliases||[])].map(normalizeHistoryExactToken).filter(Boolean);
+      const entryTitles=[entry.title,keyParts.slice(1).join("||"),...(identity.titleAliases||[])].map(normalizeHistoryExactToken).filter(Boolean);
+      if(!entryTitles.some(title=>candidates.titles.has(title)))continue;
+      if(artistsCompatible(candidates.artists,entryArtists)){add(key);continue;}
+      const isLegacyEntry=!key.startsWith("gpsid:")&&!identity.spectrumId&&!entry.spectrumId;
+      const durationOk=!(Number(entry.duration)>0&&Number(track?.duration)>0)||Math.abs(Number(entry.duration)-Number(track.duration))<=5;
+      if(isLegacyEntry&&uniqueTitleOwners&&durationOk&&entryTitles.some(title=>uniqueTitleOwners.get(title)===stable))add(key);
+    }
+    return matches;
   }
   function findHistoryEntryKey(store,track){
     const stable=spectrumHistoryKey(track),legacy=trackKey(track);if(store.songs[stable])return stable;if(store.songs[legacy])return legacy;
-    const legacyIds=new Set([stable,track?.spectrumId,track?.audioEssenceKey,track?.contentKey,...(track?.legacyContentKeys||[])].filter(Boolean));
-    for(const [key,entry] of Object.entries(store.songs||{})){
-      const identity=entry.identity||{};if([identity.spectrumId,identity.audioEssenceKey,entry.spectrumId,...(identity.legacyContentKeys||[])].some(id=>legacyIds.has(id)))return key;
-    }
-    const candidates=historyIdentityCandidates(track);
-    for(const [key,entry] of Object.entries(store.songs||{})){
-      const artistTokens=[entry.artist,...(entry.identity?.artistAliases||[])].map(normalizeHistoryToken).filter(Boolean);
-      const titleTokens=[entry.title,...(entry.identity?.titleAliases||[])].map(normalizeHistoryToken).filter(Boolean);
-      if(titleTokens.some(title=>candidates.titles.has(title))&&artistTokens.some(artist=>candidates.artists.has(artist)))return key;
-    }
-    return null;
+    return findMatchingHistoryEntryKeys(store,track)[0]||null;
   }
   function mergeHistoryEntries(target,source){
     if(!source||target===source)return target;
+    const targetHasDated=Object.values(target.dailyPlays||{}).some(count=>(Number(count)||0)>0);
+    const sourceHasDated=Object.values(source.dailyPlays||{}).some(count=>(Number(count)||0)>0);
+    const targetLegacyDaily=target.legacyDailySeconds&&Object.keys(target.legacyDailySeconds).length?target.legacyDailySeconds:(!targetHasDated&&Object.keys(target.daily||{}).length?{...target.daily}:null);
+    const sourceLegacyDaily=source.legacyDailySeconds&&Object.keys(source.legacyDailySeconds).length?source.legacyDailySeconds:(!sourceHasDated&&Object.keys(source.daily||{}).length?{...source.daily}:null);
+    const sourceUndated=source.daily?(Number(source.legacyUndatedSeconds)||0):(Number(source.totalSeconds)||0);
+    if(!target.daily){
+      target.daily={};
+      target.legacyUndatedSeconds=(Number(target.legacyUndatedSeconds)||0)+(Number(target.totalSeconds)||0);
+    }
+    if(sourceUndated>0)target.legacyUndatedSeconds=(Number(target.legacyUndatedSeconds)||0)+sourceUndated;
     target.playCount=(target.playCount||0)+(source.playCount||0);target.totalSeconds=(target.totalSeconds||0)+(source.totalSeconds||0);
     target.daily=target.daily||{};Object.entries(source.daily||{}).forEach(([day,seconds])=>target.daily[day]=(target.daily[day]||0)+(Number(seconds)||0));
     target.dailyPlays=target.dailyPlays||{};Object.entries(source.dailyPlays||{}).forEach(([day,count])=>target.dailyPlays[day]=(target.dailyPlays[day]||0)+(Number(count)||0));
+    if(targetLegacyDaily||sourceLegacyDaily){
+      const mergedLegacyDaily={...(targetLegacyDaily||{})};
+      Object.entries(sourceLegacyDaily||{}).forEach(([day,seconds])=>mergedLegacyDaily[day]=(mergedLegacyDaily[day]||0)+(Number(seconds)||0));
+      target.legacyDailySeconds=mergedLegacyDaily;
+    }
     const datedPlays=Object.values(target.dailyPlays).reduce((sum,count)=>sum+(Number(count)||0),0);
     target.legacyUndatedPlayCount=Math.max(0,(Number(target.playCount)||0)-datedPlays);
+    target.duration=Number(target.duration)||Number(source.duration)||0;
+    target.album=target.album||source.album||null;
+    target.genre=target.genre||source.genre||null;
     target.identity=target.identity||{};const sourceIdentity=source.identity||{};
     target.identity.artistAliases=Array.from(new Set([...(target.identity.artistAliases||[]),...(sourceIdentity.artistAliases||[]),source.artist].filter(Boolean)));
     target.identity.titleAliases=Array.from(new Set([...(target.identity.titleAliases||[]),...(sourceIdentity.titleAliases||[]),source.title].filter(Boolean)));
     target.identity.genreSnapshots=Array.from(new Set([...(target.identity.genreSnapshots||[]),...(sourceIdentity.genreSnapshots||[]),source.genre].filter(Boolean)));
     target.identity.spectrumId=target.identity.spectrumId||sourceIdentity.spectrumId||source.spectrumId||null;
+    target.identity.audioEssenceKey=target.identity.audioEssenceKey||sourceIdentity.audioEssenceKey||null;
+    target.identity.legacyContentKeys=Array.from(new Set([...(target.identity.legacyContentKeys||[]),...(sourceIdentity.legacyContentKeys||[])].filter(Boolean)));
     return target;
   }
 
@@ -91,10 +143,12 @@
     }
     const hasDatedPlays=Object.values(entry.dailyPlays).some(count=>(Number(count)||0)>0);
     if(!hasDatedPlays&&!entry.legacyDailySeconds&&Object.keys(entry.daily).length)entry.legacyDailySeconds={...entry.daily};
+    const versions=t.metadataVersions||{};
     entry.identity=entry.identity||{spectrumId:t.spectrumId||t.audioEssenceKey||null,canonicalArtistId:null,artistAliases:[],titleAliases:[],genreSnapshots:[]};
     entry.identity.spectrumId=t.spectrumId||t.audioEssenceKey||entry.identity.spectrumId||null;
-    entry.identity.artistAliases=Array.from(new Set([...(entry.identity.artistAliases||[]),entry.artist,t.artist].filter(Boolean)));
-    const versions=t.metadataVersions||{};
+    entry.identity.audioEssenceKey=t.audioEssenceKey||entry.identity.audioEssenceKey||entry.identity.spectrumId||null;
+    entry.identity.legacyContentKeys=Array.from(new Set([...(entry.identity.legacyContentKeys||[]),...(t.legacyContentKeys||[])].filter(id=>id&&id!==key)));
+    entry.identity.artistAliases=Array.from(new Set([...(entry.identity.artistAliases||[]),entry.artist,t.artist,...(t.identityLinks?.artistAliases||[]),versions.before?.metadata?.artist,versions.after?.metadata?.artist].filter(Boolean)));
     entry.identity.titleAliases=Array.from(new Set([...(entry.identity.titleAliases||[]),entry.title,t.title,...(t.identityLinks?.titleAliases||[]),versions.before?.metadata?.title,versions.after?.metadata?.title].filter(Boolean)));
     entry.identity.genreSnapshots=Array.from(new Set([...(entry.identity.genreSnapshots||[]),t.genre].filter(Boolean)));
     entry.artist=t.artist;entry.title=t.title;entry.album=t.album||entry.album||null;entry.genre=t.genre||entry.genre||null;entry.duration=Number(t.duration)||Number(entry.duration)||0;
@@ -102,15 +156,36 @@
   }
   function syncHistoryMetadataForPlaylist(){
     const store=loadHistoryStore();let changed=false;
+    const ownedStableKeys=new Set(),uniqueTitleOwners=new Map();
     playlist.forEach(t=>{
-      const key=spectrumHistoryKey(t),sourceKey=findHistoryEntryKey(store,t);if(!sourceKey)return;
-      const before=JSON.stringify(store.songs[key]||store.songs[sourceKey]);
-      if(sourceKey!==key){if(store.songs[key])mergeHistoryEntries(store.songs[key],store.songs[sourceKey]);else store.songs[key]=store.songs[sourceKey];delete store.songs[sourceKey];changed=true;}
+      const stable=spectrumHistoryKey(t);if(!stable)return;
+      ownedStableKeys.add(stable);
+      const {titles}=historyIdentityCandidates(t,store.songs?.[stable]||null);
+      titles.forEach(title=>{
+        if(!uniqueTitleOwners.has(title))uniqueTitleOwners.set(title,stable);
+        else if(uniqueTitleOwners.get(title)!==stable)uniqueTitleOwners.set(title,null);
+      });
+    });
+    playlist.forEach(t=>{
+      const key=spectrumHistoryKey(t),matchedKeys=findMatchingHistoryEntryKeys(store,t,ownedStableKeys,uniqueTitleOwners);
+      if(!matchedKeys.length)return;
+      const before=JSON.stringify(store.songs[key]||null);
+      matchedKeys.forEach(sourceKey=>{
+        if(sourceKey===key)return;
+        if(store.songs[key])mergeHistoryEntries(store.songs[key],store.songs[sourceKey]);
+        else store.songs[key]=store.songs[sourceKey];
+        delete store.songs[sourceKey];
+        changed=true;
+      });
       const entry=ensureSongEntry(store,key,t);
-      entry.artist=t.artist;entry.title=t.title;entry.album=t.album||null;entry.genre=t.genre||null;
+      entry.artist=t.artist;entry.title=t.title;entry.album=t.album||entry.album||null;entry.genre=t.genre||entry.genre||null;
       if(before!==JSON.stringify(entry))changed=true;
     });
-    if(changed)saveHistoryStore(store);
+    if(changed){
+      invalidateHistoryTrackIndex();
+      saveHistoryStore(store,true);
+      if($(".view[data-view=\"history\"]")?.classList.contains("active"))scheduleHistoryRender();
+    }
   }
   function flushHistory(forcePersist=false){
     if(!listeningKey) return;
@@ -222,9 +297,12 @@
     if(historyTrackIndex)return historyTrackIndex;
     const byKey=new Map(),byAlias=new Map(),coverByKey=new Map();
     playlist.forEach(track=>{
-      const stable=spectrumHistoryKey(track),legacy=trackKey(track),cover=track.thumbUrl||track.coverUrl||null,candidates=historyIdentityCandidates(track);
-      byKey.set(stable,track);byKey.set(legacy,track);
-      if(cover){coverByKey.set(stable,cover);coverByKey.set(legacy,cover);}
+      const legacy=trackKey(track),cover=track.thumbUrl||track.coverUrl||null,candidates=historyIdentityCandidates(track);
+      const keys=new Set([legacy,...trackHistoryIds(track)]);
+      keys.forEach(id=>{
+        if(!byKey.has(id))byKey.set(id,track);
+        if(cover&&!coverByKey.has(id))coverByKey.set(id,cover);
+      });
       for(const artist of candidates.artists)for(const title of candidates.titles){
         const aliasKey=artist+"||"+title;
         if(!byAlias.has(aliasKey))byAlias.set(aliasKey,track);
@@ -235,14 +313,29 @@
   }
   function currentTrackForHistory(key,entry){
     const index=getHistoryTrackIndex(),direct=index.byKey.get(key);if(direct)return direct;
-    const artists=new Set([entry?.artist,...(entry?.identity?.artistAliases||[])].map(normalizeHistoryToken).filter(Boolean));
-    const titles=new Set([entry?.title,...(entry?.identity?.titleAliases||[])].map(normalizeHistoryToken).filter(Boolean));
+    const entryIds=[entry?.identity?.spectrumId,entry?.identity?.audioEssenceKey,entry?.spectrumId,...(entry?.identity?.legacyContentKeys||[])].filter(Boolean);
+    for(const id of entryIds){const match=index.byKey.get(id);if(match)return match;}
+    const artists=new Set([entry?.artist,...(entry?.identity?.artistAliases||[])].map(normalizeHistoryExactToken).filter(Boolean));
+    const titles=new Set([entry?.title,...(entry?.identity?.titleAliases||[])].map(normalizeHistoryExactToken).filter(Boolean));
     for(const artist of artists)for(const title of titles){const match=index.byAlias.get(artist+"||"+title);if(match)return match;}
     return null;
   }
   function setBatchedScrollHTML(element,html){
     if(!element)return;element.dataset.gpSseBatch="1";element.innerHTML=html;
     requestAnimationFrame(()=>{delete element.dataset.gpSseBatch;scheduleScrollEdgeUpdate(element);});
+  }
+  const HISTORY_COMPARE_LABELS={
+    day:["昨日对比","Compared with Yesterday"],
+    week:["上周对比","Compared with Last Week"],
+    month:["上月对比","Compared with Last Month"],
+    year:["去年对比","Compared with Last Year"],
+    all:["累计趋势","Overall Trend"]
+  };
+  function updateHistoryCompareLabel(range){
+    const label=$("#historyCompareLabel");if(!label)return;
+    const [zh,en]=HISTORY_COMPARE_LABELS[range]||HISTORY_COMPARE_LABELS.day;
+    if(GP?.i18n?.setText)GP.i18n.setText(label,zh,en);
+    else label.textContent=tr(zh,en);
   }
   function renderHistoryComparison(store,range,currentRange,current){
     const el=$("#historyCompare");if(!el)return;
@@ -262,7 +355,7 @@
     let topArtist="—",topArtistSeconds=0;artistTotals.forEach((seconds,name)=>{if(seconds>topArtistSeconds){topArtistSeconds=seconds;topArtist=name;}});
     const topArtistEl=$("#historyStatTopArtist");if(topArtistEl)topArtistEl.textContent=topArtist;
     const historyIndex=getHistoryTrackIndex(),fallback=`<svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg>`;
-    const coverFor=s=>{const normalized=normalizeHistoryToken(s.artist)+"||"+normalizeHistoryToken(s.title);return historyIndex.coverByKey.get(s.historyKey)||historyIndex.coverByKey.get(normalized)||s.track?.thumbUrl||s.track?.coverUrl||null;};
+    const coverFor=s=>{const normalized=normalizeHistoryExactToken(s.artist)+"||"+normalizeHistoryExactToken(s.title);return historyIndex.coverByKey.get(s.historyKey)||historyIndex.coverByKey.get(normalized)||s.track?.thumbUrl||s.track?.coverUrl||null;};
     const top3=ranked.slice(0,3),ranks4to10=ranked.slice(3,10),ranks11to50=ranked.slice(10,50),maxSec=ranked[0].rangeSeconds||1,podiumOrder=[top3[1],top3[0],top3[2]];
     const podium=`<div class="podium">${podiumOrder.map(s=>{if(!s)return `<div class="podium-item podium-empty"></div>`;const rank=s===top3[0]?1:s===top3[1]?2:3,cover=coverFor(s);return `<div class="podium-item rank${rank}"><div class="podium-cover-wrap">${cover?`<img src="${cover}" class="podium-cover" loading="lazy" decoding="async">`:`<div class="podium-cover-fallback">${fallback}</div>`}<div class="podium-medal">${rank}</div></div><div class="podium-name">${escapeHtml(s.title)}</div><div class="podium-artist">${escapeHtml(s.artist)}</div><div class="podium-time">${fmtDuration(s.rangeSeconds)}</div></div>`;}).join("")}</div>`;
     const rankRows=(items,startRank)=>items.map((s,i)=>{const cover=coverFor(s);return `<div class="top-row"><div class="top-rank">${startRank+i}</div><div class="top-row-main">${cover?`<img src="${cover}" class="track-thumb" loading="lazy" decoding="async">`:`<div class="track-thumb">${fallback}</div>`}<div class="top-info"><div class="t-title">${escapeHtml(s.title)}</div><div class="t-artist">${escapeHtml(s.artist)}</div></div></div><div class="top-row-metrics"><div class="top-bar-wrap"><div class="top-bar-fill" style="width:${(s.rangeSeconds/maxSec*100).toFixed(0)}%"></div></div><div class="top-meta"><span>${fmtDuration(s.rangeSeconds)}</span></div></div></div>`;}).join("");
@@ -296,7 +389,7 @@
   }
   function topAggregate(items,keyFn){const totals=new Map();items.forEach(item=>{const key=keyFn(item);if(key)totals.set(key,(totals.get(key)||0)+item.recentScore);});return [...totals.entries()].sort((a,b)=>b[1]-a[1])[0]||null;}
   function renderRecentFavorites(store){
-    const win=chooseNeuralWindow(store),items=Object.entries(store.songs||{}).map(([key,s])=>{const track=currentTrackForHistory(key,s),rangeSeconds=sumSongInRange(s,win.days,new Date());return {...s,key,track,rangeSeconds,recentScore:recentAffinity(s,win.days)};}).filter(s=>s.rangeSeconds>0&&s.recentScore>0);
+    const win=chooseNeuralWindow(store),items=Object.entries(store.songs||{}).map(([key,s])=>{const track=currentTrackForHistory(key,s),rangeSeconds=sumSongInRange(s,win.days,new Date());return {...s,key,track,title:track?.title||s.title,artist:track?.artist||s.artist,album:track?.album||s.album,genre:track?.genre||s.genre,rangeSeconds,recentScore:recentAffinity(s,win.days)};}).filter(s=>s.rangeSeconds>0&&s.recentScore>0);
     const song=[...items].sort((a,b)=>b.recentScore-a.recentScore)[0],artist=topAggregate(items,s=>s.track?.artist||s.artist),album=topAggregate(items,s=>s.track?.album||s.album),genre=topAggregate(items,s=>s.track?.genre||s.genre);
     const buckets={morning:0,noon:0,afternoon:0,evening:0,late:0};let hourTotal=0,activeHourDays=0;
     for(let i=0;i<win.days;i++){const hours=store.hourly?.[todayKey(historyDay(i))];if(!hours)continue;activeHourDays++;Object.entries(hours).forEach(([h,sec])=>{const key=listeningPeriodForHour(+h);buckets[key]+=Number(sec)||0;hourTotal+=Number(sec)||0;});}
@@ -314,13 +407,13 @@
     setBatchedScrollHTML($("#favoritesGrid"),`<div class="favorite-matrix">${card(tr("最爱歌曲","Favorite Song"),song?.title)}${card(tr("最爱艺人","Favorite Artist"),artist?.[0])}${card(tr("最爱专辑","Favorite Album"),album?.[0])}${card(tr("最爱风格","Favorite Genre"),genre?.[0])}</div><article class="favorite-habit-panel"><div class="habit-heading"><div class="favorite-label">${tr("听歌习惯","Listening Rhythm")}</div>${confidenceText?`<div class="favorite-confidence">${confidenceText}</div>`:""}</div><div class="favorite-answer habit-parts">${habitMarkup}</div></article>`);
   }
   function artistTopForOffsets(store,start,count){
-    const totals=new Map();Object.values(store.songs||{}).forEach(s=>{const sec=sumDailyOffsets(s.daily,start,count);if(sec>0)totals.set(s.artist||tr("未知艺人","Unknown Artist"),(totals.get(s.artist)||0)+sec);});return [...totals.entries()].sort((a,b)=>b[1]-a[1])[0]||[tr("暂无","None"),0];
+    const totals=new Map();Object.entries(store.songs||{}).forEach(([key,s])=>{const sec=sumDailyOffsets(s.daily,start,count);if(sec>0){const track=currentTrackForHistory(key,s),artist=(track?.artist||s.artist||"").trim()||tr("未知艺人","Unknown Artist");totals.set(artist,(totals.get(artist)||0)+sec);}});return [...totals.entries()].sort((a,b)=>b[1]-a[1])[0]||[tr("暂无","None"),0];
   }
   function artistTopForMonth(store,date){
-    const prefix=`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-`,totals=new Map();Object.values(store.songs||{}).forEach(s=>{let sec=0;Object.entries(s.daily||{}).forEach(([day,value])=>{if(day.startsWith(prefix))sec+=Number(value)||0;});if(sec>0)totals.set(s.artist||tr("未知艺人","Unknown Artist"),(totals.get(s.artist)||0)+sec);});return [...totals.entries()].sort((a,b)=>b[1]-a[1])[0]||[tr("暂无","None"),0];
+    const prefix=`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-`,totals=new Map();Object.entries(store.songs||{}).forEach(([key,s])=>{let sec=0;Object.entries(s.daily||{}).forEach(([day,value])=>{if(day.startsWith(prefix))sec+=Number(value)||0;});if(sec>0){const track=currentTrackForHistory(key,s),artist=(track?.artist||s.artist||"").trim()||tr("未知艺人","Unknown Artist");totals.set(artist,(totals.get(artist)||0)+sec);}});return [...totals.entries()].sort((a,b)=>b[1]-a[1])[0]||[tr("暂无","None"),0];
   }
   function artistTopForCalendarRange(store,range){
-    const totals=new Map();Object.values(store.songs||{}).forEach(entry=>{const seconds=sumSongRange(entry,range),artist=entry.artist||tr("未知艺人","Unknown Artist");if(seconds>0)totals.set(artist,(totals.get(artist)||0)+seconds);});return [...totals.entries()].sort((a,b)=>b[1]-a[1])[0]||[tr("暂无","None"),0];
+    const totals=new Map();Object.entries(store.songs||{}).forEach(([key,entry])=>{const seconds=sumSongRange(entry,range),track=currentTrackForHistory(key,entry),artist=(track?.artist||entry.artist||"").trim()||tr("未知艺人","Unknown Artist");if(seconds>0)totals.set(artist,(totals.get(artist)||0)+seconds);});return [...totals.entries()].sort((a,b)=>b[1]-a[1])[0]||[tr("暂无","None"),0];
   }
   function periodBars(rows){const max=Math.max(1,...rows.map(r=>r.value));return `<div class="period-bars">${rows.map(r=>`<div class="period-row" data-chart-tip="${escapeHtml(`${r.label} · ${r.name} · ${fmtDuration(r.value)}`)}"><span class="period-label">${escapeHtml(r.label)}</span><span class="period-name">${escapeHtml(r.name)}</span><span class="period-track"><span class="period-fill" style="display:block;width:${(r.value/max*100).toFixed(1)}%"></span></span></div>`).join("")}</div>`;}
   function chooseInsightWindow(store){
@@ -378,6 +471,7 @@
     historyRenderedSignatures.set(mode,signature);
     if(mode==="favorites"){renderRecentFavorites(store);return;}if(mode==="data"){renderListeningData(store);return;}
     const range=activeRange,dateRange=calendarHistoryRange(range),total=sumDailyRange(store.daily,dateRange);
+    updateHistoryCompareLabel(range);
     $("#statNumber").textContent=fmtDuration(total);
     $("#historyStatTopSong").textContent="—";
     $("#historyStatTopArtist").textContent="—";

@@ -346,7 +346,10 @@
     const now=Date.now(),artist={},album={},genre={},timeGenre={},lastPlayed={},trackEvidence={};
     const bpm={sum:0,weight:0},energy={sum:0,weight:0},mfcc={sum:Array(13).fill(0),weight:0};
     const days=new Set(),explorationFeedback={};let effectiveEvents=0,featureEvents=0,acousticEvents=0;
-    const byId=new Map(playlist.map(track=>[neuralTrackId(track),track]));
+    const byId=new Map();
+    playlist.forEach(track=>{
+      [neuralTrackId(track),track?.spectrumId,track?.audioEssenceKey,track?.contentKey,...(track?.legacyContentKeys||[])].forEach(id=>{if(id&&!byId.has(id))byId.set(id,track);});
+    });
     let neuralEventsProcessed=0;
     for(const event of events){
       if(neuralEventsProcessed>0&&neuralEventsProcessed%32===0)await yieldToInputPriority();
