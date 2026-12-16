@@ -19,7 +19,7 @@
           <button class="track-action track-like ripple-target${isLikedTrack(playlist[idx])?" active":""}" data-idx="${idx}" aria-pressed="${isLikedTrack(playlist[idx])}" title="${isLikedTrack(playlist[idx])?tr("取消喜欢","Unlike"):tr("喜欢","Like")}" aria-label="${isLikedTrack(playlist[idx])?tr("取消喜欢","Unlike"):tr("喜欢","Like")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button>
           <button class="track-action queue-next ripple-target" data-idx="${idx}" title="${tr("下一首播放","Play Next")}" aria-label="${tr("下一首播放","Play Next")}"><svg class="rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path class="list-next-triangle" d="M5.9 5.55c-.52-.36-.9-.12-.9.52v11.86c0 .64.38.88.9.52l8.45-5.93c.48-.34.48-.7 0-1.04z"/><path class="list-next-echo" d="M19 5.8v12.4"/><path class="list-next-bar" d="M19 5.8v12.4"/></svg></button>
           <button class="track-action queue-add ripple-target" data-idx="${idx}" title="${tr("加入播放队列","Add to Queue")}" aria-label="${tr("加入播放队列","Add to Queue")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><g class="queue-bars"><path d="M4 6h9M4 12h7M4 18h7"/></g><path class="queue-plus-wave" d="M17 11v8M13 15h8"/><path class="queue-plus" d="M17 11v8M13 15h8"/></svg></button>
-          ${options.playlistRemove?"":`<button class="track-action playlist-add ripple-target" data-idx="${idx}" title="${tr("添加到歌单","Add to playlist")}" aria-label="${tr("添加到歌单","Add to playlist")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h9M4 12h9M4 18h5"/><path d="M17.5 13v7M14 16.5h7"/></svg></button>`}
+          ${options.playlistRemove?"":`<button class="track-action playlist-add ripple-target" data-idx="${idx}" title="${tr("添加到歌单","Add to playlist")}" aria-label="${tr("添加到歌单","Add to playlist")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><g class="playlist-note"><circle cx="6.5" cy="17.5" r="2.5"/><path d="M9 17.5V6l7-2v5"/></g><path class="queue-plus-wave" d="M18 12.5v7M14.5 16h7"/><path class="queue-plus" d="M18 12.5v7M14.5 16h7"/></svg></button>`}
           ${options.playlistRemove?`<button class="track-action playlist-remove ripple-target" data-idx="${idx}" title="${tr("从歌单移除","Remove from playlist")}" aria-label="${tr("从歌单移除","Remove from playlist")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>`:""}
         </div>
       </div>`;
@@ -54,10 +54,40 @@
      derived latest-wins from those events (unlike persists with signal 0). */
   const USER_PLAYLISTS_RECORD_ID="userPlaylists";
   let userPlaylistsCache=null,userPlaylistsLoaded=false;
-  let likedKeys=new Set(),likedKeysLoaded=false;
+  let likedKeys=new Set(),likedKeysLoaded=false,latestLikeEvents=new Map();
   let libraryCollectionMode="all";
   let collectionScopeActive=false;
   function playlistTrackKey(track){try{return neuralTrackId(track);}catch(error){return track?.id||null;}}
+  function trackLikeKeys(track){
+    if(!track||typeof track!=="object")return [];
+    const keys=new Set();
+    const addKey=k=>{if(k!==null&&k!==undefined&&k!=="")keys.add(k);};
+    try{addKey(playlistTrackKey(track));}catch(e){}
+    addKey(track.spectrumId);
+    addKey(track.audioEssenceKey);
+    addKey(track.contentKey);
+    addKey(track.identityLinks?.spectrumId);
+    if(Array.isArray(track.legacyContentKeys)){
+      track.legacyContentKeys.forEach(addKey);
+    }
+    return Array.from(keys);
+  }
+  function latestLikeEventForTrack(track){
+    if(!track)return null;
+    const keys=trackLikeKeys(track);
+    let latest=null;
+    for(let i=0;i<keys.length;i++){
+      const event=latestLikeEvents.get(keys[i]);
+      if(event){
+        const eventTime=Number(event.timestamp)||0;
+        const latestTime=Number(latest?.timestamp)||0;
+        if(!latest||eventTime>latestTime){
+          latest=event;
+        }
+      }
+    }
+    return latest;
+  }
   async function loadUserPlaylists(){
     try{
       const record=await GPDatabase.getRecommendations(USER_PLAYLISTS_RECORD_ID);
@@ -105,26 +135,38 @@
   async function addTrackToPlaylist(id,idx){
     const list=findUserPlaylist(id),track=playlist[idx];if(!list||!track)return false;
     const key=playlistTrackKey(track);if(key===null||key===undefined)return false;
-    if(list.trackKeys.includes(key)){showToast(tr(`「${track.title}」已在歌单「${list.name}」中`,`“${track.title}” is already in “${list.name}”`));return false;}
+    const keys=new Set(trackLikeKeys(track));
+    if(list.trackKeys.some(item=>keys.has(item))){showToast(tr(`「${track.title}」已在歌单「${list.name}」中`,`“${track.title}” is already in “${list.name}”`));return false;}
     list.trackKeys.push(key);list.updatedAt=Date.now();
     if(await saveUserPlaylists()){showToast(tr(`已将「${track.title}」加入「${list.name}」`,`Added “${track.title}” to “${list.name}”`));syncPlaylistUI(true);return true;}
     list.trackKeys=list.trackKeys.filter(item=>item!==key);return false;
   }
   async function removeTrackFromPlaylist(id,idx){
     const list=findUserPlaylist(id),track=playlist[idx];if(!list||!track)return false;
-    const key=playlistTrackKey(track),before=list.trackKeys.length;
-    list.trackKeys=list.trackKeys.filter(item=>item!==key);
+    const keys=new Set(trackLikeKeys(track));
+    const before=list.trackKeys.length;
+    list.trackKeys=list.trackKeys.filter(item=>!keys.has(item));
     if(list.trackKeys.length===before)return false;
     list.updatedAt=Date.now();
     if(await saveUserPlaylists()){render(searchInputSafe());return true;}
     await loadUserPlaylists();render(searchInputSafe());return false;
   }
   function collectionTrackIndices(){
-    if(libraryCollectionMode==="liked")return playlist.map((track,idx)=>idx).filter(idx=>{const key=playlistTrackKey(playlist[idx]);return key!==null&&likedKeys.has(key);});
+    if(libraryCollectionMode==="liked")return playlist.map((track,idx)=>idx).filter(idx=>isLikedTrack(playlist[idx]));
     const list=activePlaylist();
     if(list){
       const position=new Map();list.trackKeys.forEach((key,order)=>{if(!position.has(key))position.set(key,order);});
-      return playlist.map((track,idx)=>[position.get(playlistTrackKey(track)),idx]).filter(([order])=>order!==undefined).sort((a,b)=>a[0]-b[0]).map(([,idx])=>idx);
+      function trackPlaylistOrder(track){
+        const direct=position.get(playlistTrackKey(track));
+        if(direct!==undefined)return direct;
+        const aliases=trackLikeKeys(track);
+        for(let i=0;i<aliases.length;i++){
+          const pos=position.get(aliases[i]);
+          if(pos!==undefined)return pos;
+        }
+        return undefined;
+      }
+      return playlist.map((track,idx)=>[trackPlaylistOrder(track),idx]).filter(([order])=>order!==undefined).sort((a,b)=>a[0]-b[0]).map(([,idx])=>idx);
     }
     return playlist.map((_,idx)=>idx);
   }
@@ -138,9 +180,19 @@
     if(libraryCollectionMode==="all"){if(collectionScopeActive){overrideQueue=null;collectionScopeActive=false;}return;}
     overrideQueue=collectionTrackIndices();collectionScopeActive=true;
   }
-  function isLikedTrack(track){if(!track)return false;try{const key=playlistTrackKey(track);return key!==null&&likedKeys.has(key);}catch(error){return false;}}
+  function isLikedTrack(track){
+    if(!track)return false;
+    try{
+      const ev=latestLikeEventForTrack(track);
+      if(ev)return ev.context?.liked!==false;
+      const keys=trackLikeKeys(track);
+      return keys.some(k=>likedKeys.has(k));
+    }catch(error){
+      return false;
+    }
+  }
   function syncLikeButtons(){
-    document.querySelectorAll("#trackList .track-like").forEach(button=>{
+    document.querySelectorAll("#trackList .track-like, #recommendList .track-like").forEach(button=>{
       const track=playlist[+button.dataset.idx];if(!track)return;
       const liked=isLikedTrack(track);
       button.classList.toggle("active",liked);button.setAttribute("aria-pressed",String(liked));
@@ -150,18 +202,50 @@
   async function refreshLikedKeys(){
     try{
       const events=await GPDatabase.getBehaviorEvents()||[],latest=new Map();
-      events.forEach(event=>{if(event?.type!=="like"||event.spectrumId===null||event.spectrumId===undefined)return;latest.set(event.spectrumId,event);});
+      events.forEach(event=>{
+        if(event?.type!=="like")return;
+        const key=event.spectrumId!==null&&event.spectrumId!==undefined?event.spectrumId:event.features?.spectrumId;
+        if(key===null||key===undefined||key==="")return;
+        const existing=latest.get(key);
+        const eventTime=Number(event.timestamp)||0;
+        const existingTime=Number(existing?.timestamp)||0;
+        if(!existing||eventTime>=existingTime){
+          latest.set(key,event);
+        }
+      });
+      latestLikeEvents=latest;
       likedKeys=new Set([...latest.entries()].filter(([,event])=>event?.context?.liked!==false).map(([key])=>key));
-    }catch(error){likedKeys=new Set();}
+      if(Array.isArray(playlist)){
+        playlist.forEach(track=>{
+          if(isLikedTrack(track)){
+            const canonical=playlistTrackKey(track);
+            if(canonical!==null&&canonical!==undefined)likedKeys.add(canonical);
+          }else{
+            trackLikeKeys(track).forEach(k=>likedKeys.delete(k));
+          }
+        });
+      }
+    }catch(error){
+      latestLikeEvents=new Map();
+      likedKeys=new Set();
+    }
     likedKeysLoaded=true;syncLikeButtons();
     if(libraryCollectionMode==="liked")render(searchInputSafe());
   }
   async function toggleLike(idx,options={}){
     const track=playlist[idx];if(!track)return;
     const key=playlistTrackKey(track);if(key===null||key===undefined)return;
-    const liked=!likedKeys.has(key);
-    await recordBehaviorEvent("like",track,{liked,source:options.source||"library"});
-    if(liked)likedKeys.add(key);else likedKeys.delete(key);
+    const currentlyLiked=isLikedTrack(track);
+    const liked=!currentlyLiked;
+    const event=await recordBehaviorEvent("like",track,{liked,source:options.source||"library"});
+    const timestamp=Number(event?.timestamp)||Date.now();
+    const eventObj=event||{type:"like",spectrumId:key,timestamp,context:{liked,source:options.source||"library"}};
+    latestLikeEvents.set(key,eventObj);
+    if(liked){
+      likedKeys.add(key);
+    }else{
+      trackLikeKeys(track).forEach(k=>likedKeys.delete(k));
+    }
     syncLikeButtons();
     if(libraryCollectionMode==="liked")render(searchInputSafe());else syncPlaylistUI(true);
     showToast(liked?tr(`已喜欢「${track.title}」`,`Liked “${track.title}”`):tr(`已取消喜欢「${track.title}」`,`Unliked “${track.title}”`));
@@ -186,7 +270,7 @@
     syncCollectionScope();syncPlaylistUI();
   }
   function syncPlaylistUI(skipRender=false){
-    const label=$("#playlistBtnText"),pop=$("#playlistPop"),bar=$("#collectionBar");
+    const label=$("#playlistBtnText"),pop=$("#playlistPop");
     if(label)label.textContent=`${tr("歌单","Playlists")}：${collectionDisplayName()}`;
     if(pop){
       const rows=[{mode:"all",name:tr("全部歌曲","All Songs"),count:playlist.length},{mode:"liked",name:`♥ ${tr("我喜欢","Liked")}`,count:collectionTrackIndicesForMode("liked").length}].concat(userPlaylists().map(list=>({mode:`pl:${list.id}`,name:list.name,count:collectionTrackIndicesForMode(`pl:${list.id}`).length,id:list.id})));
@@ -209,15 +293,6 @@
       const input=$("#playlistNameInput"),confirm=$("#playlistConfirmBtn"),active=activePlaylist();
       if(input&&document.activeElement!==input)input.value=active?active.name:"";
       if(confirm)confirm.textContent=active?tr("重命名","Rename"):tr("新建歌单","New Playlist");
-    }
-    if(bar){
-      const active=libraryCollectionMode!=="all";
-      bar.classList.toggle("show",active);
-      if(active){
-        const members=collectionTrackIndices();
-        bar.querySelector(".collection-name").textContent=collectionDisplayName();
-        bar.querySelector(".collection-count").textContent=tr(`${members.length} 首`,`${members.length} songs`);
-      }
     }
     if(!skipRender)render(searchInputSafe());
   }
@@ -737,6 +812,19 @@
       updatePlayIcon(); updateArtDisplay(); updateAmbient();
     } else if(idx < currentIndex){ currentIndex--; }
     if(overrideQueue){ overrideQueue = overrideQueue.filter(i => i !== idx).map(i => i > idx ? i-1 : i); if(!overrideQueue.length) overrideQueue = null; }
+    if(Array.isArray(shuffleTimeline)&&shuffleTimeline.length){
+      let nextCursor=-1;
+      const remapped=[];
+      for(let i=0;i<shuffleTimeline.length;i++){
+        const entry=shuffleTimeline[i];
+        if(entry===idx)continue;
+        remapped.push(entry>idx?entry-1:entry);
+        if(i<=shuffleTimelineCursor)nextCursor=remapped.length-1;
+      }
+      shuffleTimeline=remapped;
+      shuffleTimelineCursor=nextCursor;
+      shuffleHistory=shuffleTimelineCursor>0?shuffleTimeline.slice(0,shuffleTimelineCursor):[];
+    }
     for(let i=playQueue.length-1;i>=0;i--){ if(playQueue[i] === removedTrack.id) playQueue.splice(i,1); }
     if(playQueue.length===0){manualQueueActive=false;releaseQueuePlaybackContext();}
     const removedKey=playlistTrackKey(removedTrack);
@@ -755,4 +843,38 @@
     render(searchInputSafe());
     showToast(tr(`已从歌单移除「${removedTrack.title}」`,`Removed “${removedTrack.title}” from the library`));
   }
+
+  /* ================= keyboard shortcuts (views, search, quick-queue) ================= */
+  const VIEW_SHORTCUTS={"1":"player","2":"library","3":"history","4":"settings"};
+  document.addEventListener("keydown",event=>{
+    if(!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.repeat)return;
+    if(typeof rescanModalMode!=="undefined"&&rescanModalMode!=="closed")return;
+    const key=String(event.key||"").toLowerCase();
+    const targetView=VIEW_SHORTCUTS[key];
+    if(targetView){
+      event.preventDefault();
+      const nav=$(`.nav-item[data-view="${targetView}"]`);
+      nav?nav.click():switchPrimaryView?.(targetView);
+      return;
+    }
+    if($(".view.active")?.dataset.view!=="library")return;
+    if(key==="s"){
+      event.preventDefault();
+      const search=$("#search");
+      if(search){
+        if(document.activeElement===search)search.blur();
+        else{search.focus();search.select();}
+      }
+      return;
+    }
+    if(key==="a"){
+      const query=searchInputSafe().trim();
+      if(!query)return;
+      const firstIdx=rankedLibrarySearch(collectionTrackIndices(),query).indices[0];
+      if(Number.isInteger(firstIdx)&&firstIdx>=0){
+        event.preventDefault();
+        enqueueTrack(firstIdx,"end");
+      }
+    }
+  });
 

@@ -1,6 +1,6 @@
   /* ================= stable Edge window fitting ================= */
-  const APP_MIN_WIDTH = 1040;
-  const APP_MIN_HEIGHT = 800;
+  const APP_MIN_WIDTH = 900;
+  const APP_MIN_HEIGHT = 640;
   const initialFrameRatio=(window.outerWidth&&window.innerWidth)?window.outerWidth/window.innerWidth:1;
   let viewportFitFrame = 0;
 
@@ -31,15 +31,16 @@
     const rasterStep=1/(64*Math.max(1,Math.round(window.devicePixelRatio||1)));
     const scale=rawScale>=.999?1:Math.max(.5,Math.floor(rawScale/rasterStep)*rasterStep);
     const shell = $("#appShell");
-    shell.style.width = (width / scale) + "px";
-    shell.style.height = (height / scale) + "px";
-    /* Chromium layout zoom keeps glyphs in the text rasterization pipeline.
-       Scaling the complete shell as one texture made fractional-size text rough. */
+    shell.style.width = scale === 1 ? "100vw" : (width / scale) + "px";
+    shell.style.height = scale === 1 ? "100vh" : (height / scale) + "px";
+    /* Chromium layout zoom keeps glyphs in the text rasterization pipeline when
+       scaling down tiny windows, and stays unset at 1:1 so ClearType stays crisp. */
     shell.style.transform = "none";
-    shell.style.zoom = scale;
+    shell.style.zoom = scale === 1 ? "" : String(scale);
     document.documentElement.style.setProperty("--ui-scale", scale.toFixed(4));
     document.body.classList.toggle("compact-window", scale < .999);
     fitActiveView();
+    window.dispatchEvent(new CustomEvent("gp:viewport-fit",{detail:{width:Math.round(width*pageZoom),height:Math.round(height*pageZoom)}}));
     requestAnimationFrame(()=>{
       updateNavGlider(false);updateAllGliders(false);
       refreshScrollEdgeFrames();GPUIRegistry.refresh($(".view.active")||document,false);
@@ -56,6 +57,7 @@
   window.addEventListener("load",()=>requestAnimationFrame(initializeSelectionGliders),{once:true});
   document.addEventListener("fullscreenchange", scheduleViewportFit);
   if(window.visualViewport) window.visualViewport.addEventListener("resize", scheduleViewportFit, {passive:true});
+  scheduleViewportFit();
   /* Window and visualViewport events are sufficient here. Observing main-area itself
      created a resize feedback loop that made the two facing glass borders shimmer. */
 

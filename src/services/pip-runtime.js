@@ -102,8 +102,34 @@
      PiP path without duplicating Audio, Web Audio or Spectrum analysis. */
   let gpVideoPipCanvas=null,gpVideoPipContext=null,gpVideoPipVideo=null,gpVideoPipTrack=null;
   let gpVideoPipCover=null,gpVideoPipCoverSource="",gpVideoPipPalette=null,gpVideoPipTargetPlayback=false,gpVideoPipOpening=false,gpVideoPipFramePulse=false,gpVideoPipThemeObserver=null,gpVideoPipRefreshFrame=0,gpVideoPipWindow=null,gpVideoPipResizeHandler=null,gpVideoPipPulseTimer=0,gpVideoPipLastRender=0;
-  let gpVideoPipBackgroundCanvas=null,gpVideoPipBackgroundContext=null,gpVideoPipBackgroundKey="",gpVideoPipMotionFrame=0,gpVideoPipLastMotionFrame=0,gpVideoPipMarqueeKey="",gpVideoPipMarqueeStart=0;
+  let gpVideoPipBackgroundCanvas=null,gpVideoPipBackgroundContext=null,gpVideoPipBlurScratch=null,gpVideoPipBackgroundKey="",gpVideoPipMotionFrame=0,gpVideoPipLastMotionFrame=0,gpVideoPipMarqueeKey="",gpVideoPipMarqueeStart=0;
   const GP_VIDEO_PIP_DESIGN_WIDTH=1280,GP_VIDEO_PIP_DESIGN_HEIGHT=720,GP_VIDEO_PIP_WIDTH=1920,GP_VIDEO_PIP_HEIGHT=1080,GP_VIDEO_PIP_BACKGROUND_BLUR=58;
+  function drawTraditionalPiPBlurredCover(bgCtx,cover,width,height,bg,dark){
+    /* Match the main window's Blurred Cover: preserve the album cover's aspect ratio (cover fit)
+       and pre-blur on a 16:9 low-resolution scratch canvas before upscaling, avoiding horizontal
+       stretching and edge/banding artifacts. */
+    const sampleWidth=384,sampleHeight=216,overscan=42;
+    if(!gpVideoPipBlurScratch)gpVideoPipBlurScratch=document.createElement("canvas");
+    if(gpVideoPipBlurScratch.width!==sampleWidth)gpVideoPipBlurScratch.width=sampleWidth;
+    if(gpVideoPipBlurScratch.height!==sampleHeight)gpVideoPipBlurScratch.height=sampleHeight;
+    const sampleCtx=gpVideoPipBlurScratch.getContext("2d",{alpha:false});
+    sampleCtx.setTransform(1,0,0,1,0,0);sampleCtx.filter="none";sampleCtx.fillStyle=bg;sampleCtx.fillRect(0,0,sampleWidth,sampleHeight);
+    const targetWidth=sampleWidth+overscan*2,targetHeight=sampleHeight+overscan*2;
+    const imageRatio=cover.naturalWidth/Math.max(1,cover.naturalHeight),targetRatio=targetWidth/targetHeight;
+    let drawWidth,drawHeight;
+    if(imageRatio>targetRatio){drawHeight=targetHeight;drawWidth=drawHeight*imageRatio;}
+    else{drawWidth=targetWidth;drawHeight=drawWidth/imageRatio;}
+    sampleCtx.save();
+    sampleCtx.filter=`blur(28px) saturate(${dark?108:126}%) brightness(${dark?.78:1.03})`;
+    sampleCtx.drawImage(cover,(sampleWidth-drawWidth)/2,(sampleHeight-drawHeight)/2,drawWidth,drawHeight);
+    sampleCtx.restore();
+    bgCtx.save();
+    bgCtx.imageSmoothingEnabled=true;bgCtx.imageSmoothingQuality="high";
+    bgCtx.drawImage(gpVideoPipBlurScratch,0,0,width,height);
+    bgCtx.fillStyle=dark?"rgba(4,6,9,.32)":"rgba(238,240,244,.14)";
+    bgCtx.fillRect(0,0,width,height);
+    bgCtx.restore();
+  }
   function configureTraditionalPiPCanvas(){if(!gpVideoPipCanvas)return;if(gpVideoPipCanvas.width!==GP_VIDEO_PIP_WIDTH||gpVideoPipCanvas.height!==GP_VIDEO_PIP_HEIGHT){gpVideoPipCanvas.width=GP_VIDEO_PIP_WIDTH;gpVideoPipCanvas.height=GP_VIDEO_PIP_HEIGHT;gpVideoPipContext=gpVideoPipCanvas.getContext("2d",{alpha:false,desynchronized:true});}if(!gpVideoPipBackgroundCanvas){gpVideoPipBackgroundCanvas=document.createElement("canvas");gpVideoPipBackgroundCanvas.width=GP_VIDEO_PIP_WIDTH;gpVideoPipBackgroundCanvas.height=GP_VIDEO_PIP_HEIGHT;gpVideoPipBackgroundContext=gpVideoPipBackgroundCanvas.getContext("2d",{alpha:false,desynchronized:true});}}
   function scheduleTraditionalPiPRefresh(forceTheme=false){if(!gpVideoPipCanvas)return;cancelAnimationFrame(gpVideoPipRefreshFrame);gpVideoPipRefreshFrame=requestAnimationFrame(()=>{gpVideoPipRefreshFrame=0;syncTraditionalPiP(forceTheme);});}
   function pulseTraditionalPiPFrame(){
@@ -123,7 +149,7 @@
     const paletteSignature=(gpVideoPipPalette||[]).flat().join(","),backgroundKey=[bgMode,dark,bg,accentRgb,gpVideoPipCoverSource,gpVideoPipCover?.complete?1:0,paletteSignature].join("|");
     if(backgroundKey!==gpVideoPipBackgroundKey){
       gpVideoPipBackgroundKey=backgroundKey;bgCtx.setTransform(scale,0,0,scale,0,0);bgCtx.imageSmoothingEnabled=true;bgCtx.imageSmoothingQuality="high";bgCtx.clearRect(0,0,width,height);bgCtx.fillStyle=bg;bgCtx.fillRect(0,0,width,height);
-      if(bgMode==="blur"&&gpVideoPipCover?.complete&&gpVideoPipCover.naturalWidth){bgCtx.save();bgCtx.filter=`blur(${GP_VIDEO_PIP_BACKGROUND_BLUR}px) saturate(${dark?1.25:1.38}) brightness(${dark ? 0.48 : 1.02})`;bgCtx.globalAlpha=dark ? 0.88 : 0.72;bgCtx.drawImage(gpVideoPipCover,-96,-96,width+192,height+192);bgCtx.restore();bgCtx.fillStyle=dark?"rgba(4,6,9,.46)":"rgba(255,255,255,.10)";bgCtx.fillRect(0,0,width,height);}
+      if(bgMode==="blur"&&gpVideoPipCover?.complete&&gpVideoPipCover.naturalWidth){drawTraditionalPiPBlurredCover(bgCtx,gpVideoPipCover,width,height,bg,dark);}
       else{const fallback=currentAccentRgb(),palette=bgMode==="color"&&gpVideoPipPalette?.length?gpVideoPipPalette:[fallback,mixRgb(fallback,dark?[255,255,255]:[0,0,0],.2),mixRgb(fallback,dark?[0,0,0]:[255,255,255],.28)],points=bgMode==="color"?[[.08,.05,.78,.58],[.92,.18,.66,.5],[.48,1,.72,.46]]:[[.14,.12,.58,.34],[.86,.24,.5,.23],[.48,.94,.62,.2]];points.forEach((point,index)=>{const color=palette[index%palette.length],gradient=bgCtx.createRadialGradient(width*point[0],height*point[1],0,width*point[0],height*point[1],width*point[2]);gradient.addColorStop(0,`rgba(${color.join(",")},${dark?point[3]*.72:point[3]})`);gradient.addColorStop(1,"rgba(0,0,0,0)");bgCtx.fillStyle=gradient;bgCtx.fillRect(0,0,width,height);});bgCtx.fillStyle=dark?"rgba(3,5,8,.24)":"rgba(255,255,255,.08)";bgCtx.fillRect(0,0,width,height);}
     }
     ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(gpVideoPipBackgroundCanvas,0,0);ctx.setTransform(scale,0,0,scale,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
@@ -135,26 +161,37 @@
     GP.pipRenderer.roundedRect(ctx,barX,barY,barW,8,4);ctx.fillStyle=dark?"rgba(255,255,255,.18)":"rgba(20,28,38,.15)";ctx.fill();if(ratio>0){GP.pipRenderer.roundedRect(ctx,barX,barY,Math.max(8,barW*ratio),8,4);ctx.fillStyle=accent;ctx.fill();}ctx.fillStyle=secondary;ctx.font=`500 ${21*fontScale}px ${font}`;ctx.fillText(fmtTime(current),barX,barY+43);const end=fmtTime(duration),endWidth=ctx.measureText(end).width;ctx.fillText(end,barX+barW-endWidth,barY+43);ctx.fillStyle=text;ctx.font=`${weight} ${(25+5*compactness)*fontScale}px ${font}`;ctx.fillText(isPlaying?tr("正在播放","Now Playing"):tr("已暂停","Paused"),barX,526+10*compactness);if(compactness<.72){ctx.fillStyle=secondary;ctx.font=`500 ${20*fontScale}px ${font}`;ctx.fillText(tr("使用画中画控制播放","Use Picture-in-Picture controls"),barX,567);}ctx.restore();
     try{gpVideoPipTrack?.requestFrame?.();}catch(error){}
   }
+  function stopTraditionalPiPMotion(){
+    if(gpVideoPipMotionFrame){cancelAnimationFrame(gpVideoPipMotionFrame);gpVideoPipMotionFrame=0;}
+    gpVideoPipLastMotionFrame=0;
+  }
+  function startTraditionalPiPMotion(){
+    if(gpVideoPipMotionFrame||document.pictureInPictureElement!==gpVideoPipVideo||!isPlaying||gpVideoPipVideo.paused)return;
+    gpVideoPipLastMotionFrame=0;gpVideoPipMotionFrame=requestAnimationFrame(runTraditionalPiPMotion);
+  }
   function runTraditionalPiPMotion(timestamp){
-    if(document.pictureInPictureElement!==gpVideoPipVideo)return;if(!gpVideoPipVideo.paused&&timestamp-gpVideoPipLastMotionFrame>=GP_PIP_FRAME_MS-.35){gpVideoPipLastMotionFrame=timestamp;renderTraditionalPiPFrame(false);}gpVideoPipMotionFrame=requestAnimationFrame(runTraditionalPiPMotion);
+    gpVideoPipMotionFrame=0;
+    if(document.pictureInPictureElement!==gpVideoPipVideo||!isPlaying||gpVideoPipVideo.paused)return;
+    if(timestamp-gpVideoPipLastMotionFrame>=GP_PIP_FRAME_MS-.35){gpVideoPipLastMotionFrame=timestamp;renderTraditionalPiPFrame(false);}
+    gpVideoPipMotionFrame=requestAnimationFrame(runTraditionalPiPMotion);
   }
   function ensureTraditionalPiPVideo(){
     if(gpVideoPipVideo)return gpVideoPipVideo;
     gpVideoPipCanvas=document.createElement("canvas");gpVideoPipCanvas.hidden=true;gpVideoPipCanvas.setAttribute("aria-hidden","true");configureTraditionalPiPCanvas();
     const stream=gpVideoPipCanvas.captureStream(GP_PIP_TARGET_FPS);gpVideoPipTrack=stream.getVideoTracks()[0];gpVideoPipVideo=document.createElement("video");gpVideoPipVideo.hidden=true;gpVideoPipVideo.muted=true;gpVideoPipVideo.playsInline=true;gpVideoPipVideo.disablePictureInPicture=false;gpVideoPipVideo.srcObject=stream;gpVideoPipVideo.setAttribute("aria-hidden","true");document.body.append(gpVideoPipCanvas,gpVideoPipVideo);
-    gpVideoPipVideo.addEventListener("play",()=>{if(gpVideoPipOpening||gpVideoPipFramePulse)return;if(!gpVideoPipTargetPlayback){gpVideoPipTargetPlayback=true;if(!isPlaying)playAudio();}});
-    gpVideoPipVideo.addEventListener("pause",()=>{if(gpVideoPipFramePulse)return;if(document.pictureInPictureElement===gpVideoPipVideo&&gpVideoPipTargetPlayback){gpVideoPipTargetPlayback=false;if(isPlaying)pauseAudio();}});
-    gpVideoPipVideo.addEventListener("enterpictureinpicture",event=>{gpVideoPipWindow=event.pictureInPictureWindow||null;gpVideoPipResizeHandler=()=>scheduleTraditionalPiPRefresh(false);gpVideoPipWindow?.addEventListener("resize",gpVideoPipResizeHandler);$("#pipLaunchBtn").classList.add("active");gpVideoPipOpening=false;syncTraditionalPiP(true);cancelAnimationFrame(gpVideoPipMotionFrame);gpVideoPipLastMotionFrame=0;gpVideoPipMotionFrame=requestAnimationFrame(runTraditionalPiPMotion);});
+    gpVideoPipVideo.addEventListener("play",()=>{if(gpVideoPipOpening||gpVideoPipFramePulse)return;if(!gpVideoPipTargetPlayback){gpVideoPipTargetPlayback=true;if(!isPlaying)playAudio();}startTraditionalPiPMotion();});
+    gpVideoPipVideo.addEventListener("pause",()=>{stopTraditionalPiPMotion();if(gpVideoPipFramePulse)return;if(document.pictureInPictureElement===gpVideoPipVideo&&gpVideoPipTargetPlayback){gpVideoPipTargetPlayback=false;if(isPlaying)pauseAudio();}});
+    gpVideoPipVideo.addEventListener("enterpictureinpicture",event=>{gpVideoPipWindow=event.pictureInPictureWindow||null;gpVideoPipResizeHandler=()=>scheduleTraditionalPiPRefresh(false);gpVideoPipWindow?.addEventListener("resize",gpVideoPipResizeHandler);$("#pipLaunchBtn").classList.add("active");gpVideoPipOpening=false;syncTraditionalPiP(true);});
     gpVideoPipVideo.addEventListener("leavepictureinpicture",cleanupTraditionalPiP,{once:true});
     gpVideoPipThemeObserver=new MutationObserver(()=>scheduleTraditionalPiPRefresh(true));[document.documentElement,document.body,$("#ambientGlow"),$("#ambientBlur"),$("#blob1"),$("#blob2"),$("#blob3")].filter(Boolean).forEach(element=>gpVideoPipThemeObserver.observe(element,{attributes:true,attributeFilter:["style","class","data-theme"]}));
     return gpVideoPipVideo;
   }
   function syncTraditionalPiP(forceTheme=false){
     if(!gpVideoPipCanvas)return;const track=playlist[currentIndex]||null,source=track?.coverUrl||track?.thumbUrl||"",shouldRender=forceTheme||!isPlaying;gpPipLoadCover(source);if(shouldRender){renderTraditionalPiPFrame(forceTheme);gpVideoPipLastRender=performance.now();}
-    if(document.pictureInPictureElement===gpVideoPipVideo){gpVideoPipTargetPlayback=!!isPlaying;if(isPlaying&&gpVideoPipVideo.paused)gpVideoPipVideo.play().catch(()=>{});else if(!isPlaying&&!gpVideoPipVideo.paused&&!gpVideoPipFramePulse)gpVideoPipVideo.pause();else if(!isPlaying&&gpVideoPipVideo.paused&&shouldRender)pulseTraditionalPiPFrame();}
+    if(document.pictureInPictureElement===gpVideoPipVideo){gpVideoPipTargetPlayback=!!isPlaying;if(isPlaying&&gpVideoPipVideo.paused)gpVideoPipVideo.play().catch(()=>{});else if(isPlaying)startTraditionalPiPMotion();else{stopTraditionalPiPMotion();if(!gpVideoPipVideo.paused&&!gpVideoPipFramePulse)gpVideoPipVideo.pause();else if(gpVideoPipVideo.paused&&shouldRender)pulseTraditionalPiPFrame();}}
   }
   function cleanupTraditionalPiP(){
-    gpVideoPipOpening=false;gpVideoPipTargetPlayback=false;gpVideoPipFramePulse=false;gpVideoPipLastRender=0;clearTimeout(gpVideoPipPulseTimer);gpVideoPipPulseTimer=0;cancelAnimationFrame(gpVideoPipRefreshFrame);gpVideoPipRefreshFrame=0;cancelAnimationFrame(gpVideoPipMotionFrame);gpVideoPipMotionFrame=0;gpVideoPipLastMotionFrame=0;gpVideoPipThemeObserver?.disconnect();gpVideoPipThemeObserver=null;if(gpVideoPipWindow&&gpVideoPipResizeHandler)gpVideoPipWindow.removeEventListener("resize",gpVideoPipResizeHandler);gpVideoPipWindow=null;gpVideoPipResizeHandler=null;try{gpVideoPipTrack?.stop();}catch(error){}if(gpVideoPipVideo){gpVideoPipVideo.srcObject=null;gpVideoPipVideo.remove();}gpVideoPipCanvas?.remove();gpVideoPipCanvas=null;gpVideoPipContext=null;gpVideoPipVideo=null;gpVideoPipTrack=null;gpVideoPipCover=null;gpVideoPipCoverSource="";gpVideoPipPalette=null;gpVideoPipBackgroundCanvas=null;gpVideoPipBackgroundContext=null;gpVideoPipBackgroundKey="";gpVideoPipMarqueeKey="";gpVideoPipMarqueeStart=0;$("#pipLaunchBtn").classList.remove("active");
+    gpVideoPipOpening=false;gpVideoPipTargetPlayback=false;gpVideoPipFramePulse=false;gpVideoPipLastRender=0;clearTimeout(gpVideoPipPulseTimer);gpVideoPipPulseTimer=0;cancelAnimationFrame(gpVideoPipRefreshFrame);gpVideoPipRefreshFrame=0;cancelAnimationFrame(gpVideoPipMotionFrame);gpVideoPipMotionFrame=0;gpVideoPipLastMotionFrame=0;gpVideoPipThemeObserver?.disconnect();gpVideoPipThemeObserver=null;if(gpVideoPipWindow&&gpVideoPipResizeHandler)gpVideoPipWindow.removeEventListener("resize",gpVideoPipResizeHandler);gpVideoPipWindow=null;gpVideoPipResizeHandler=null;try{gpVideoPipTrack?.stop();}catch(error){}if(gpVideoPipVideo){gpVideoPipVideo.srcObject=null;gpVideoPipVideo.remove();}gpVideoPipCanvas?.remove();gpVideoPipCanvas=null;gpVideoPipContext=null;gpVideoPipVideo=null;gpVideoPipTrack=null;gpVideoPipCover=null;gpVideoPipCoverSource="";gpVideoPipPalette=null;gpVideoPipBackgroundCanvas=null;gpVideoPipBackgroundContext=null;gpVideoPipBlurScratch=null;gpVideoPipBackgroundKey="";gpVideoPipMarqueeKey="";gpVideoPipMarqueeStart=0;$("#pipLaunchBtn").classList.remove("active");
   }
   async function toggleTraditionalPiP(){
     if(document.pictureInPictureElement){await document.exitPictureInPicture().catch(()=>{});return;}
@@ -170,35 +207,40 @@
 
   /* ================= audio events (bound to both decks) ================= */
   decks.forEach(d => {
-    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);}});
-    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);}});
+    d.addEventListener("play",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
+    d.addEventListener("playing",()=>{if(d===audio&&wantsPlayback){resetBehaviorMediaClock();setPlaybackVisualState(true);syncMediaSession({force:true,playing:true});syncTraditionalPiP();}});
     d.addEventListener("pause",()=>{
       if(d!==audio)return;
       // A native pause may arrive at the terminal media time before `ended`.
       // Keep the intent across that ordering window; ordinary pauses still
       // clear it immediately below.
-      if(d.ended||crossfading){setPlaybackVisualState(false);return;}
+      if(d.ended||crossfading){if(d.ended)deferNativeEndPause(d);setPlaybackVisualState(false);syncTraditionalPiP();return;}
       const atNaturalEnd=Number.isFinite(d.duration)&&d.duration>0&&Number.isFinite(d.currentTime)&&d.currentTime>=d.duration-.05&&wantsPlayback&&isPlaying;
-      if(atNaturalEnd){deferNativeEndPause(d);setPlaybackVisualState(false);return;}
+      if(atNaturalEnd){deferNativeEndPause(d);setPlaybackVisualState(false);syncTraditionalPiP();return;}
       emitListeningCheckpoint("pause");
-      setPlaybackVisualState(false);
+      setPlaybackVisualState(false);syncMediaSessionPosition(true);syncTraditionalPiP();
       if(!pendingPlayToken)wantsPlayback=false;
     });
     d.addEventListener("error",()=>{
       if(d!==audio||d.ended)return;
-      pendingPlayToken=0;wantsPlayback=false;setPlaybackVisualState(false);
+      pendingPlayToken=0;wantsPlayback=false;setPlaybackVisualState(false);syncTraditionalPiP();
     });
     d.addEventListener("timeupdate", () => {
       if(d !== audio || !audio.duration) return;
       settleBehaviorProgress();
       seekProgress = audio.currentTime/audio.duration;
-      drawWaveform();
+      if(!(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)){
+        drawWaveform();
+        $("#curTime").textContent = fmtTime(audio.currentTime);
+      }
       if(typeof syncTraditionalPiP==="function")syncTraditionalPiP();
-      $("#curTime").textContent = fmtTime(audio.currentTime);
+      syncMediaSessionPosition(false);
       if(audio.currentTime - lastTimeMark > 4) flushHistory();
       maybeTriggerAutoCrossfade();
     });
-    d.addEventListener("loadedmetadata", () => { if(d === audio) $("#durTime").textContent = fmtTime(audio.duration); });
+    d.addEventListener("loadedmetadata", () => { if(d === audio){ $("#durTime").textContent = fmtTime(audio.duration); syncMediaSessionPosition(true); } });
+    d.addEventListener("seeked", () => { if(d === audio) syncMediaSessionPosition(true); });
+    d.addEventListener("ratechange", () => { if(d === audio) syncMediaSessionPosition(true); });
     d.addEventListener("ended", () => { if(d === audio) onEnded(); });
   });
 
@@ -233,36 +275,170 @@
   bindImmediateMotion($("#nextBtn"),"gp-skip-motion",300);
   bindImmediateMotion($("#prevBtn"),"gp-skip-motion",300);
 
-  /* 5.5.2: browsers do not expose Fn as a modifier. Fn+F11 therefore arrives
-     as ordinary F11 and cannot be distinguished from a raw function key.
-     Keep F9/F11 browser-owned; retain the requested F10 toggle and true media events. */
-  const functionKeyPlayback={F10:togglePlay,MediaTrackPrevious:prevTrack,MediaPlayPause:togglePlay,MediaTrackNext:nextTrack};
+  /* Global F9 / F10 / F11 hotkeys + native Windows SMTC / Bluetooth AVRCP Media Session priority:
+     - In Electron, globalShortcut registers ONLY bare F9/F10/F11 so keyboard function shortcuts stay
+       exclusively locked to Glass Player while it is open (front, minimized, or hidden in background/tray)
+       and release on close, WITHOUT registering MediaPlayPause/MediaNextTrack/MediaPreviousTrack (which
+       would disable Chromium's Windows SMTC session and break Bluetooth AVRCP earbud controls).
+     - Hardware media keys and Bluetooth AVRCP earbuds (e.g. Bose QC) route natively through Windows SMTC
+       into navigator.mediaSession. When another app (e.g. a browser tab playing YouTube) steals Windows
+       SMTC, main.cjs notifies gp-reclaim-smtc and reclaimMediaSessionFocus() emits a clean SMTC
+       Paused -> Playing state edge (without interrupting the music decks) or a brief silent WAV pulse
+       when paused to bring Windows SMTC / Bluetooth AVRCP back to Glass Player.
+     - Focused keydown handles bare keys as a fallback (browser mode or if another app owns the global
+       hotkey) and shares the same canonical debounce bucket with Media Session so a press never fires twice. */
+  let smtcReclaimAudio=null,smtcReclaimUrl="",smtcReclaimTimer=0;
+  function ensureSmtcReclaimAudio(){
+    if(smtcReclaimAudio)return smtcReclaimAudio;
+    // 6.5s pure-silence 8kHz 8-bit unsigned PCM WAV (exceeds Chromium's 5s MediaSession floor; 0x80 = exact zero amplitude).
+    const sampleRate=8000,samples=52000;
+    const buffer=new ArrayBuffer(44+samples),view=new DataView(buffer),bytes=new Uint8Array(buffer);
+    const writeAscii=(offset,text)=>{for(let i=0;i<text.length;i++)view.setUint8(offset+i,text.charCodeAt(i));};
+    writeAscii(0,"RIFF");view.setUint32(4,36+samples,true);writeAscii(8,"WAVE");writeAscii(12,"fmt ");
+    view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);
+    view.setUint32(24,sampleRate,true);view.setUint32(28,sampleRate,true);view.setUint16(32,1,true);view.setUint16(34,8,true);
+    writeAscii(36,"data");view.setUint32(40,samples,true);
+    bytes.fill(128,44);
+    smtcReclaimUrl=URL.createObjectURL(new Blob([buffer],{type:"audio/wav"}));
+    const el=new Audio(smtcReclaimUrl);
+    el.preload="auto";el.hidden=true;el.setAttribute("aria-hidden","true");
+    if(typeof document!=="undefined"&&document.body)document.body.appendChild(el);
+    smtcReclaimAudio=el;
+    return el;
+  }
+  function reclaimMediaSessionFocus(){
+    if(!("mediaSession" in navigator))return;
+    const track=playlist[currentIndex]||playlist[0]||null;
+    if(track)syncMediaSessionMetadata(track,true);
+    if(smtcReclaimTimer){clearTimeout(smtcReclaimTimer);smtcReclaimTimer=0;}
+    if(isPlaying||wantsPlayback){
+      // Already playing real audio: force a clean SMTC Paused -> Playing transition without touching the decks
+      // so Windows NPSMSvc promotes MacX.Planner back to CurrentSession.
+      try{navigator.mediaSession.playbackState="paused";}catch(error){}
+      smtcReclaimTimer=setTimeout(()=>{
+        smtcReclaimTimer=0;
+        syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+      },90);
+      return;
+    }
+    try{
+      const el=ensureSmtcReclaimAudio();
+      try{el.currentTime=0;}catch{}
+      try{navigator.mediaSession.playbackState="playing";}catch(error){}
+      const playPromise=el.play();
+      const finish=()=>{
+        smtcReclaimTimer=0;
+        try{el.pause();}catch{}
+        syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+      };
+      if(playPromise&&typeof playPromise.then==="function"){
+        playPromise.then(()=>{smtcReclaimTimer=setTimeout(finish,160);}).catch(()=>{
+          syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+        });
+      }else{
+        smtcReclaimTimer=setTimeout(finish,160);
+      }
+    }catch(error){
+      syncMediaSession({track,force:true,playing:isPlaying||wantsPlayback});
+    }
+  }
+  const functionKeyAction={F9:"prev",F10:"toggle",F11:"next",MediaTrackPrevious:"prev",MediaPlayPause:"toggle",MediaTrackNext:"next"};
+  const playbackControlHandlers={prev:prevTrack,toggle:togglePlay,next:nextTrack,play:playAudio,pause:pauseAudio};
+  const playbackControlBucket={prev:"prev",next:"next",toggle:"playState",play:"playState",pause:"playState"};
   const playbackKeyActivation=new Map();
-  function playbackKeyName(event){return functionKeyPlayback[event.code]?event.code:(functionKeyPlayback[event.key]?event.key:null);}
+  function triggerPlaybackControl(actionName){
+    const action=playbackControlHandlers[actionName];if(!action)return;
+    const bucket=playbackControlBucket[actionName]||actionName;
+    const now=performance.now(),last=playbackKeyActivation.get(bucket)||-Infinity;
+    if(now-last<120)return;
+    playbackKeyActivation.set(bucket,now);
+    action();
+  }
+  function playbackKeyName(event){return functionKeyAction[event.code]?event.code:(functionKeyAction[event.key]?event.key:null);}
   function runPlaybackKey(event){
-    const key=playbackKeyName(event),action=functionKeyPlayback[key];if(!action)return;
+    if(event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
+    const key=playbackKeyName(event),actionName=functionKeyAction[key];if(!actionName)return;
     if(key.startsWith("Media")&&"mediaSession" in navigator)return;
     const target=event.target;
     if(target?.matches?.("input,textarea,select,[contenteditable='true']"))return;
     event.preventDefault();event.stopImmediatePropagation();
     if(event.repeat)return;
-    const now=performance.now(),last=playbackKeyActivation.get(key)||-Infinity;
-    if(now-last<120)return;
-    playbackKeyActivation.set(key,now);action();
+    triggerPlaybackControl(actionName);
   }
-  /* Edge exposes the same media press through Media Session. Listening to
+  /* Edge/Chromium exposes hardware media presses through Media Session. Listening to
      both keydown and Media Session makes press/release toggle twice. Use the
      keyboard route only as a fallback when Media Session is unavailable. */
   window.addEventListener("keydown",runPlaybackKey,true);
-  window.addEventListener("blur",()=>playbackKeyActivation.clear());
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)playbackKeyActivation.clear();});
+  function applyWindowVisualVisibility(){
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():Boolean(document.hidden);
+    document.body?.classList?.toggle?.("gp-window-hidden",hidden);
+    if(typeof syncTitleMarqueePlayback==="function")syncTitleMarqueePlayback();
+    if(typeof syncMiniEqMeter==="function")syncMiniEqMeter();
+    if(typeof syncPlaybackMotion120==="function")syncPlaybackMotion120();
+    if(hidden){
+      if(typeof pauseDiscRotation==="function")pauseDiscRotation();
+    }else{
+      if(currentIndex>=0&&audio.duration){
+        seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));
+        if(typeof drawWaveform==="function")drawWaveform();
+        const curEl=typeof $==="function"?$("#curTime"):null;
+        if(curEl)curEl.textContent=fmtTime(audio.currentTime);
+      }
+      if(typeof gpDeferredVisualSync!=="undefined"&&gpDeferredVisualSync){
+        gpDeferredVisualSync=false;
+        const activeTrack=playlist[currentIndex]||null;
+        if(activeTrack){
+          if(typeof updateAmbient==="function")updateAmbient({instant:true});
+          if(typeof applyAdaptiveAccent==="function")applyAdaptiveAccent();
+          if(typeof updateArtDisplay==="function")updateArtDisplay({instant:true});
+          if(!importRunning&&typeof renderMiniQueue==="function")renderMiniQueue({instantPosition:true});
+          if(typeof updateTrackInfoCard==="function")updateTrackInfoCard(activeTrack);
+          if(typeof soundPanelActive!=="undefined"&&soundPanelActive&&typeof loadWaveformFor==="function")loadWaveformFor(activeTrack);
+        }
+      }else if(typeof isPlayerViewActive==="function"&&isPlayerViewActive()&&typeof updateArtDisplay==="function"){
+        updateArtDisplay({resync:true});
+      }
+      if(typeof syncDiscRotationTimeline==="function")syncDiscRotationTimeline(isPlaying||(!audio.paused&&!audio.ended));
+    }
+    if(currentIndex>=0)syncMediaSession({force:true,playing:isPlaying||wantsPlayback});
+  }
+  document.addEventListener("visibilitychange",applyWindowVisualVisibility);
+  try{
+    globalThis.glassAPI?.onMediaControl?.((action)=>{triggerPlaybackControl(action);});
+    globalThis.glassAPI?.onWindowMinimized?.((hidden)=>{
+      if(typeof gpWindowHidden!=="undefined")gpWindowHidden=Boolean(hidden);
+      applyWindowVisualVisibility();
+    });
+    globalThis.glassAPI?.onReclaimSmtc?.(()=>{reclaimMediaSessionFocus();});
+  }catch(error){}
   if("mediaSession" in navigator){
-    try{
-      navigator.mediaSession.setActionHandler("previoustrack",prevTrack);
-      navigator.mediaSession.setActionHandler("play",()=>{if(!isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("pause",()=>{if(isPlaying)togglePlay();});
-      navigator.mediaSession.setActionHandler("nexttrack",nextTrack);
-    }catch(error){}
+    const bindMediaSessionAction=(name,handler)=>{try{navigator.mediaSession.setActionHandler(name,handler);}catch(error){}};
+    bindMediaSessionAction("previoustrack",()=>triggerPlaybackControl("prev"));
+    bindMediaSessionAction("play",()=>triggerPlaybackControl("play"));
+    bindMediaSessionAction("pause",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("stop",()=>triggerPlaybackControl("pause"));
+    bindMediaSessionAction("nexttrack",()=>triggerPlaybackControl("next"));
+    bindMediaSessionAction("seekto",(details)=>{
+      if(!details||!Number.isFinite(details.seekTime)||!audio.duration)return;
+      const nextTime=Math.max(0,Math.min(audio.duration,details.seekTime));
+      if(details.fastSeek&&typeof audio.fastSeek==="function")audio.fastSeek(nextTime);
+      else audio.currentTime=nextTime;
+      seekProgress=nextTime/audio.duration;
+      if(!(typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden)){drawWaveform();$("#curTime").textContent=fmtTime(nextTime);}
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekbackward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.max(0,audio.currentTime-offset);
+      syncMediaSessionPosition(true);
+    });
+    bindMediaSessionAction("seekforward",(details)=>{
+      if(!audio.duration)return;
+      const offset=Number.isFinite(details?.seekOffset)?details.seekOffset:10;
+      audio.currentTime=Math.min(audio.duration,audio.currentTime+offset);
+      syncMediaSessionPosition(true);
+    });
   }
   document.addEventListener("keydown", (e) => {
     if(e.target.matches?.("input,textarea,select,[contenteditable='true']")) return;

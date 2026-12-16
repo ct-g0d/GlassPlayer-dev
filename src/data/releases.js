@@ -15,6 +15,114 @@
       ]
     },
     {
+      version:"8.0.1", date:"2026-12-06", kind:"patch",
+      summary:"VELVET DRIFT：全新声学氛围流随机播放与 30 首平滑过渡曲线，告别冷热曲风突变；新增本地曲库清单与增量比对，打开即秒载未变动歌曲。",
+      sections:[
+        {title:"氛围流随机播放",items:[
+          "重构随机播放算法，结合缓存能量、节奏动态、MFCC 音色与细分的离线曲风图谱（拆分华语流行、抒情、舞曲流行、独立流行）评估曲目过渡，避免慢歌直接跳入高能舞曲。",
+          "相同氛围下自然支持中英文等跨语种衔接，并在约 30 首歌的跨度内平滑渐变切换音乐氛围与曲风。",
+          "新增早跳排斥与会话防重复衰减，兼顾大曲库艺人平衡与全库覆盖率；修复自建歌单与「我喜欢」中随机播放未生效以及移除歌曲后随机返回历史错位的问题。"
+        ]},
+        {title:"零等待曲库启动",items:[
+          "新增 music-manifest.json 本地清单与 IndexedDB 批量读取：启动时按路径、大小与修改时间快速比对，未变动的歌曲直接秒级恢复，不再重复读取音频文件。",
+          "仅对新增或修改的歌曲执行增量导入，并使用与手动导入一致的进度窗口与完成摘要。"
+        ]}
+      ],english:{summary:"VELVET DRIFT introduces an acoustic atmosphere-flow shuffle with a smooth 30-song drift arc and zero-wait manifest hydration so unchanged libraries load instantly.",sections:[
+        {title:"Atmosphere Flow Shuffle",items:[
+          "Rebuilt shuffle around cached arousal, rhythmic flux, dynamic range, tempo, MFCC timbre and a split genre graph (separating Mandopop/Cantopop, Ballad, Dance-Pop and Indie Pop) to prevent jarring mood cliffs.",
+          "Cross-language transitions flow freely whenever the atmosphere matches, gradually fading across moods and genres over a 30-song arc.",
+          "Added synchronous early-skip repulsion and session repeat-bag decay for broader library coverage, plus fixes for playlist/Liked shuffle and shuffle-history re-indexing on track removal."
+        ]},
+        {title:"Zero-Wait Library Startup",items:[
+          "Added an atomic music-manifest.json index with bulk IndexedDB hydration: unchanged tracks restore directly from cache at startup without re-reading audio files.",
+          "Only new or modified files run through import, using the exact same loading dialog and completion summary as manual folder imports."
+        ]}
+      ]}
+    },
+    {
+      version:"7.8.0", date:"2026-11-06", kind:"minor",
+      summary:"ENCORE UPDATE：Glass Player 现在会记住你的音乐文件夹。打开它，音乐就在你上次离开的地方，暂停着等你按下播放。",
+      sections:[
+        {title:"从上次停下的地方继续",items:["打开时回到上次的歌曲和播放位置，并保持暂停。","播放队列、所在页面和侧边面板也一并恢复。"]},
+        {title:"默认音乐文件夹",items:["在设置中用系统对话框选择一次，之后每次打开都会自动载入。","歌曲直接从磁盘播放，拖动进度条依然即时跳转。"]},
+        {title:"导入",items:["在音乐库或设置中选择文件夹时，会显示查找音乐和导入的进度；导入完成后点击完成关闭。","启动时载入音乐文件夹不会打扰你；手动导入会等待正在进行的启动导入完成。"]}
+      ],english:{summary:"ENCORE UPDATE remembers your music folder. Open Glass Player and your music is right where you left it, paused until you press play.",sections:[
+        {title:"Right Where You Left Off",items:["Opening returns to the last song and the exact place in it, paused.","Your queue, the page you were on and the side panel come back too."]},
+        {title:"Default Music Folder",items:["Choose it once in Settings with the system folder dialog, and it loads every time Glass Player opens.","Songs play straight from disk, and seeking stays instant."]},
+        {title:"Importing",items:["Choosing a folder in Library or Settings shows discovery and import progress; click Done when it finishes.","Loading the music folder at startup happens quietly; manual imports wait for a running startup import to finish."]}
+      ]}
+    },
+    {
+      version:"7.7.1", date:"2026-10-31", kind:"patch",
+      summary:"FINAL PRESSING：这是 Glass Player 最后一个被用心维护的版本。从这里开始，它将并入我的超级应用 MacX。",
+      sections:[
+        {title:"最后一张唱片",items:["7 月 7 日，1.0.0。10 月 31 日，7.7.1。一百一十六天，一百三十二个版本。","这是我第一个真正有意义的 vibe coding 项目。数十亿个 token，全都花在同一件事上：把它打磨成我想要的样子，分毫不差。","这一次，代码不是我一行行敲出来的。我盯着每一处不对劲的地方，一遍又一遍地说，直到它对为止。转盘、七台引擎、每一条曲线、每一段动效，都是这样磨出来的。","Glass Player 不会就此停转。它会成为 MacX 的一部分，继续转下去。但作为一个独立的作品，它就停在这里，停在我想要的样子。","这张唱片，压制完成。"]},
+        {title:"最后的打磨",items:["侧边栏和面板与窗口四边保持相同的距离，窗口按钮有了属于自己的位置。","均衡器的频率标签现在在任何窗口宽度下都对齐各自的调节点。","数据页精简为三行，关于页的引擎列表收起到一行。","「播放全部」成为歌曲库的常驻按钮，与添加文件和添加文件夹同排；选择歌单时不再多出一条横栏。","「添加到歌单」有了自己的音符图标和动效，不再与「加入播放队列」相同。"]},
+        {title:"留在过去的",items:["年度报告已完整移除，你的听歌历史不受影响。","俄语界面已移除，Glass Player 现在提供中文和英文。"]}
+      ],english:{summary:"FINAL PRESSING is the last intentionally maintained version of Glass Player. From here, it becomes part of my superapp, MacX.",sections:[
+        {title:"The Last Record",items:["July 7, 1.0.0. October 31, 7.7.1. 116 days, 132 versions.","This is my first meaningful vibecoded project. Billions of tokens, all spent on one thing: polishing it into exactly what I wanted.","I didn't type this one out line by line. I watched for everything that was wrong, and I kept saying so until it was right. The turntable, the seven engines, every curve and every animation were worn into shape that way.","Glass Player doesn't stop spinning here. It carries on as part of MacX. But as a work of its own, this is where it rests, exactly how I want it.","This record is pressed."]},
+        {title:"The Final Polish",items:["The sidebar and panels now sit the same distance from all four window edges, and the window controls have a place of their own.","Equalizer frequency labels now line up with their points at any window width.","The Data page is down to three rows, and the engine list in About folds into one.","Play All is now a permanent Library button beside Add File and Add Folder, and picking a playlist no longer adds an extra bar.","Add to Playlist has its own music note icon and animation instead of sharing the look of Add to Queue."]},
+        {title:"Left Behind",items:["The Annual Report has been removed completely. Your listening history is untouched.","The Russian interface has been removed. Glass Player now comes in Chinese and English."]}
+      ]}
+    },
+    {
+      version:"7.7.0", date:"2026-10-31", kind:"minor",
+      summary:"LOCALIZATION UPDATE：你的数据现在会保存到本地磁盘，也可以在设置中导出和导入；听歌记录在今天还没有数据时，会打开最近有记录的时段。",
+      sections:[
+        {title:"本地数据",items:["从 localhost 打开时，听歌历史、偏好、分析缓存和封面约每小时保存一次到本地磁盘，只写入有变化的内容，播放时不会写入磁盘。","在新的浏览器中打开时，会自动从磁盘恢复这些数据，并显示进度。"]},
+        {title:"导出与导入",items:["设置的「数据」页新增导出和导入，并使用与导入音乐相同的进度窗口。","导入只会添加和更新记录，不会删除现有记录；听歌次数保留较高的数值，偏好由文件中的设置替换。","恢复完成后会说明恢复了哪些内容，并可直接选择音乐文件夹，让歌曲重新出现在音乐库中。"]},
+        {title:"听歌记录",items:["今天还没有听歌时，页面首次打开会显示最近有记录的时段；你选择的时间范围会保持不变。"]}
+      ],english:{summary:"LOCALIZATION UPDATE saves your data to your local disk and adds export and import in Settings. When today has no listening yet, Listening History opens on the most recent period that does.",sections:[
+        {title:"Local Data",items:["Opened from localhost, your listening history, preferences, analysis cache and covers are saved to your local disk about once an hour, writing only what changed and never during playback.","A new browser restores this data from disk automatically and shows its progress."]},
+        {title:"Export and Import",items:["The Data page in Settings adds Export and Import, using the same progress window as importing music.","Import only adds and updates records and never deletes them. Play counts keep the higher number, and preferences are replaced by the ones in the file.","When a restore finishes, it tells you what came back and lets you choose your music folder so your songs reappear in the library."]},
+        {title:"Listening History",items:["When today has no listening yet, the page first opens on the most recent period that does. A range you choose stays selected."]}
+      ]}
+    },
+    {
+      version:"7.6.3", date:"2026-10-20", kind:"patch",
+      summary:"HOTFIX BUILD：停止打开 HTML 时自动导入上次保存的默认音乐文件夹；默认文件夹仍可由用户手动选择并导入。",
+      sections:[
+        {title:"默认文件夹",items:["打开 HTML 时不再自动扫描或导入上次保存的音乐文件夹。","保留设置页的手动选择与导入操作，避免启动时占用资源。"]}
+      ],english:{summary:"HOTFIX BUILD stops the app from automatically importing the last saved music folder at startup while keeping manual folder selection available.",sections:[
+        {title:"Default Folder",items:["Opening the HTML file no longer scans or imports the previously saved music folder automatically.","The Settings action still lets you choose and import a folder manually when you want to."]}
+      ]}
+    },
+    {
+      version:"7.6.2", date:"2026-10-16", kind:"patch",
+      summary:"REBRAND UPDATE：GP Bionic Engine 1.0 正式登场，统一曲目识别、声学分析、听歌建模与播放队列流程，引擎标识全面焕新。",
+      sections:[
+        {title:"引擎身份",items:["GP Bionic Engine 1.0 — Intelligence Core 统一负责曲目识别、声学频谱分析、听歌 DNA 建模与播放队列流程。","设置「关于」页的构建卡展示全新引擎阵容，引擎列表改为逐行排版。"]},
+        {title:"听歌记录",items:["窗口变窄时，排行榜合并为单个 Top 50 长列表，前三名的领奖台封面随宽度平滑缩放，不再重叠。","听歌时间范围与「听歌时间 / 最近最爱 / 听歌数据」切换并排在同一行，范围选择固定在右侧。","汇总卡新增「最爱艺人」，显示所选时间段内收听时长最高的艺人。"]},
+        {title:"稳定性",items:["引擎归属与命名完成调整，识别、分析、均衡器与空间音频的实际行为保持不变；听歌记录新增按所选时间段汇总的最爱艺人卡片。","全部缓存、Spectrum ID、听歌历史与用户数据原样保留。"]}
+      ],english:{summary:"REBRAND UPDATE debuts GP Bionic Engine 1.0, unifying track recognition, acoustic analysis, listening modeling and queue flow under a refreshed engine identity.",sections:[
+        {title:"Engine Identity",items:["GP Bionic Engine 1.0 — Intelligence Core unifies track recognition, acoustic spectrum analysis, Listening DNA modeling and queue flow.","The Settings About build card presents the refreshed engine lineup, with each engine listed on its own line."]},
+        {title:"Listening History",items:["In narrow windows the ranking merges into a single Top 50 list, and podium covers scale smoothly with the width instead of overlapping.","The listening-time range and the Listening Time / Recent Favorites / Listening Data switch now share one row, with the range pinned to the right.","The summary cards gain Favorite Artist, showing the artist with the most listening time in the selected range."]},
+        {title:"Stability",items:["Engine ownership and naming are refreshed while recognition, analysis, equalizer and spatial behavior stay unchanged; Listening History now adds a Favorite Artist summary for the selected range.","All caches, Spectrum IDs, listening history and user data remain intact."]}
+      ]}
+    },
+    {
+      version:"7.6.1", date:"2026-10-13", kind:"patch",
+      summary:"HOTFIX BUILD：窗口宽度过窄时自动收起侧边栏，恢复宽度后回到已保存的侧边栏状态。",
+      sections:[
+        {title:"响应式布局",items:["窗口宽度过窄时，侧边栏默认收起，为主要内容保留可用空间；恢复宽度后继续遵循已保存的侧边栏偏好。"]}
+      ],english:{summary:"HOTFIX BUILD collapses the Sidebar only when the window becomes too narrow, then restores the saved Sidebar preference when the width recovers.",sections:[
+        {title:"Responsive Layout",items:["Narrow windows start with the Sidebar collapsed so the primary content keeps its working space; returning to a wider window restores the saved Sidebar preference."]}
+      ]}
+    },
+    {
+      version:"7.6.0", date:"2026-10-05", kind:"minor",
+      summary:"KINETIC GLASS：修复启动闪白、封面生命周期、播放动效、收藏识别与悬浮播放器空闲状态，并更新 GP Core 4.3、GP Fusion Engine 4.2 与 GP Motion Engine 4.2。",
+      sections:[
+        {title:"启动与动效",items:["启动阶段先应用已保存的主题与强调色，消除首次绘制的白蓝闪烁。","播放器与画廊动效只在可见且需要时运行，暂停、切换视图与隐藏页面后不会继续空转。"]},
+        {title:"封面与悬浮播放器",items:["重扫或替换歌曲封面时保留仍被界面、过渡副本或悬浮播放器使用的 Blob URL，避免旧封面提前失效。","播放空闲时暂停传统悬浮播放器的封面动效，恢复播放后继续同步。"]},
+        {title:"收藏与识别",items:["收藏和歌单匹配继续使用稳定音频识别字段，识别刷新后的标题或艺人变化不会串联到另一首歌。"]}
+      ],english:{summary:"KINETIC GLASS keeps startup, artwork, motion, favorites, and PiP stable through rapid view and metadata changes.",sections:[
+        {title:"Startup and Motion",items:["Saved theme and accent settings are applied before the first paint, removing the startup white-blue flash.","Player and artwork motion runs only while visible and needed, so hidden or paused views do not keep spinning."]},
+        {title:"Artwork and PiP",items:["Rescans and artwork replacement retain Blob URLs still used by the interface, transitions, or PiP instead of revoking live covers.","Traditional PiP artwork motion pauses while playback is idle and resumes with playback."]},
+        {title:"Favorites and Recognition",items:["Favorites and playlist membership continue to use stable audio recognition fields, so metadata refreshes do not cross-link different recordings."]}
+      ]}
+    },
+    {
       version:"7.5.1", date:"2026-10-02", kind:"patch",
       summary:"HOTFIX BUILD：全面重做独立年度报告长卷，修复听歌时间选择栏底色，完善字体弹窗尺寸并解决歌曲名居中与无损标识排版。",
       sections:[
@@ -2531,6 +2639,13 @@
 
   const RELEASE_EN={
     "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "8.0.1":"VELVET DRIFT brings acoustic atmosphere-flow shuffle with a 30-song drift arc and zero-wait manifest hydration for instant startups.",
+    "7.8.0":"ENCORE UPDATE remembers your music folder and opens right where you left off, paused.",
+    "7.7.1":"FINAL PRESSING is the last intentionally maintained version of Glass Player. From here, it becomes part of my superapp, MacX.",
+    "7.7.0":"LOCALIZATION UPDATE saves your data to your local disk and adds export and import in Settings. When today has no listening yet, Listening History opens on the most recent period that does.",
+    "7.6.3":"HOTFIX BUILD stops the app from automatically importing the last saved music folder at startup while keeping manual folder selection available.","7.6.2":"REBRAND UPDATE debuts GP Bionic Engine 1.0, unifying track recognition, acoustic analysis, listening modeling and queue flow under a refreshed engine identity.",
+    "7.6.1":"HOTFIX BUILD collapses the Sidebar only when the window becomes too narrow, then restores the saved Sidebar preference when the width recovers.",
+    "7.6.0":"KINETIC GLASS keeps startup, artwork, motion, favorites, and PiP stable through rapid view and metadata changes.",
     "7.5.1":"HOTFIX BUILD completely redesigns the standalone Annual Report scroll, removes History range selector background, compacts font picker popup, and fixes centered player title and lossless badge geometry.",
     "7.5.0":"REPLAY ATLAS brings a chaptered Annual Report story scroll, complete CJK serif and monospace font fallback stacks, and centered player title and settings layout.",
     "7.4.3":"HOTFIX BUILD continues the consistency fixes for playlist playback, legacy listening totals, Annual Report layout, restored settings and background audio analysis.",
@@ -3976,14 +4091,14 @@
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
     const releaseButton=({release,i})=>`<button class="release-button ripple-target" data-release-index="${i}"><strong>${escapeHTML(release.version)}</strong></button>`;
-    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="7"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="7.4"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
+    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="8"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="8.0"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
     index.innerHTML = `<div class="release-index-label">${tr("选择版本","Select Version")}</div>${direct.map(releaseButton).join("")}${tree}`;
     if(!index.dataset.wired){index.addEventListener("click", e => {const summary=e.target.closest("summary");if(summary&&index.contains(summary)){e.preventDefault();toggleReleaseBranch(summary.parentElement);return;}const button = e.target.closest(".release-button");if(button)selectRelease(Number(button.dataset.releaseIndex),true);});index.dataset.wired="1";}
     selectRelease(1,false);
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 7.5.1 — REPLAY ATLAS`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.0.1 — VELVET DRIFT`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -3998,7 +4113,7 @@
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 7.5.1 REPLAY ATLAS.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.0.1 VELVET DRIFT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}

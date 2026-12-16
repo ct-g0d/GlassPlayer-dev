@@ -31,13 +31,14 @@
     $("#rescanModal").classList.add("show");requestAnimationFrame(()=>$("#rescanConfirmBtn").focus());
   }
   function closeRescanModal(force=false){
-    if(metadataRescanRunning||importRunning)return;
+    if(metadataRescanRunning||importRunning||dataTransferRunning)return;
     const completedImport=rescanModalMode==="importDone"||rescanModalMode==="importError";
     if(completedImport&&!force)return;
     $("#rescanModal").classList.remove("show","is-scanning");$("#rescanLibraryBtn").classList.remove("is-scanning");rescanModalMode="closed";
     if(completedImport){requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();}
   }
   async function runMetadataRescanFromModal(){
+    if(rescanModalMode==="dataDone"){closeRescanModal();$("#defaultFolderBtn")?.click();return;}
     if(rescanModalMode==="importDone"||rescanModalMode==="importError"){closeRescanModal(true);return;}
     if(rescanModalMode==="done"||rescanModalMode==="error"){closeRescanModal();return;}
     if(rescanModalMode!=="confirm"||metadataRescanRunning)return;
@@ -63,33 +64,43 @@
   $("#rescanLibraryBtn").addEventListener("click",()=>{if(metadataRescanRunning)return;if(!playlist.length){showToast(tr("请先导入歌曲","Import songs first"));return;}openRescanConfirmation();});
   $("#rescanCancelBtn").addEventListener("click",closeRescanModal);$("#rescanConfirmBtn").addEventListener("click",runMetadataRescanFromModal);
   $("#rescanModal").addEventListener("click",event=>{if(event.target===$("#rescanModal"))closeRescanModal();});
-  document.addEventListener("keydown",event=>{if(event.key==="Escape"&&rescanModalMode!=="closed")closeRescanModal();});
+  document.addEventListener("keydown",event=>{
+    if(rescanModalMode==="closed")return;
+    if(event.key==="Escape")closeRescanModal();
+    else if(event.key==="Enter"&&["importDone","importError","done","error","dataDone"].includes(rescanModalMode)&&$("#rescanModal")?.classList.contains("show")){
+      event.preventDefault();
+      runMetadataRescanFromModal();
+    }
+  });
 
   const defaultFolderButton=$("#defaultFolderBtn"),defaultFolderHint=$("#defaultFolderHint");
   defaultFolderButton?.addEventListener("click",async()=>{
     const chooseDefaultFolder=window.GP?.commands?.chooseDefaultMusicFolder;
     if(typeof chooseDefaultFolder!=="function"){
-      if(defaultFolderHint)defaultFolderHint.textContent=tr("当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
+      GP.i18n.setText(defaultFolderHint,"当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
       return;
     }
     defaultFolderButton.disabled=true;
     try{
       const count=Number(await chooseDefaultFolder())||0;
-      if(defaultFolderHint)defaultFolderHint.textContent=count
-        ?tr(`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found {count} audio files this time.`).replace("{count}",String(count))
-        :tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
-      showToast(count?tr("已保存默认文件夹，下次打开会自动导入音乐。","Default folder saved. Its music will be imported next time."):tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder."));
+      if(count)GP.i18n.setText(defaultFolderHint,`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found ${count} audio files this time.`);
+      else GP.i18n.setText(defaultFolderHint,"默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
+      showToast(count?tr("已保存默认文件夹；本次已完成导入。","Default folder saved; its music was imported this time."):tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder."));
     }catch(error){
-      if(error?.name!=="AbortError")showToast(tr("默认文件夹未保存。","The default folder was not saved."));
+      if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));
     }finally{defaultFolderButton.disabled=false;}
   });
 
-  $("#languageSeg").addEventListener("click",e=>{const button=e.target.closest("button");if(!button)return;GP.i18n.setLanguage(button.dataset.lang);syncSortUI();renderRecommendList();$("#modeLabel").textContent=tr(modeLabels[playMode][0],modeLabels[playMode][1]);savePrefs();requestAnimationFrame(()=>{GLIDER_SELECTORS.filter(selector=>selector!=="#languageSeg").forEach(selector=>updateGlider($(selector),false));updateGlider($("#languageSeg"),true);updateNavGlider(false);});});
+  $("#languageSeg").addEventListener("click",e=>{const button=e.target.closest("button");if(!button)return;GP.i18n.setLanguage(button.dataset.lang);syncSortUI();renderRecommendList();$("#modeLabel").textContent=tr(modeLabels[playMode][0],modeLabels[playMode][1]);savePrefs();nexusTheme?.setLang?.(button.dataset.lang);requestAnimationFrame(()=>{GLIDER_SELECTORS.filter(selector=>selector!=="#languageSeg").forEach(selector=>updateGlider($(selector),false));updateGlider($("#languageSeg"),true);updateNavGlider(false);});});
   let themeMode = "auto";
   let autoThemeTimer=0;
-  function scheduledAutoTheme(date=new Date()){const hour=date.getHours();return hour>=18||hour<5?"dark":"light";}
+  /* The theme is Nexus's, set in its Settings: dark, light, or sun (System Time: light from sunrise to sunset where you are). The Electron
+     main process reads and watches it (theme-sync.cjs) and the preload hands it over as window.nexusTheme; this picker mirrors it both
+     ways, "auto" here being "sun" there. Without Nexus's bridge (a plain browser) Auto keeps its old clock: light 05:00-18:00 */
+  const nexusTheme=window.nexusTheme,modeFromNexus=m=>m==="sun"?"auto":m,modeToNexus=m=>m==="auto"?"sun":m;
+  function scheduledAutoTheme(date=new Date()){if(nexusTheme)return nexusTheme.resolved();const hour=date.getHours();return hour>=18||hour<5?"dark":"light";}
   function scheduleAutoThemeBoundary(){
-    clearTimeout(autoThemeTimer);if(themeMode!=="auto")return;
+    clearTimeout(autoThemeTimer);if(nexusTheme||themeMode!=="auto")return;   // with Nexus, its subscription below hears the sun cross the horizon
     const now=new Date(),next=new Date(now);next.setMinutes(0,0,0);
     if(now.getHours()<5)next.setHours(5);else if(now.getHours()<18)next.setHours(18);else{next.setDate(next.getDate()+1);next.setHours(5);}
     autoThemeTimer=setTimeout(()=>{if(themeMode==="auto")applyTheme();},Math.max(1000,next-now+50));
@@ -114,7 +125,7 @@
       x:previousActive.offsetLeft,y:previousActive.offsetTop,
       w:previousActive.offsetWidth,h:previousActive.offsetHeight
     }:null;
-    themeMode=b.dataset.v;applyTheme();savePrefs();
+    themeMode=b.dataset.v;applyTheme();savePrefs();nexusTheme?.set(modeToNexus(themeMode));
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
       const glider=themeGroup.querySelector(":scope>.segment-glider");
       if(glider&&themeGliderOrigin){
@@ -127,6 +138,10 @@
       updateGlider(themeGroup,true);
     }));
   });
+  // Nexus's theme changed (its Settings, or another app's picker), or the sun flipped System Time
+  // The language is Nexus's too (Settings → Language, or another app's picker): follow it through this picker's own handler
+  nexusTheme?.subscribe((_resolved,state)=>{if(state.lang&&state.lang!==uiLanguage)$(`#languageSeg button[data-lang="${state.lang}"]`)?.click();});
+  nexusTheme?.subscribe((_resolved,state)=>{const mode=modeFromNexus(state.theme),changed=mode!==themeMode;themeMode=mode;applyTheme();if(changed){savePrefs();requestAnimationFrame(()=>updateGlider($("#themeSeg"),true));}});
 
   $("#coverSeg").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if(!b) return;
@@ -189,19 +204,16 @@
     eqGeometryFrame=requestAnimationFrame(()=>{
       const stage=$(".eq-curve-stage"),curve=$("#eqCurveVisual"),bands=$("#eqBands");
       if(!stage||!curve||!bands||!stage.offsetWidth)return;
-      const compact=window.matchMedia("(max-width:660px)").matches;
-      const stageRect=stage.getBoundingClientRect(),visualRect=curve.getBoundingClientRect();
-      if(!visualRect.width||!visualRect.height)return;
+      const visualWidth=curve.clientWidth,visualHeight=curve.clientHeight;
+      if(!visualWidth||!visualHeight)return;
       const viewBox=curve.viewBox?.baseVal,viewWidth=viewBox?.width||700,viewHeight=viewBox?.height||180;
-      const scale=Math.min(visualRect.width/viewWidth,visualRect.height/viewHeight);
+      const scale=Math.min(visualWidth/viewWidth,visualHeight/viewHeight);
       const contentWidth=viewWidth*scale,contentHeight=viewHeight*scale;
-      const contentLeft=visualRect.left+(visualRect.width-contentWidth)/2;
-      const contentTop=visualRect.top+(visualRect.height-contentHeight)/2;
-      const plotLeft=contentLeft+50*scale,plotRight=contentLeft+650*scale;
+      const contentTop=parseFloat(getComputedStyle(curve).top)+(visualHeight-contentHeight)/2;
       const plotTop=contentTop+22*scale,plotBottom=contentTop+162*scale;
-      bands.style.left=`${Math.round(plotLeft-stageRect.left)}px`;
-      bands.style.width=`${Math.round(plotRight-plotLeft)}px`;
-      bands.style.right="auto";bands.style.top=`${Math.round(plotTop-stageRect.top)}px`;
+      bands.style.left=`${(stage.clientWidth-contentWidth)/2}px`;
+      bands.style.width=`${contentWidth}px`;
+      bands.style.right="auto";bands.style.top=`${Math.round(plotTop)}px`;
       bands.style.height=`${Math.max(31,Math.round(plotBottom-plotTop+31))}px`;bands.style.bottom="auto";
       bands.dataset.gpGeometry="aligned";
     });
@@ -237,6 +249,7 @@
   const loudnessInfoController=createSoundInfoController("#loudnessInfoBtn","#loudnessInfoPop",renderLoudnessInfo,290);
   document.addEventListener("click",event=>{[spatialInfoController,loudnessInfoController].forEach(controller=>{if(!controller.button.contains(event.target)&&!controller.pop.contains(event.target))controller.hide();});});
   window.addEventListener("resize",()=>{spatialInfoController.position();loudnessInfoController.position();syncTypographyPreviewLayout();syncEQGeometry();syncSpatialModeGeometry();},{passive:true});
+  new ResizeObserver(syncEQGeometry).observe($(".eq-curve-stage"));
   $("#settingsPanel")?.addEventListener("scroll",()=>{spatialInfoController.position();loudnessInfoController.position();},{passive:true});
   function bindDragToggle(button,getValue,setValue){
     if(!button)return;let startX=0,dragging=false,suppressClickUntil=0;
@@ -278,8 +291,86 @@
     $("#keyboardControlsToggle")?.classList.toggle("on",keyboardControlsEnabled);
     savePrefs();
   });
+  function renderDataVaultStatus({state,savedAt}){
+    const hint=$("#dataVaultHint");
+    if(!hint)return;
+    if(state==="unavailable")GP.i18n.setText(hint,"仅 localhost 可用","Only on localhost");
+    else if(state==="conflict")GP.i18n.setText(hint,"重新打开后合并","Reopen to merge");
+    else if(state==="failed")GP.i18n.setText(hint,"暂时无法保存","Couldn't save");
+    else if(savedAt)GP.i18n.setText(hint,`上次保存：${new Date(savedAt).toLocaleString()}`,`Last saved: ${new Date(savedAt).toLocaleString()}`);
+    else GP.i18n.setText(hint,"约每小时保存一次","Saves about hourly");
+  }
+  // Data import and export use the music import's progress window
+  let dataTransferRunning=false;
+  function openDataProgress(title,message){
+    closeAllMotionPopovers();
+    dataTransferRunning=true;rescanModalMode="dataRunning";
+    $("#rescanModal").classList.add("is-scanning");
+    $("#rescanModalTitle").textContent=title;$("#rescanModalMessage").textContent=message;
+    $("#rescanProgress").classList.add("show");$("#rescanProgressFill").style.width="0%";
+    $("#rescanCancelBtn").style.display="none";
+    $("#rescanConfirmBtn").disabled=true;$("#rescanConfirmBtn").textContent=tr("请稍候…","Please wait…");
+    $("#rescanModal").classList.add("show");
+    startImportSpinner();
+  }
+  function paintDataProgress(percent,{phase,completed,total}={}){
+    $("#rescanProgressFill").style.width=`${Math.max(0,Math.min(100,percent))}%`;
+    const counted=completed!==undefined?` ${completed} / ${total}`:"";
+    $("#rescanModalMessage").textContent=phase==="read"?tr("正在读取文件…","Reading the file…")
+      :phase==="restore"?tr(`正在恢复数据${counted}…`,`Restoring your data${counted}…`)
+      :phase==="disk"?tr(`正在保存到磁盘${counted}…`,`Saving to disk${counted}…`)
+      :phase==="export"?tr(`正在导出数据${counted}…`,`Exporting your data${counted}…`)
+      :$("#rescanModalMessage").textContent;
+  }
+  function closeDataProgress(mode,title,message,confirmLabel){
+    dataTransferRunning=false;rescanModalMode=mode;
+    stopImportSpinner();
+    $("#rescanModal").classList.remove("is-scanning");
+    $("#rescanModalTitle").textContent=title;$("#rescanModalMessage").textContent=message;
+    $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=confirmLabel;
+    $("#rescanModal").classList.add("show");
+  }
+  // The songs themselves are audio files on your disk, so the library fills once their folder is chosen. Their data reconnects by itself
+  function showDataRestored(){
+    const finished=GPDataVault.takeFinished();
+    if(!finished)return;
+    $("#rescanProgress").classList.add("show");$("#rescanProgressFill").style.width="100%";
+    closeDataProgress("dataDone",tr("数据已恢复","Your Data Is Back"),tr(`已恢复 ${finished.tracks} 首歌曲的分析与封面，以及 ${finished.songs} 首歌曲的听歌历史。音乐文件本身仍在你的磁盘上，选择音乐文件夹后歌曲就会出现在音乐库中。`,`Restored analysis and covers for ${finished.tracks} tracks, and listening history for ${finished.songs} songs. The music files themselves stay on your disk: choose your music folder and the songs will appear in your library.`),tr("选择音乐文件夹","Choose Music Folder"));
+    $("#rescanCancelBtn").style.display="";$("#rescanCancelBtn").disabled=false;$("#rescanCancelBtn").textContent=tr("稍后","Later");
+  }
+  $("#dataExportBtn")?.addEventListener("click",async()=>{
+    openDataProgress(tr("正在导出数据","Exporting Your Data"),tr("正在准备…","Getting ready…"));
+    try{
+      persistHistoryStoreNow();
+      const url=URL.createObjectURL(await GPDataVault.exportFile(({percent,...detail})=>paintDataProgress(percent,detail))),link=document.createElement("a");
+      link.href=url;link.download=`Glass Player Data ${new Date().toISOString().slice(0,10)}.json`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      $("#rescanProgressFill").style.width="100%";
+      closeDataProgress("done",tr("导出完成","Export Complete"),tr("文件已保存到下载文件夹。","The file was saved to your Downloads folder."),tr("完成","Done"));
+    }catch(error){
+      console.warn("[GP Data]",error);
+      closeDataProgress("error",tr("导出未完成","Export Incomplete"),tr("导出失败，数据没有变化。","The export failed. Nothing was changed."),tr("关闭","Close"));
+    }
+  });
+  $("#dataImportBtn")?.addEventListener("click",()=>$("#dataImportInput")?.click());
+  $("#dataImportInput")?.addEventListener("change",async event=>{
+    const file=event.target.files?.[0];
+    event.target.value="";
+    if(!file)return;
+    openDataProgress(tr("正在导入数据","Importing Your Data"),tr("正在读取文件…","Reading the file…"));
+    try{
+      persistHistoryStoreNow();
+      await GPDataVault.importFile(file,({percent,...detail})=>paintDataProgress(percent*.9,detail));
+      historyStoreCache=null;historyStoreDirty=false;
+      await GPDataVault.flush(({percent,...detail})=>paintDataProgress(90+percent*.1,detail));
+      $("#rescanProgressFill").style.width="100%";
+      location.reload();
+    }catch(error){
+      console.warn("[GP Data]",error);
+      closeDataProgress("error",tr("导入未完成","Import Incomplete"),tr("无法导入这个文件。已经恢复的记录会保留。","This file couldn't be imported. Anything already restored stays."),tr("关闭","Close"));
+    }
+  });
   $("#resetPrefsBtn")?.addEventListener("click",()=>{
-    themeMode="auto";
+    themeMode=nexusTheme?modeFromNexus(nexusTheme.mode()):"auto";   // the theme belongs to Nexus: reset follows it rather than changing it
     coverDisplayMode="rotate";
     bgMode="glow";
     adaptiveColorOn=true;
@@ -329,24 +420,20 @@
   const GP_FONT_LANGUAGE_STACKS=Object.freeze({
     zh:'"PingFang SC", "PingFang TC", "PingFang HK", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Arial, sans-serif',
     en:'"Segoe UI", Arial, "SF Pro Text", sans-serif',
-    ru:'"Segoe UI", Arial, "SF Pro Text", sans-serif'
   });
   const GP_FONT_SERIF_STACKS=Object.freeze({
     zh:'"Songti SC", "Songti TC", "Noto Serif SC", "Source Han Serif SC", "SimSun", "STSong", "Times New Roman", serif',
     en:'Georgia, "Times New Roman", "Songti SC", "SimSun", serif',
-    ru:'Georgia, "Times New Roman", serif'
   });
   const GP_FONT_MONO_STACKS=Object.freeze({
     zh:'Consolas, "Courier New", "PingFang SC", "Microsoft YaHei", monospace',
     en:'Consolas, "Courier New", monospace',
-    ru:'Consolas, "Courier New", monospace'
   });
   const GP_APPLE_FONT_ROLES=Object.freeze({
     zh:Object.freeze({base:'"SF Pro", "SF Pro Text", "PingFang SC", "PingFang TC", "PingFang HK", "Segoe UI", Arial, sans-serif',display:'"SF Pro Display", "SF Pro", "PingFang SC", "PingFang TC", "PingFang HK", "Segoe UI", Arial, sans-serif',text:'"SF Pro Text", "SF Pro", "PingFang SC", "PingFang TC", "PingFang HK", "Segoe UI", Arial, sans-serif',mono:'"SF Mono", "SF Pro", "PingFang SC", "PingFang TC", "Segoe UI", Consolas, monospace'}),
     en:Object.freeze({base:'"SF Pro", "SF Pro Text", "Segoe UI", Arial, sans-serif',display:'"SF Pro Display", "SF Pro", "Segoe UI", Arial, sans-serif',text:'"SF Pro Text", "SF Pro", "Segoe UI", Arial, sans-serif',mono:'"SF Mono", "SF Pro", "Segoe UI", Consolas, monospace'}),
-    ru:Object.freeze({base:'"SF Pro", "SF Pro Text", "Segoe UI", Arial, sans-serif',display:'"SF Pro Display", "SF Pro", "Segoe UI", Arial, sans-serif',text:'"SF Pro Text", "SF Pro", "Segoe UI", Arial, sans-serif',mono:'"SF Mono", "SF Pro", "Segoe UI", Consolas, monospace'})
   });
-  function fontLanguage(){return uiLanguage==="ru"?"ru":uiLanguage==="en"?"en":"zh";}
+  function fontLanguage(){return uiLanguage==="en"?"en":"zh";}
   function appendFontLanguageFallback(value,language){
     const raw=String(value||"").trim();
     const isMono=/\bmonospace\s*$/i.test(raw);
@@ -383,13 +470,24 @@
     const match=String(stack||"").match(/^\s*(?:"([^"]+)"|'([^']+)'|([^,]+))/);
     return (match?.[1]||match?.[2]||match?.[3]||"").trim();
   }
+  // Is this family really there? Either the app carries it (assets/fonts/fonts.css), or text set in it measures differently
+  // from the generic fonts it would otherwise fall back to. document.fonts.check() can't say: it answers true for any
+  // family that has no @font-face, installed or not.
+  function fontFamilyAvailable(family){
+    if([...(document.fonts||[])].some(face=>face.family.replace(/["']/g,"")===family))return true;
+    const context=document.createElement("canvas").getContext("2d"),sample="mmmmmmmmmmlli WwQq 0123";
+    return ["monospace","serif","sans-serif"].some(generic=>{
+      context.font=`72px ${generic}`;const fallbackWidth=context.measureText(sample).width;
+      context.font=`72px "${family}", ${generic}`;return context.measureText(sample).width!==fallbackWidth;
+    });
+  }
   function verifyFontAvailable(stack){
     // 7.4.0: a missing family used to fail silently (CJK kept PingFang while
     // the Apple profile fell back to Segoe UI). Tell the user instead.
     try{
       const family=primaryStackFamily(stack),generic=family.toLowerCase();
       if(!family||generic==="sans-serif"||generic==="serif"||generic==="monospace")return;
-      if(document.fonts?.check&&!document.fonts.check(`16px "${family.replace(/"/g,"")}"`))showToast(tr(`系统未安装「${family}」，已使用回退字体`,`“${family}” is not installed; using a fallback font`));
+      if(!fontFamilyAvailable(family.replace(/"/g,"")))showToast(tr(`系统未安装「${family}」，已使用回退字体`,`“${family}” is not installed; using a fallback font`));
     }catch(error){}
   }
   function syncFontPicker(){
@@ -415,14 +513,18 @@
     const pane=$('[data-settings-pane="about"]'),card=pane?.querySelector(".build-card");if(!pane||!card)return;
     if(!aboutRuntimeInfoNode){aboutRuntimeInfoNode=document.createElement("div");aboutRuntimeInfoNode.className="about-runtime-info";card.after(aboutRuntimeInfoNode);}
     const runtime=window.GP||{},engines=runtime.engines||{};
-    const engineList=["core","fusion","motion","spatial","spectrum","neural"].map(key=>engines[key]).filter(Boolean).join(" · ");
+    const engineList=["core","bionic","fusion","motion","spatial","spectrum","neural"].map(key=>engines[key]).filter(Boolean);
+    const fallbackEngineList=("GP Core 4.3 — Kinetic Runtime · GP Bionic Engine 1.0 — Intelligence Core · GP Fusion Engine 4.2 — Playlist Flow · GP Motion Engine 4.2 — Kinetic Motion · GP Spatial Engine 1.1 — Room · GP Spectrum Engine 2.3 — Signal · GP Neural Engine 2.2 — Listening DNA").split(" · ");
     const rows=[
-      [tr("运行身份","Runtime identity"),`Glass Player Gen ${runtime.generation||7} · Replay Atlas · ${runtime.version||"7.5.1"}`],
       [tr("架构","Architecture"),runtime.architecture||"Peregrine Lake"],
-      [tr("引擎","Engines"),engineList||"GP Core 4.2 — Atlas Runtime · GP Fusion Engine 4.1 — Playlist Flow · GP Motion Engine 4.1 — Story Scroll · GP Spatial Engine 1.1 — Room · GP Spectrum Engine 2.3 — Signal · GP Neural Engine 2.2 — Listening DNA"],
+      [tr("引擎","Engines"),engineList.length?engineList:fallbackEngineList],
       [tr("数据安全","Cache safety"),tr("本地单一运行时；设置不新增状态，音频分析与听歌历史继续使用现有缓存边界。","One local runtime; Settings adds no state, and audio analysis and listening history keep their existing cache boundaries.")]
     ];
-    aboutRuntimeInfoNode.innerHTML=rows.map(([label,value])=>`<div class="setting-row settings-note-row"><div class="setting-copy"><div class="setting-label">${escapeHTML(label)}</div><div class="setting-hint">${escapeHTML(value)}</div></div></div>`).join("");
+    aboutRuntimeInfoNode.innerHTML=rows.map(([label,value])=>{
+      const lines=Array.isArray(value)?value:[value];
+      if(Array.isArray(value))return `<details class="about-engines"><summary><span class="setting-label">${escapeHTML(label)}</span><span class="about-engines-count">${lines.length}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></summary>${lines.map(line=>`<div class="setting-hint">${escapeHTML(line)}</div>`).join("")}</details>`;
+      return `<div class="setting-row settings-note-row"><div class="setting-copy"><div class="setting-label">${escapeHTML(label)}</div>${lines.map(line=>`<div class="setting-hint">${escapeHTML(line)}</div>`).join("")}</div></div>`;
+    }).join("");
     aboutRuntimeInfoNode.querySelectorAll(".setting-hint").forEach(node=>node.style.setProperty("display","block","important"));
   }
   function closeFontPicker(){
@@ -448,7 +550,7 @@
       let available=true;
       try{
         const family=primaryStackFamily(button.dataset.fontValue);
-        if(family&&document.fonts?.check)available=document.fonts.check(`16px "${family.replace(/"/g,"")}"`);
+        if(family)available=fontFamilyAvailable(family.replace(/"/g,""));
       }catch(error){available=true;}
       button.dataset.available=available?"1":"0";
       if(available)button.removeAttribute("title");
@@ -551,8 +653,8 @@
   function loadPrefs(){
     let p; try{ p = JSON.parse(GPBrowserStorage.getLocal("glassPlayerPrefs")); }catch(e){}
     if(!p) p = {};
-    uiLanguage = p.uiLanguage === "en" ? "en" : p.uiLanguage === "ru" ? "ru" : "zh";
-    themeMode = ["auto","light","dark"].includes(p.themeMode) ? p.themeMode : "auto";
+    uiLanguage = nexusTheme?.lang ? nexusTheme.lang() : p.uiLanguage === "en" ? "en" : "zh";   // Nexus's language when there is one
+    themeMode = nexusTheme ? modeFromNexus(nexusTheme.mode()) : ["auto","light","dark"].includes(p.themeMode) ? p.themeMode : "auto";
     coverDisplayMode = ["rotate","static"].includes(p.coverDisplayMode) ? p.coverDisplayMode : "rotate";
     bgMode = ["glow","color","blur"].includes(p.bgMode) ? p.bgMode : "glow";
     $$("#coverSeg button").forEach(b => b.classList.toggle("active", b.dataset.v===coverDisplayMode));
