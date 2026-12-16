@@ -845,20 +845,47 @@
   }
 
   /* ================= keyboard shortcuts (views, search, quick-queue) ================= */
+  function enqueueSearchResults(indices){
+    const queuedIdentities=new Set(playQueue.map(trackId=>{
+      const queued=playlist.find(item=>item.id===trackId);
+      return queued?neuralTrackId(queued):null;
+    }).filter(Boolean));
+    let added=0;
+    indices.forEach(idx=>{
+      const track=playlist[idx];
+      if(!track)return;
+      const identity=neuralTrackId(track);
+      if(queuedIdentities.has(identity)||playQueue.includes(track.id))return;
+      queuedIdentities.add(identity);
+      manualQueueActive=true;
+      playQueue.push(track.id);
+      recordBehaviorEvent("queue_add",track,{placement:"end",movedExisting:false});
+      added++;
+    });
+    clearLibraryActionResidue();
+    if(added>0){
+      renderMiniQueue();
+      showToast(tr(`已将 ${added} 首搜索结果加入播放列表`,`Added ${added} search results to the queue`));
+    }else{
+      showToast(tr("搜索结果均已在播放队列中","All search results are already in the queue"));
+    }
+  }
   const VIEW_SHORTCUTS={"1":"player","2":"library","3":"history","4":"settings"};
   document.addEventListener("keydown",event=>{
-    if(!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.repeat)return;
+    if(!(event.ctrlKey||event.metaKey)||event.altKey||event.repeat)return;
     if(typeof rescanModalMode!=="undefined"&&rescanModalMode!=="closed")return;
     const key=String(event.key||"").toLowerCase();
-    const targetView=VIEW_SHORTCUTS[key];
-    if(targetView){
-      event.preventDefault();
-      const nav=$(`.nav-item[data-view="${targetView}"]`);
-      nav?nav.click():switchPrimaryView?.(targetView);
-      return;
+    if(!event.shiftKey){
+      const targetView=VIEW_SHORTCUTS[key];
+      if(targetView){
+        event.preventDefault();
+        const nav=$(`.nav-item[data-view="${targetView}"]`);
+        nav?nav.click():switchPrimaryView?.(targetView);
+        return;
+      }
     }
     if($(".view.active")?.dataset.view!=="library")return;
-    if(key==="s"){
+    if(key==="s"&&!event.shiftKey){
       event.preventDefault();
       const search=$("#search");
       if(search){
@@ -870,11 +897,11 @@
     if(key==="a"){
       const query=searchInputSafe().trim();
       if(!query)return;
-      const firstIdx=rankedLibrarySearch(collectionTrackIndices(),query).indices[0];
-      if(Number.isInteger(firstIdx)&&firstIdx>=0){
-        event.preventDefault();
-        enqueueTrack(firstIdx,"end");
-      }
+      const indices=rankedLibrarySearch(collectionTrackIndices(),query).indices;
+      if(!indices.length)return;
+      event.preventDefault();
+      if(event.shiftKey)enqueueSearchResults(indices);
+      else enqueueTrack(indices[0],"end");
     }
   });
 
