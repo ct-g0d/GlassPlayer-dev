@@ -64,7 +64,14 @@
   $("#rescanLibraryBtn").addEventListener("click",()=>{if(metadataRescanRunning)return;if(!playlist.length){showToast(tr("请先导入歌曲","Import songs first"));return;}openRescanConfirmation();});
   $("#rescanCancelBtn").addEventListener("click",closeRescanModal);$("#rescanConfirmBtn").addEventListener("click",runMetadataRescanFromModal);
   $("#rescanModal").addEventListener("click",event=>{if(event.target===$("#rescanModal"))closeRescanModal();});
-  document.addEventListener("keydown",event=>{if(event.key==="Escape"&&rescanModalMode!=="closed")closeRescanModal();});
+  document.addEventListener("keydown",event=>{
+    if(rescanModalMode==="closed")return;
+    if(event.key==="Escape")closeRescanModal();
+    else if(event.key==="Enter"&&["importDone","importError","done","error","dataDone"].includes(rescanModalMode)&&$("#rescanModal")?.classList.contains("show")){
+      event.preventDefault();
+      runMetadataRescanFromModal();
+    }
+  });
 
   const defaultFolderButton=$("#defaultFolderBtn"),defaultFolderHint=$("#defaultFolderHint");
   defaultFolderButton?.addEventListener("click",async()=>{

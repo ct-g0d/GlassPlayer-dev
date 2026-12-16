@@ -8530,6 +8530,40 @@ window.GPModules.register = function register(name,factory){
     showToast(tr(`已从歌单移除「${removedTrack.title}」`,`Removed “${removedTrack.title}” from the library`));
   }
 
+  /* ================= keyboard shortcuts (views, search, quick-queue) ================= */
+  const VIEW_SHORTCUTS={"1":"player","2":"library","3":"history","4":"settings"};
+  document.addEventListener("keydown",event=>{
+    if(!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.repeat)return;
+    if(typeof rescanModalMode!=="undefined"&&rescanModalMode!=="closed")return;
+    const key=String(event.key||"").toLowerCase();
+    const targetView=VIEW_SHORTCUTS[key];
+    if(targetView){
+      event.preventDefault();
+      const nav=$(`.nav-item[data-view="${targetView}"]`);
+      nav?nav.click():switchPrimaryView?.(targetView);
+      return;
+    }
+    if($(".view.active")?.dataset.view!=="library")return;
+    if(key==="s"){
+      event.preventDefault();
+      const search=$("#search");
+      if(search){
+        if(document.activeElement===search)search.blur();
+        else{search.focus();search.select();}
+      }
+      return;
+    }
+    if(key==="a"){
+      const query=searchInputSafe().trim();
+      if(!query)return;
+      const firstIdx=rankedLibrarySearch(collectionTrackIndices(),query).indices[0];
+      if(Number.isInteger(firstIdx)&&firstIdx>=0){
+        event.preventDefault();
+        enqueueTrack(firstIdx,"end");
+      }
+    }
+  });
+
   /* ================= adding tracks (with embedded cover + genre) ================= */
   function normalizeSongIdentityPart(value){
     return String(value||"").normalize("NFKC").trim().toLocaleLowerCase().replace(/[‐‑‒–—]/g,"-").replace(/\s+/g," ").replace(/\s*(?:\(\d+\)|\[\d+\]|副本|copy)\s*$/i,"");
@@ -9350,6 +9384,7 @@ window.GPModules.register = function register(name,factory){
         ?tr("导入过程中出现错误；已经成功加入的歌曲会保留。","An error interrupted the import. Songs already added remain available.")
         :tr(`已处理 ${stats?.files||0} 首歌曲，缓存命中 ${stats?.cacheHits||0} 首，新增 ${stats?.cacheMisses||0} 首${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}。`,`Processed ${stats?.files||0} songs, restored ${stats?.cacheHits||0} from cache, added ${stats?.cacheMisses||0}${stats?.duplicates?`, and skipped ${stats.duplicates} duplicates`:""}.`);
       $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=tr("完成","Done");
+      requestAnimationFrame(()=>$("#rescanConfirmBtn")?.focus());
       return;   // closing the dialog repositions the queue and releases the background work
     }
     requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();
@@ -11660,7 +11695,14 @@ window.GPModules.register = function register(name,factory){
   $("#rescanLibraryBtn").addEventListener("click",()=>{if(metadataRescanRunning)return;if(!playlist.length){showToast(tr("请先导入歌曲","Import songs first"));return;}openRescanConfirmation();});
   $("#rescanCancelBtn").addEventListener("click",closeRescanModal);$("#rescanConfirmBtn").addEventListener("click",runMetadataRescanFromModal);
   $("#rescanModal").addEventListener("click",event=>{if(event.target===$("#rescanModal"))closeRescanModal();});
-  document.addEventListener("keydown",event=>{if(event.key==="Escape"&&rescanModalMode!=="closed")closeRescanModal();});
+  document.addEventListener("keydown",event=>{
+    if(rescanModalMode==="closed")return;
+    if(event.key==="Escape")closeRescanModal();
+    else if(event.key==="Enter"&&["importDone","importError","done","error","dataDone"].includes(rescanModalMode)&&$("#rescanModal")?.classList.contains("show")){
+      event.preventDefault();
+      runMetadataRescanFromModal();
+    }
+  });
 
   const defaultFolderButton=$("#defaultFolderBtn"),defaultFolderHint=$("#defaultFolderHint");
   defaultFolderButton?.addEventListener("click",async()=>{

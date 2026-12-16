@@ -844,3 +844,37 @@
     showToast(tr(`已从歌单移除「${removedTrack.title}」`,`Removed “${removedTrack.title}” from the library`));
   }
 
+  /* ================= keyboard shortcuts (views, search, quick-queue) ================= */
+  const VIEW_SHORTCUTS={"1":"player","2":"library","3":"history","4":"settings"};
+  document.addEventListener("keydown",event=>{
+    if(!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.repeat)return;
+    if(typeof rescanModalMode!=="undefined"&&rescanModalMode!=="closed")return;
+    const key=String(event.key||"").toLowerCase();
+    const targetView=VIEW_SHORTCUTS[key];
+    if(targetView){
+      event.preventDefault();
+      const nav=$(`.nav-item[data-view="${targetView}"]`);
+      nav?nav.click():switchPrimaryView?.(targetView);
+      return;
+    }
+    if($(".view.active")?.dataset.view!=="library")return;
+    if(key==="s"){
+      event.preventDefault();
+      const search=$("#search");
+      if(search){
+        if(document.activeElement===search)search.blur();
+        else{search.focus();search.select();}
+      }
+      return;
+    }
+    if(key==="a"){
+      const query=searchInputSafe().trim();
+      if(!query)return;
+      const firstIdx=rankedLibrarySearch(collectionTrackIndices(),query).indices[0];
+      if(Number.isInteger(firstIdx)&&firstIdx>=0){
+        event.preventDefault();
+        enqueueTrack(firstIdx,"end");
+      }
+    }
+  });
+
