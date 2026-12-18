@@ -30,16 +30,12 @@
     $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=tr("开始扫描","Start Scan");
     $("#rescanModal").classList.add("show");requestAnimationFrame(()=>$("#rescanConfirmBtn").focus());
   }
-  function closeRescanModal(force=false){
-    if(metadataRescanRunning||importRunning||dataTransferRunning)return;
-    const completedImport=rescanModalMode==="importDone"||rescanModalMode==="importError";
-    if(completedImport&&!force)return;
+  function closeRescanModal(){
+    if(metadataRescanRunning||dataTransferRunning)return;
     $("#rescanModal").classList.remove("show","is-scanning");$("#rescanLibraryBtn").classList.remove("is-scanning");rescanModalMode="closed";
-    if(completedImport){requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();}
   }
   async function runMetadataRescanFromModal(){
     if(rescanModalMode==="dataDone"){closeRescanModal();$("#defaultFolderBtn")?.click();return;}
-    if(rescanModalMode==="importDone"||rescanModalMode==="importError"){closeRescanModal(true);return;}
     if(rescanModalMode==="done"||rescanModalMode==="error"){closeRescanModal();return;}
     if(rescanModalMode!=="confirm"||metadataRescanRunning)return;
     rescanModalMode="running";$("#rescanLibraryBtn").disabled=true;$("#rescanLibraryBtn").classList.add("is-scanning");$("#rescanModal").classList.add("is-scanning");$("#rescanCancelBtn").style.display="none";$("#rescanConfirmBtn").disabled=true;
@@ -67,10 +63,6 @@
   document.addEventListener("keydown",event=>{
     if(rescanModalMode==="closed")return;
     if(event.key==="Escape")closeRescanModal();
-    else if(event.key==="Enter"&&["importDone","importError","done","error","dataDone"].includes(rescanModalMode)&&$("#rescanModal")?.classList.contains("show")){
-      event.preventDefault();
-      runMetadataRescanFromModal();
-    }
   });
 
   const defaultFolderButton=$("#defaultFolderBtn"),defaultFolderHint=$("#defaultFolderHint");
@@ -422,8 +414,8 @@
     en:'"Segoe UI", Arial, "SF Pro Text", sans-serif',
   });
   const GP_FONT_SERIF_STACKS=Object.freeze({
-    zh:'"Songti SC", "Songti TC", "Noto Serif SC", "Source Han Serif SC", "SimSun", "STSong", "Times New Roman", serif',
-    en:'Georgia, "Times New Roman", "Songti SC", "SimSun", serif',
+    zh:'"Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif TC", "Noto Serif HK", "Source Han Serif SC", "STSong", "Microsoft YaHei UI", "Times New Roman", serif',
+    en:'"Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif TC", "Noto Serif HK", "Source Han Serif SC", "STSong", "Microsoft YaHei UI", Georgia, "Times New Roman", serif',
   });
   const GP_FONT_MONO_STACKS=Object.freeze({
     zh:'Consolas, "Courier New", "PingFang SC", "Microsoft YaHei", monospace',
@@ -463,6 +455,11 @@
     }
     root.style.setProperty("--font-family",effectiveStack);
     const preview=$("#fontPreview");if(preview){preview.style.fontFamily=effectiveStack;preview.lang=document.documentElement.lang||language;}
+    $$("#fontPickerPop .font-picker-option").forEach(button=>{
+      if(button.dataset.fontProfile!=="apple"&&button.dataset.fontValue){
+        button.style.fontFamily=appendFontLanguageFallback(button.dataset.fontValue,language);
+      }
+    });
     if(typeof realignTypographyGliders==="function")realignTypographyGliders();
   }
   function applyFontFamily(){syncTypographyLanguage();}
@@ -574,7 +571,7 @@
         button.dataset.fontValue = option.value;
         button.dataset.fontProfile = option.dataset.fontProfile || "single";
         button.textContent = option.textContent;
-        if(option.dataset.fontProfile !== "apple")button.style.fontFamily = option.value;
+        if(option.dataset.fontProfile !== "apple")button.style.fontFamily = appendFontLanguageFallback(option.value, fontLanguage());
         button.addEventListener("click", e => {
           e.stopPropagation();
           select.value = option.value;
