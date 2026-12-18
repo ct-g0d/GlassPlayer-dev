@@ -155,13 +155,15 @@
     if(btn){btn.classList.toggle("active",studyModeActive);btn.setAttribute("aria-pressed",String(studyModeActive));}
     const libraryNav=$(`.nav-item[data-view="library"]`);
     if(libraryNav){libraryNav.classList.toggle("is-disabled",studyModeActive);libraryNav.setAttribute("aria-disabled",String(studyModeActive));libraryNav.disabled=studyModeActive;}
+    const searchInput=$("#search");
+    if(searchInput)searchInput.disabled=studyModeActive;
     if(studyModeActive&&$(".view.active")?.dataset.view==="library"){
       const playerNav=$(`.nav-item[data-view="player"]`);
       $$(".nav-item").forEach(item=>item.classList.toggle("active",item===playerNav));
       switchPrimaryView("player");requestAnimationFrame(()=>updateNavGlider?.(true));
     }
     const recTab=$(`#panelTabs button[data-tab="recommend"]`);
-    if(recTab)recTab.classList.toggle("study-hidden",studyModeActive);
+    if(recTab){recTab.classList.toggle("is-disabled",studyModeActive);recTab.setAttribute("aria-disabled",String(studyModeActive));recTab.disabled=studyModeActive;}
     if(studyModeActive&&$("#panelTabs button.active")?.dataset.tab==="recommend"){
       const queueTab=$(`#panelTabs button[data-tab="queue"]`);
       $$("#panelTabs button").forEach(item=>item.classList.toggle("active",item===queueTab));
