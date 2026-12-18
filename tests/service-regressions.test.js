@@ -242,8 +242,19 @@ async function testStartupManifestHydrationSkipsUnchangedAndImportsDiffOnly() {
   assert.equal(sb2.playlist.length, 1, "only the 1 unchanged track hydrates immediately");
   assert.equal(addFilesCalls.length, 1, "diff files must route through addFiles");
   assert.deepEqual(Array.from(addFilesCalls[0].names), ["Gaga - Abra.flac", "NewSong.flac"], "only modified and new files should be imported");
-  assert.equal(addFilesCalls[0].opts.quiet, false, "diff import must show the manual-style loading screen");
+  assert.equal(addFilesCalls[0].opts.quiet, true, "diff import must run quietly in the background without blocking startup");
   assert.ok(savedManifests.length >= 1, "manifest must be persisted after hydration");
+}
+
+function testImportRunsWithoutBlockingModalAndSerifAvoidsSimSun() {
+  const libSrc = source("src/services/library-runtime.js");
+  assert.doesNotMatch(libSrc, /Updating the Resonance Boost user model/, "import progress modal copy must not appear during imports");
+  assert.doesNotMatch(libSrc, /rescanModalMode="importRunning"/, "imports must not open the blocking rescan modal");
+
+  const settingsSrc = source("src/ui/settings-view.js");
+  assert.doesNotMatch(settingsSrc, /importDone|importError/, "import Done/Error modal states and Enter shortcut must be removed");
+  assert.match(settingsSrc, /GP_FONT_SERIF_STACKS[\s\S]*Noto Serif SC[\s\S]*STSong/, "serif fallback must prioritize vector CJK serif fonts");
+  assert.doesNotMatch(settingsSrc, /GP_FONT_SERIF_STACKS[\s\S]*SimSun/, "serif fallback must not fall back to pixelated SimSun bitmaps");
 }
 
 function testHistoryNameSyncUnifiesAndPreservesDistinctTracks() {
@@ -525,6 +536,7 @@ function testHistoryCompareLabelFollowsSelectedRange() {
   testHistoryNameSyncUnifiesAndPreservesDistinctTracks();
   testHistoryCompareLabelFollowsSelectedRange();
   await testStartupManifestHydrationSkipsUnchangedAndImportsDiffOnly();
+  testImportRunsWithoutBlockingModalAndSerifAvoidsSimSun();
   console.log("PASS service regression tests");
 })().catch(error => {
   console.error(error.stack || error);

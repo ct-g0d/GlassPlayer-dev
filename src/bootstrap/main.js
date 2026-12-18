@@ -186,7 +186,7 @@
   /* Electron: the remembered music folder hydrates unchanged songs straight from the saved manifest & cache with zero
      audio reads, and shows the full manual-style import dialog only for new, modified, or uncached files. */
   const nativeFolder=fileAdapter.hasNativeMusicFolder();
-  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:false,pickTrack:!readSession()?.track})):null):Promise.resolve())
+  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:true,pickTrack:!readSession()?.track})):null):Promise.resolve())
     .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);})
     .finally(restoreSession);
   if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(dir)GP.i18n.setText(hint,`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`);

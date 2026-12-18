@@ -9349,84 +9349,33 @@ window.GPModules.register = function register(name,factory){
   function releaseImportBackgroundWork(){
     pendingPostImportTracks.length=0;pendingImportHistorySync=false;
   }
-  /* Imports you start (Add Files, Add Folder, drop) show the progress window, as in 7.7.1. The start-up load of the
-     remembered music folder stays quiet in the background and says nothing unless it fails. */
+  /* Imports run silently in the background without blocking the UI; manual imports confirm with a toast while startup stays quiet unless it fails. */
   let importQuiet=false;
-  function openImportProgress(total){
+  function openImportProgress(_total){
     clearTimeout(importCompletionTimer);
     importRunning=true;
-    if(importQuiet)return;
-    closeAllMotionPopovers();
-    rescanModalMode="importRunning";
-    $("#rescanModal").classList.add("is-scanning");
-    $("#rescanModalTitle").textContent=tr("正在导入音乐","Importing Music");
-    $("#rescanModalMessage").textContent=total===null
-      ?tr("正在查找文件夹中的音乐…","Finding music in the folder…")
-      :tr(`正在准备识别 ${total} 首歌曲…`,`Preparing to identify ${total} songs…`);
-    $("#rescanProgress").classList.add("show");$("#rescanProgressFill").style.width="0%";
-    $("#rescanCancelBtn").style.display="none";
-    $("#rescanConfirmBtn").disabled=true;$("#rescanConfirmBtn").textContent=tr("导入中…","Importing…");
-    $("#rescanModal").classList.add("show");
-    startImportSpinner();
   }
   let importProgressFrame=0,importProgressState=null;
   function paintImportProgress(){
-    importProgressFrame=0;const state=importProgressState;if(!state||rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog to paint
-    $("#rescanProgressFill").style.width=`${state.safe}%`;
-    $("#rescanModalMessage").textContent=state.phase==="identity"
-      ?tr(`正在识别歌曲身份 ${state.completed} / ${state.total}…`,`Identifying songs ${state.completed} / ${state.total}…`)
-      :tr(`正在恢复或读取歌曲信息 ${state.completed} / ${state.total}…`,`Restoring or reading song data ${state.completed} / ${state.total}…`);
+    importProgressFrame=0;
   }
   function updateImportProgress(percent,completed,total,phase){
     importProgressState={safe:Math.max(0,Math.min(100,percent)),completed,total,phase};
-    if(!importProgressFrame)importProgressFrame=requestAnimationFrame(paintImportProgress);
   }
   const yieldImportFrame=()=>yieldToInputPriority();
-  function updateImportCommitProgress(percent,phase){
-    if(rescanModalMode!=="importRunning")return;   // quiet start-up load: no dialog
-    $("#rescanProgressFill").style.width=`${percent}%`;
-    $("#rescanModalMessage").textContent=phase==="render"
-      ?tr("正在更新歌单与界面…","Updating library and interface…")
-      :phase==="analysis"
-        ?tr("正在完成音频特征分析…","Completing audio feature analysis…")
-        :phase==="neural"
-          ?tr("正在更新 Resonance Boost 用户模型…","Updating the Resonance Boost user model…")
-          :phase==="recommendation"
-            ?tr("正在生成并保存每日推荐…","Generating and saving Daily Mix…")
-        :phase==="organize"
-          ?tr("正在整理历史、推荐与背景…","Finalizing history, recommendations and background…")
-          :tr("正在安全保存导入结果…","Saving imported songs…");
-  }
+  function updateImportCommitProgress(_percent,_phase){}
   function finishImportProgress(stats,error=null){
     if(importProgressFrame)cancelAnimationFrame(importProgressFrame);importProgressFrame=0;importProgressState=null;
     importRunning=false;
     const quiet=importQuiet;importQuiet=false;
-    if(!quiet){
-      rescanModalMode=error?"importError":"importDone";
-      stopImportSpinner();
-      $("#rescanModal").classList.remove("is-scanning");
-      $("#rescanProgressFill").style.width="100%";
-      $("#rescanModalTitle").textContent=error?tr("导入未完成","Import Incomplete"):tr("导入完成","Import Complete");
-      $("#rescanModalMessage").textContent=error
-        ?tr("导入过程中出现错误；已经成功加入的歌曲会保留。","An error interrupted the import. Songs already added remain available.")
-        :tr(`已处理 ${stats?.files||0} 首歌曲，缓存命中 ${stats?.cacheHits||0} 首，新增 ${stats?.cacheMisses||0} 首${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}。`,`Processed ${stats?.files||0} songs, restored ${stats?.cacheHits||0} from cache, added ${stats?.cacheMisses||0}${stats?.duplicates?`, and skipped ${stats.duplicates} duplicates`:""}.`);
-      $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=tr("完成","Done");
-      requestAnimationFrame(()=>$("#rescanConfirmBtn")?.focus());
-      return;   // closing the dialog repositions the queue and releases the background work
-    }
     requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();
-    if(error)showToast(tr("导入未完成：已经成功加入的歌曲会保留","Import incomplete: songs already added remain available"));
+    if(error){showToast(tr("导入未完成：已经成功加入的歌曲会保留","Import incomplete: songs already added remain available"));return;}
+    const added=stats?.cacheMisses||0,restored=stats?.cacheHits||0;
+    if(quiet||!(added+restored))return;
+    showToast(tr(`已加入 ${added+restored} 首歌曲${stats?.duplicates?`，跳过重复 ${stats.duplicates} 首`:""}`,`Added ${added+restored} songs${stats?.duplicates?`, skipped ${stats.duplicates} duplicates`:""}`));
   }
   async function settleImportProgress(stats,error=null){
-    if(rescanModalMode==="importRunning")$("#rescanProgressFill").style.width="100%";
-    if(rescanModalMode==="importRunning")$("#rescanModalMessage").textContent=error
-      ?tr("正在保留已完成的导入结果…","Preserving completed import results…")
-      :tr("所有初始化已经完成…","All initialization is complete…");
-    await yieldToInputPriority();await new Promise(resolve=>{
-      // 7.3.2: close on paint commit instead of a fixed 240 ms wait.
-      if(!document.hidden&&typeof requestAnimationFrame==="function")requestAnimationFrame(()=>requestAnimationFrame(resolve));
-      else resolve();
-    });
+    await yieldToInputPriority();
     finishImportProgress(stats,error);
   }
   const libraryOrderCollator=new Intl.Collator(["zh-CN","en"],{numeric:true,sensitivity:"base"});
@@ -9555,7 +9504,7 @@ window.GPModules.register = function register(name,factory){
       GPDatabase.getAllTrackFeatures?.().catch(()=>[])
     ]);
     if(!Array.isArray(allCaches)||allCaches.length===0){
-      return addFiles(audioFiles,{quiet:false,pickTrack:options.pickTrack});
+      return addFiles(audioFiles,{quiet:true,pickTrack:options.pickTrack});
     }
     const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
     for(let i=0;i<allCaches.length;i++){
@@ -9621,7 +9570,7 @@ window.GPModules.register = function register(name,factory){
       queueSpectrumAnalysis(hydratedTracks,{foreground:false});
     }
     if(changedFiles.length>0){
-      await addFiles(changedFiles,{quiet:false,pickTrack:options.pickTrack&&hydratedTracks.length===0});
+      await addFiles(changedFiles,{quiet:true,pickTrack:options.pickTrack&&hydratedTracks.length===0});
     }
   }
 
@@ -11688,16 +11637,12 @@ window.GPModules.register = function register(name,factory){
     $("#rescanConfirmBtn").disabled=false;$("#rescanConfirmBtn").textContent=tr("开始扫描","Start Scan");
     $("#rescanModal").classList.add("show");requestAnimationFrame(()=>$("#rescanConfirmBtn").focus());
   }
-  function closeRescanModal(force=false){
-    if(metadataRescanRunning||importRunning||dataTransferRunning)return;
-    const completedImport=rescanModalMode==="importDone"||rescanModalMode==="importError";
-    if(completedImport&&!force)return;
+  function closeRescanModal(){
+    if(metadataRescanRunning||dataTransferRunning)return;
     $("#rescanModal").classList.remove("show","is-scanning");$("#rescanLibraryBtn").classList.remove("is-scanning");rescanModalMode="closed";
-    if(completedImport){requestAnimationFrame(()=>requestAnimationFrame(()=>positionCurrentQueueRow(true)));releaseImportBackgroundWork();}
   }
   async function runMetadataRescanFromModal(){
     if(rescanModalMode==="dataDone"){closeRescanModal();$("#defaultFolderBtn")?.click();return;}
-    if(rescanModalMode==="importDone"||rescanModalMode==="importError"){closeRescanModal(true);return;}
     if(rescanModalMode==="done"||rescanModalMode==="error"){closeRescanModal();return;}
     if(rescanModalMode!=="confirm"||metadataRescanRunning)return;
     rescanModalMode="running";$("#rescanLibraryBtn").disabled=true;$("#rescanLibraryBtn").classList.add("is-scanning");$("#rescanModal").classList.add("is-scanning");$("#rescanCancelBtn").style.display="none";$("#rescanConfirmBtn").disabled=true;
@@ -11725,10 +11670,6 @@ window.GPModules.register = function register(name,factory){
   document.addEventListener("keydown",event=>{
     if(rescanModalMode==="closed")return;
     if(event.key==="Escape")closeRescanModal();
-    else if(event.key==="Enter"&&["importDone","importError","done","error","dataDone"].includes(rescanModalMode)&&$("#rescanModal")?.classList.contains("show")){
-      event.preventDefault();
-      runMetadataRescanFromModal();
-    }
   });
 
   const defaultFolderButton=$("#defaultFolderBtn"),defaultFolderHint=$("#defaultFolderHint");
@@ -12080,8 +12021,8 @@ window.GPModules.register = function register(name,factory){
     en:'"Segoe UI", Arial, "SF Pro Text", sans-serif',
   });
   const GP_FONT_SERIF_STACKS=Object.freeze({
-    zh:'"Songti SC", "Songti TC", "Noto Serif SC", "Source Han Serif SC", "SimSun", "STSong", "Times New Roman", serif',
-    en:'Georgia, "Times New Roman", "Songti SC", "SimSun", serif',
+    zh:'"Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif TC", "Noto Serif HK", "Source Han Serif SC", "STSong", "Microsoft YaHei UI", "Times New Roman", serif',
+    en:'"Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif TC", "Noto Serif HK", "Source Han Serif SC", "STSong", "Microsoft YaHei UI", Georgia, "Times New Roman", serif',
   });
   const GP_FONT_MONO_STACKS=Object.freeze({
     zh:'Consolas, "Courier New", "PingFang SC", "Microsoft YaHei", monospace',
@@ -12121,6 +12062,11 @@ window.GPModules.register = function register(name,factory){
     }
     root.style.setProperty("--font-family",effectiveStack);
     const preview=$("#fontPreview");if(preview){preview.style.fontFamily=effectiveStack;preview.lang=document.documentElement.lang||language;}
+    $$("#fontPickerPop .font-picker-option").forEach(button=>{
+      if(button.dataset.fontProfile!=="apple"&&button.dataset.fontValue){
+        button.style.fontFamily=appendFontLanguageFallback(button.dataset.fontValue,language);
+      }
+    });
     if(typeof realignTypographyGliders==="function")realignTypographyGliders();
   }
   function applyFontFamily(){syncTypographyLanguage();}
@@ -12232,7 +12178,7 @@ window.GPModules.register = function register(name,factory){
         button.dataset.fontValue = option.value;
         button.dataset.fontProfile = option.dataset.fontProfile || "single";
         button.textContent = option.textContent;
-        if(option.dataset.fontProfile !== "apple")button.style.fontFamily = option.value;
+        if(option.dataset.fontProfile !== "apple")button.style.fontFamily = appendFontLanguageFallback(option.value, fontLanguage());
         button.addEventListener("click", e => {
           e.stopPropagation();
           select.value = option.value;
@@ -12682,7 +12628,7 @@ window.GPModules.register = function register(name,factory){
   /* Electron: the remembered music folder hydrates unchanged songs straight from the saved manifest & cache with zero
      audio reads, and shows the full manual-style import dialog only for new, modified, or uncached files. */
   const nativeFolder=fileAdapter.hasNativeMusicFolder();
-  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:false,pickTrack:!readSession()?.track})):null):Promise.resolve())
+  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:true,pickTrack:!readSession()?.track})):null):Promise.resolve())
     .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);})
     .finally(restoreSession);
   if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(dir)GP.i18n.setText(hint,`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`);
