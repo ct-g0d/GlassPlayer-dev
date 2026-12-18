@@ -137,6 +137,7 @@
     btn.addEventListener("pointerleave",()=>{clearTimeout(btn._iconHoverTimer);btn._iconHoverTimer=0;});
     btn.addEventListener("click", () => {
       clearTimeout(btn._iconHoverTimer);btn._iconHoverTimer=0;
+      if(btn.classList.contains("is-disabled")||btn.getAttribute("aria-disabled")==="true")return;
       playSidebarIconMotion(btn);
       if(btn.classList.contains("active"))return;
       $$(".nav-item").forEach(b => b.classList.remove("active"));
@@ -284,7 +285,7 @@
   bindMicroMotion($("#changelogBackBtn"),"changelog-back-motion",400);
 
   /* ================= panel tabs (queue / sound / recommend) ================= */
-  const GLIDER_SELECTORS=["#panelTabs","#themeSeg","#bgSeg","#coverSeg","#rangeSeg","#languageSeg","#historyModeSeg","#spatialModeSeg","#eqSoundPresetSeg","#eqDevicePresetSeg"];
+  const GLIDER_SELECTORS=["#panelTabs","#themeSeg","#bgSeg","#coverSeg","#rangeSeg","#languageSeg","#historyModeSeg","#spatialModeSeg","#eqSoundPresetSeg","#eqDevicePresetSeg","#launchModeSeg"];
   GLIDER_SELECTORS.forEach(selector=>$(selector)?.setAttribute("data-gp-glider",""));
   const NOOP_ACTIVE_SEGMENTS=[...GLIDER_SELECTORS,"#eqPresetSeg",".gp-segmented","[data-gp-glider]"];
   document.addEventListener("click",event=>{
@@ -340,8 +341,8 @@
 
   /* GP Core 2.1: the panel shell is stationary; only its viewport moves.
      GP Motion Engine 2.0: complete moving sectors dissolve into that shell. */
-  const GP_SCROLL_EDGE_SELECTORS=["#queueBody","#recommendBody","#trackList","#historyRankingLeft","#historyRanks11to50","#settingsPanel","#releaseIndex","#releaseDetail","#favoritesGrid","#dataDashboard"];
-  const GP_SCROLLBAR_SELECTOR=".panel-body,.track-list,.history-ranking-left,.history-ranks-list,.settings-panel,.font-picker-pop,.release-index,.release-detail,.favorites-grid,.data-dashboard";
+  const GP_SCROLL_EDGE_SELECTORS=["#queueBody","#recommendBody","#trackList","#historyRankingLeft","#historyRanks11to50","#settingsPanel","#releaseIndex","#releaseDetail","#favoritesGrid","#dataDashboard","#studyHistoryShell"];
+  const GP_SCROLLBAR_SELECTOR=".panel-body,.track-list,.history-ranking-left,.history-ranks-list,.settings-panel,.font-picker-pop,.release-index,.release-detail,.favorites-grid,.data-dashboard,.study-history-shell";
   const GP_SCROLL_INTENT_WINDOW_MS=900;
   const gpScrollbarTimers=new WeakMap();
   const gpScrollIntentUntil=new WeakMap();
@@ -610,6 +611,7 @@
   });
   $("#panelTabs").addEventListener("click", (e) => {
     const btn = e.target.closest("button"); if(!btn) return;
+    if(studyModeActive && btn.dataset.tab === "recommend") return;
     if(btn.classList.contains("active"))return;
     const tab = btn.dataset.tab;
     const bodies={queue:$("#queueBody"),recommend:$("#recommendBody")};

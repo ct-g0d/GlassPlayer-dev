@@ -178,14 +178,16 @@ const AUDIO_EXT = /\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i;
    everything else Mac X keeps (one storage folder, on D). On its own it stays in its folder's data/ as before */
 const macxData = process.env.MACX_DATA || process.env.NEXUS_DATA;
 const ownData = macxData ? path.join(macxData, 'glassplayer') : path.join(__dirname, 'data');
-const musicFolderFile = () => path.join(ownData, 'music-folder.json');
+const folderMetaFile = (kind = 'music') => path.join(ownData, kind === 'study' ? 'study-folder.json' : 'music-folder.json');
+const musicFolderFile = () => folderMetaFile('music');
 const musicManifestFile = () => path.join(ownData, 'music-manifest.json');
-function musicFolder() {
+function rememberedFolder(kind = 'music') {
   try {
-    const dir = JSON.parse(fs.readFileSync(musicFolderFile(), 'utf8')).path;
+    const dir = JSON.parse(fs.readFileSync(folderMetaFile(kind), 'utf8')).path;
     return dir && fs.statSync(dir).isDirectory() ? dir : null;
   } catch { return null; }
 }
+const musicFolder = () => rememberedFolder('music');
 async function readMusicManifest() {
   try {
     const raw = await fsp.readFile(musicManifestFile(), 'utf8');
@@ -207,12 +209,14 @@ async function writeMusicManifest(payload) {
   await fsp.rename(tmp, musicManifestFile());
   return true;
 }
-async function rememberMusicFolder(dir) {
-  await fsp.mkdir(path.dirname(musicFolderFile()), { recursive: true });
-  const tmp = musicFolderFile() + '.' + Date.now() + '.tmp';
+async function rememberFolder(kind, dir) {
+  const file = folderMetaFile(kind);
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  const tmp = file + '.' + Date.now() + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify({ path: dir, savedAt: Date.now() }, null, 2), 'utf8');
-  await fsp.rename(tmp, musicFolderFile());
+  await fsp.rename(tmp, file);
 }
+const rememberMusicFolder = (dir) => rememberFolder('music', dir);
 async function scanMusicFolder(root) {
   const out = [];
   async function visit(dir) {
@@ -243,11 +247,13 @@ function setupProtocolHandler() {
       }
 
       let safePath, filePath;
-      if (pathname.startsWith('/music/')) {
-        // a2) A song in the remembered music folder, and only inside it
-        const root = musicFolder();
+      if (pathname.startsWith('/music/') || pathname.startsWith('/study/')) {
+        // a2) A song in the remembered music/study folder, and only inside it
+        const kind = pathname.startsWith('/study/') ? 'study' : 'music';
+        const prefix = `/${kind}/`;
+        const root = rememberedFolder(kind);
         if (!root) return new Response('Not Found', { status: 404, statusText: 'Not Found' });
-        safePath = path.normalize(pathname.slice('/music/'.length));
+        safePath = path.normalize(pathname.slice(prefix.length));
         filePath = path.join(root, safePath);
         const normalizedRoot = path.normalize(root).replace(/[\\/]+$/, '') + path.sep;
         if (!path.normalize(filePath).startsWith(normalizedRoot) || !AUDIO_EXT.test(filePath)) {
@@ -402,16 +408,20 @@ function setupIpcHandlers() {
   ipcMain.handle('vault-write', async (_, docName, data, base) => vault.writeDocument(docName, data, base));
   ipcMain.handle('vault-get-stats', async () => vault.getStats());
 
-  // Music folder: which one, choose one (native dialog), list its songs
-  ipcMain.handle('music-folder-get', () => musicFolder());
-  ipcMain.handle('music-folder-choose', async (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: musicFolder() || app.getPath('music') });
-    if (result.canceled || !result.filePaths[0]) return null;
-    await rememberMusicFolder(result.filePaths[0]);
-    return result.filePaths[0];
-  });
-  ipcMain.handle('music-folder-scan', async () => { const root = musicFolder(); return root ? scanMusicFolder(root) : null; });
+  // Music and Study folders: which one, choose one (native dialog), list its songs
+  function registerFolderIpc(prefix, kind) {
+    ipcMain.handle(`${prefix}-get`, () => rememberedFolder(kind));
+    ipcMain.handle(`${prefix}-choose`, async (event) => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: rememberedFolder(kind) || app.getPath('music') });
+      if (result.canceled || !result.filePaths[0]) return null;
+      await rememberFolder(kind, result.filePaths[0]);
+      return result.filePaths[0];
+    });
+    ipcMain.handle(`${prefix}-scan`, async () => { const root = rememberedFolder(kind); return root ? scanMusicFolder(root) : null; });
+  }
+  registerFolderIpc('music-folder', 'music');
+  registerFolderIpc('study-folder', 'study');
   ipcMain.handle('music-manifest-get', async () => readMusicManifest());
   ipcMain.handle('music-manifest-save', async (_event, payload) => writeMusicManifest(payload));
 

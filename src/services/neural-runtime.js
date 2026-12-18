@@ -323,6 +323,7 @@
     neuralBuildTimer=setTimeout(()=>refreshUserModel(),delay);
   }
   async function recordBehaviorEvent(type,track=null,context={}){
+    if(typeof studyModeActive!=="undefined"&&studyModeActive)return null;
     const features=trackFeatureSnapshot(track);
     const event={id:`${Date.now()}-${Math.random().toString(36).slice(2,10)}`,type,timestamp:Date.now(),sessionId:neuralSessionId,spectrumId:features?.spectrumId||null,features,context:{...context},signal:behaviorSignal(type,context)};
     if(event.signal&&features){
@@ -469,6 +470,7 @@
     let candidates=rawPool.filter(i=>i!==excludeIdx);
     if(!candidates.length)return excludeIdx;
     if(candidates.length===1)return candidates[0];
+    if(typeof studyModeActive!=="undefined"&&studyModeActive)return uniformPick(candidates);
     const ctx=getLibraryVibeContext();
     const recent=recentRecommendationIdSet({poolSize:rawPool.length});
     const fresh=candidates.filter(index=>!recent.has(neuralTrackId(playlist[index])));
@@ -621,10 +623,15 @@
   }
   function resetBehaviorMediaClock(){behaviorRuntime.lastWallAt=performance.now();behaviorRuntime.lastMediaAt=finiteNumber(audio.currentTime,0);}
   function beginBehaviorTrack(track,source="automatic"){
+    if(typeof studyModeActive!=="undefined"&&studyModeActive){
+      behaviorRuntime={trackId:null,startedAt:Date.now(),lastWallAt:performance.now(),lastMediaAt:finiteNumber(audio.currentTime,0),listened:0,checkpoint:0,source,playCounted:false};
+      return;
+    }
     const id=neuralTrackId(track);
     behaviorRuntime={trackId:id,startedAt:Date.now(),lastWallAt:performance.now(),lastMediaAt:finiteNumber(audio.currentTime,0),listened:0,checkpoint:0,source,playCounted:false};sessionPreference.recentTrackIds.push(id);if(sessionPreference.recentTrackIds.length>48)sessionPreference.recentTrackIds.shift();flowSession.sessionPlayCounts.set(id,(flowSession.sessionPlayCounts.get(id)||0)+1);if(!flowSession.anchor&&track)anchorFlowSession(track,"manual");pendingSelectionSource="automatic";
   }
   function emitListeningCheckpoint(reason="periodic"){
+    if(typeof studyModeActive!=="undefined"&&studyModeActive)return;
     settleBehaviorProgress();const t=playlist[currentIndex];if(!t)return;const delta=behaviorRuntime.listened-behaviorRuntime.checkpoint;if(delta<8&&reason==="periodic")return;if(delta>0){behaviorRuntime.checkpoint=behaviorRuntime.listened;recordBehaviorEvent("listen_duration",t,{actualPlaybackSeconds:delta,totalActualPlaybackSeconds:behaviorRuntime.listened,reason,selectionSource:behaviorRuntime.source});}
   }
   function recordSkip(track,context={}){settleBehaviorProgress();const duration=finiteNumber(audio.duration,finiteNumber(track?.duration,0)),position=finiteNumber(audio.currentTime,0),ratio=duration?position/duration:0;recordBehaviorEvent("skip",track,{...context,position,duration,progressRatio:ratio,actualPlaybackSeconds:behaviorRuntime.listened,selectionSource:behaviorRuntime.source});behaviorRuntime.checkpoint=behaviorRuntime.listened;}
@@ -634,7 +641,7 @@
     if(behaviorRuntime.playCounted)return false;
     behaviorRuntime.playCounted=true;recordBehaviorEvent("complete",track,{...context,duration,progressRatio,actualPlaybackSeconds:behaviorRuntime.listened,selectionSource:behaviorRuntime.source});behaviorRuntime.checkpoint=behaviorRuntime.listened;incrementPlayCount();return true;
   }
-  function judgeAndRecordTransition(reason="transition"){const t=playlist[currentIndex];if(!t||!audio.duration)return;settleBehaviorProgress();const ratio=behaviorRuntime.listened/audio.duration;if(ratio>=.75)recordComplete(t,{reason});else recordSkip(t,{reason,progressRatio:ratio});}
+  function judgeAndRecordTransition(reason="transition"){if(typeof studyModeActive!=="undefined"&&studyModeActive)return;const t=playlist[currentIndex];if(!t||!audio.duration)return;settleBehaviorProgress();const ratio=behaviorRuntime.listened/audio.duration;if(ratio>=.75)recordComplete(t,{reason});else recordSkip(t,{reason,progressRatio:ratio});}
   setInterval(()=>emitListeningCheckpoint("periodic"),30000);
   setTimeout(async()=>{
     try{const cached=await GPDatabase.getUserModel("default");if(cached?.version===NEURAL_MODEL_VERSION)neuralModel=cached;if(!cached||cached.version!==NEURAL_MODEL_VERSION||Date.now()-cached.updatedAt>6*3600000)scheduleUserModelRefresh();}catch(error){scheduleUserModelRefresh();}
@@ -642,6 +649,7 @@
   let overrideQueue = null; // array of playlist indices, used by 每日推荐 playback
   let lastMix = null,dailyMixRefreshTimer=0,dailyMixImportBatchPromise=null,recommendationPersistPromise=Promise.resolve();
   function refreshDailyMix(){
+    if(typeof studyModeActive!=="undefined"&&studyModeActive){$("#playMixBtn").style.display="none";return null;}
     if(dailyMixImportBatchPromise)return dailyMixImportBatchPromise;
     lastMix=playlist.length>=2?generateDailyMix(10):null;
     $("#playMixBtn").style.display=lastMix?.length?"inline-flex":"none";
@@ -649,6 +657,7 @@
     return lastMix;
   }
   async function finalizeDailyMixForImport(){
+    if(typeof studyModeActive!=="undefined"&&studyModeActive)return null;
     if(dailyMixImportBatchPromise)return dailyMixImportBatchPromise;
     clearTimeout(dailyMixRefreshTimer);
     dailyMixImportBatchPromise=(async()=>{
@@ -670,6 +679,11 @@
   function scheduleDailyMixRefresh(delay=80){clearTimeout(dailyMixRefreshTimer);dailyMixRefreshTimer=setTimeout(refreshDailyMix,delay);}
   function renderRecommendList(){
     const el = $("#recommendList");
+    if(typeof studyModeActive!=="undefined"&&studyModeActive){
+      $("#playMixBtn").style.display="none";
+      if(el)el.innerHTML="";
+      return;
+    }
     if(playlist.length < 2){
       el.innerHTML = `<div class="recommend-empty">${tr("歌单里至少要有 2 首歌才能生成推荐","At least 2 songs are required to generate a mix")}</div>`;
       return;

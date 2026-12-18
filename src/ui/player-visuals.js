@@ -595,18 +595,23 @@
     stopNowTitleMarquee();
     nowPlayingMetaAnimations.forEach(animation=>{try{animation.cancel();}catch(error){}});
     nowPlayingMetaAnimations=[];
+    const hidden=typeof isWindowVisuallyHidden==="function"?isWindowVisuallyHidden():document.hidden;
     const commit=()=>{
       if(revision!==nowPlayingMetaRevision)return;
       setNowPlayingTitle(title);$("#nowArtist").textContent=artist||"";
       nodes.forEach(node=>{node.style.opacity="";});
+      if(hidden){nowPlayingMetaAnimations=[];return;}
       nowPlayingMetaAnimations=nodes.map(node=>node.animate([{opacity:0},{opacity:1}],{duration:145,easing:"cubic-bezier(.2,.72,.2,1)",fill:"both"}));
       const incoming=[...nowPlayingMetaAnimations];
       Promise.all(incoming.map(animation=>animation.finished.catch(()=>null))).then(()=>{incoming.forEach(animation=>{try{animation.cancel();}catch(error){}});if(revision===nowPlayingMetaRevision)nowPlayingMetaAnimations=[];});
     };
-    if(!nodes.length){commit();return;}
+    if(!nodes.length||hidden){commit();return;}
     const outgoing=nodes.map(node=>node.animate([{opacity:1},{opacity:0}],{duration:85,easing:"ease-out",fill:"both"}));
     nowPlayingMetaAnimations=outgoing;
-    Promise.all(outgoing.map(animation=>animation.finished.catch(()=>null))).then(()=>{outgoing.forEach(animation=>{try{animation.cancel();}catch(error){}});commit();});
+    let settled=false;
+    const finishOutgoing=()=>{if(settled)return;settled=true;outgoing.forEach(animation=>{try{animation.cancel();}catch(error){}});commit();};
+    setTimeout(finishOutgoing,105);
+    Promise.all(outgoing.map(animation=>animation.finished.catch(()=>null))).then(finishOutgoing);
   }
   window.addEventListener("resize",()=>{clearTimeout(titleResizeTimer);titleResizeTimer=setTimeout(refreshNowTitleMarquee,110);},{passive:true});
   document.fonts?.ready?.then(()=>requestAnimationFrame(refreshNowTitleMarquee));

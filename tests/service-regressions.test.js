@@ -527,6 +527,118 @@ function testHistoryCompareLabelFollowsSelectedRange() {
   }
 }
 
+async function testStudyModeIsolationAndInterDefault() {
+  const indexHtml = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+  assert.match(indexHtml, /<option value="Inter, 'Segoe UI', Arial, sans-serif" selected>Inter<\/option>/, "Inter should be selected by default in fontSelect");
+  assert.match(indexHtml, /id="studyModeBtn"[\s\S]*data-tab="recommend"|data-tab="recommend"[\s\S]*id="studyModeBtn"/, "index.html must include Study Mode toggle button in Play panel");
+  assert.match(indexHtml, /data-history-mode="study"/, "index.html must include Study Mode segment in Listening History");
+  assert.match(indexHtml, /id="launchModeSeg"[\s\S]*data-launch-mode="normal" class="active"[\s\S]*data-launch-mode="study"/, "Settings launch mode must default to normal, never study");
+
+  // Verify settings default font selection prefers Inter and launchMode defaults to normal
+  const settingsSrc = source("src/ui/settings-view.js");
+  assert.match(settingsSrc, /primaryStackFamily\(option\.value\)==="Inter"/, "Default font helper must select Inter");
+  assert.match(settingsSrc, /launchMode=p\.launchMode==="study"\?"study":"normal"/, "Launch mode must default to normal unless explicitly saved as study");
+
+  // 1. file-adapter study folder contract
+  let studyFactory = null;
+  const adapterSandbox = {
+    location: { origin: "app://glassplayer" },
+    globalThis: { glassAPI: { study: { choose: async () => "D:\\StudyAudio", scan: async () => ({ path: "D:\\StudyAudio", name: "StudyAudio", files: [{ rel: "Session 01.opus", name: "Session 01.opus", size: 1200, lastModified: 100 }] }) } } },
+    GPModules: { register: (_name, fn) => { studyFactory = fn; } },
+    AbortError: Error
+  };
+  vm.runInNewContext(source("src/adapters/browser/file-adapter.js"), adapterSandbox);
+  const adapter = studyFactory({ storage: {} });
+  assert.equal(adapter.hasNativeStudyFolder(), true);
+  const studyFiles = await adapter.restoreRememberedStudyFolder();
+  assert.equal(studyFiles.length, 1);
+  assert.equal(studyFiles[0].gpUrl, "app://glassplayer/study/Session%2001.opus");
+
+  // 2. Fast Study track builder (~80 hours = 1,600 tracks without blocking)
+  const libSrc = source("src/services/library-runtime.js");
+  const startBuild = libSrc.indexOf("  async function buildStudyTracksFromFiles(");
+  const endBuild = libSrc.indexOf("  async function hydrateStartupLibrary(");
+  const libSandbox = {
+    idCounter: 0,
+    tr: (zh) => zh,
+    parseName: (name) => ({ artist: "Study", title: name.replace(/\.[^/.]+$/, "") }),
+    yieldToInputPriority: async () => {}
+  };
+  vm.runInNewContext(libSrc.slice(startBuild, endBuild), libSandbox);
+  const mockLargeFolder = Array.from({ length: 1600 }, (_, i) => ({
+    name: `LoFi Focus Track ${i + 1}.mp3`,
+    webkitRelativePath: `StudyFolder/LoFi Focus Track ${i + 1}.mp3`,
+    gpUrl: `app://glassplayer/study/LoFi%20Focus%20Track%20${i + 1}.mp3`
+  }));
+  const builtStudyTracks = await libSandbox.buildStudyTracksFromFiles(mockLargeFolder);
+  assert.equal(builtStudyTracks.length, 1600);
+  assert.equal(builtStudyTracks[0].isStudyTrack, true);
+  assert.equal(builtStudyTracks[0].duration, 0);
+
+  // 3. History isolation & Study duration rendering
+  const historySource = source("src/services/history-service.js");
+  const flushBlockStart = historySource.indexOf("  function flushHistory(");
+  const flushBlockEnd = historySource.indexOf("  function sumSongInRange(");
+  const studyRenderStart = historySource.indexOf("  function formatPeriodComparison(");
+  const studyRenderEnd = historySource.indexOf("  function renderListeningData(");
+  let storedHistory = null;
+  let renderedStudyHtml = "";
+  const historySandbox = {
+    playlist: [{ id: 1, title: "Pomodoro Drift", artist: "Calm" }],
+    currentIndex: 0,
+    listeningKey: "Calm||Pomodoro Drift",
+    lastTimeMark: 10,
+    studyModeActive: true,
+    uiLanguage: "en",
+    audio: { currentTime: 14 },
+    tr: (_zh, en) => en,
+    todayKey: () => "2026-12-18",
+    historyDay: (offset) => new Date(Date.UTC(2026, 11, 18 - offset)),
+    fmtDuration: (sec) => `${Math.round(sec)}s`,
+    escapeHtml: (s) => String(s),
+    calendarHistoryRange: () => ({ start: new Date("2026-12-18T00:00:00Z"), end: new Date("2026-12-19T00:00:00Z") }),
+    sumDailyRange: (daily, range) => Object.entries(daily || {}).reduce((s, [k, v]) => s + (!range || k === "2026-12-18" ? v : 0), 0),
+    dayKeyInRange: (k, r) => !r || k === "2026-12-18",
+    monotoneCurvePath: () => "M0 0 L10 0",
+    HISTORY_COMPARE_LABELS: { day: ["昨日对比", "Compared with Yesterday"] },
+    $: (sel) => sel === "#studyHistoryShell" ? { id: "studyHistoryShell" } : null,
+    setBatchedScrollHTML: (_el, html) => { renderedStudyHtml = html; },
+    loadHistoryStore: () => storedHistory || { songs: {}, daily: {} },
+    ensureSongEntry: () => { throw new Error("Study Mode must not create song history entries"); },
+    saveHistoryStore: (s) => { storedHistory = s; },
+    trackKey: (t) => `${t.artist}||${t.title}`
+  };
+  vm.runInNewContext(`${historySource.slice(flushBlockStart, flushBlockEnd)}\n${historySource.slice(studyRenderStart, studyRenderEnd)}`, historySandbox);
+  historySandbox.flushHistory(true);
+  historySandbox.incrementPlayCount();
+  assert.equal(Object.keys(storedHistory.songs || {}).length, 0, "Study Mode must never write songs history");
+  assert.equal(Object.keys(storedHistory.daily || {}).length, 0, "Study Mode must never write normal daily listening history");
+  assert.equal(storedHistory.study.totalSeconds, 4, "Study Mode must record elapsed duration in store.study");
+  assert.equal(storedHistory.study.daily["2026-12-18"], 4);
+  historySandbox.renderStudyHistory(storedHistory, "day");
+  assert.match(renderedStudyHtml, /studyStatNumber[^>]*>4s</, "Study history pane must render total study duration");
+  assert.doesNotMatch(renderedStudyHtml, /Pomodoro Drift/, "Study history pane must not list track names");
+
+  // 4. Neural runtime isolation & uniform shuffle in Study Mode
+  const neuralSrc = source("src/services/neural-runtime.js");
+  let recordedDbEvents = 0;
+  const pickStart = neuralSrc.indexOf("  function weightedPickIndex(");
+  const pickEnd = neuralSrc.indexOf("\n  function ", pickStart + 30);
+  const behaviorStart = neuralSrc.indexOf("  async function recordBehaviorEvent(");
+  const behaviorEnd = neuralSrc.indexOf("  function mapAdd(");
+  const neuralSandbox = {
+    studyModeActive: true,
+    playlist: [{ id: 1 }, { id: 2 }, { id: 3 }],
+    uniformPick: (arr) => arr[arr.length - 1],
+    GPDatabase: { addBehaviorEvent: async () => { recordedDbEvents++; } },
+    trackFeatureSnapshot: () => ({ spectrumId: "sp-1" })
+  };
+  vm.runInNewContext(`${neuralSrc.slice(behaviorStart, behaviorEnd)}\n${neuralSrc.slice(pickStart, pickEnd)}`, neuralSandbox);
+  assert.equal(await neuralSandbox.recordBehaviorEvent("complete", { id: 1 }), null);
+  assert.equal(recordedDbEvents, 0, "Study Mode must not emit Resonance Boost behavior events");
+  assert.equal(neuralSandbox.weightedPickIndex(0), 2, "Study Mode must shuffle uniformly without neural scoring");
+}
+
 (async () => {
   testCollectionConsumesSelectedTrackAndKeepsQueueMode();
   testLegacyUndatedSecondsStayInAllTimeTotals();
@@ -537,6 +649,7 @@ function testHistoryCompareLabelFollowsSelectedRange() {
   testHistoryCompareLabelFollowsSelectedRange();
   await testStartupManifestHydrationSkipsUnchangedAndImportsDiffOnly();
   testImportRunsWithoutBlockingModalAndSerifAvoidsSimSun();
+  await testStudyModeIsolationAndInterDefault();
   console.log("PASS service regression tests");
 })().catch(error => {
   console.error(error.stack || error);

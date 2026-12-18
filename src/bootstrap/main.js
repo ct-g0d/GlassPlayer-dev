@@ -108,6 +108,8 @@
           openImportProgress(null);prepared=true;
           await yieldToInputPriority();
         });
+        if(typeof studyModeActive!=="undefined"&&studyModeActive&&typeof setStudyMode==="function")await setStudyMode(false);
+        if(typeof normalLibraryLoaded!=="undefined")normalLibraryLoaded=true;
         await libraryService.importFiles(files,{prepared});
         return files.length;
       }catch(error){
@@ -124,6 +126,178 @@
       catch(error){if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));}
     },{capture:true});
   }
+  let studyFolderTask=null,studySwitchChain=Promise.resolve();
+  const refreshStudyFolderHint=()=>{
+    if(!fileAdapter.hasNativeStudyFolder())return Promise.resolve();
+    return globalThis.glassAPI.study.get().then(dir=>{
+      const hint=$("#defaultStudyFolderHint");if(!hint)return;
+      if(dir)GP.i18n.setText(hint,`开启学习模式时自动随机载入：${dir}`,`Auto-shuffles in Study Mode: ${dir}`);
+      else GP.i18n.setText(hint,"选择后，开启学习模式时会自动随机播放其中的音频。","When chosen, enabling Study Mode auto-shuffles audio from this folder.");
+    }).catch(()=>{});
+  };
+  const resetIdlePlayerDisplay=()=>{
+    currentIndex=-1;listeningKey=null;lastTimeMark=0;
+    decks.forEach(deck=>{try{deck.pause();deck.removeAttribute("src");deck.load();}catch{}});
+    isPlaying=false;wantsPlayback=false;updatePlayIcon();
+    $("#rotorCover").style.display="none";$("#rotorCover").removeAttribute("src");
+    $("#staticCover").style.display="none";$("#staticCover").removeAttribute("src");
+    $("#discIcon").style.display="flex";
+    pauseDiscRotation?.();$("#diskReader")?.classList.remove("engaged");
+    $("#curTime").textContent="0:00";$("#durTime").textContent="0:00";
+    $("#seek").value=0;$("#seek").style.setProperty("--seek-pct","0%");
+    $("#nowFormatTag")?.setAttribute("hidden","");
+    setNowPlayingTitle(tr(studyModeActive?"学习模式":"未选择歌曲",studyModeActive?"Study Mode":"No Song Selected"));
+    $("#nowArtist").textContent=tr(studyModeActive?"选择学习文件夹即可随机播放":"拖入或导入音乐开始播放",studyModeActive?"Choose a study folder to shuffle":"Drop or import music to begin");
+    updateTrackInfoCard?.(null);syncMediaSessionState?.(false);
+  };
+  const syncStudyModeUI=()=>{
+    const btn=$("#studyModeBtn");
+    if(btn){btn.classList.toggle("active",studyModeActive);btn.setAttribute("aria-pressed",String(studyModeActive));}
+    const libraryNav=$(`.nav-item[data-view="library"]`);
+    if(libraryNav){libraryNav.classList.toggle("is-disabled",studyModeActive);libraryNav.setAttribute("aria-disabled",String(studyModeActive));libraryNav.disabled=studyModeActive;}
+    if(studyModeActive&&$(".view.active")?.dataset.view==="library"){
+      const playerNav=$(`.nav-item[data-view="player"]`);
+      $$(".nav-item").forEach(item=>item.classList.toggle("active",item===playerNav));
+      switchPrimaryView("player");requestAnimationFrame(()=>updateNavGlider?.(true));
+    }
+    const recTab=$(`#panelTabs button[data-tab="recommend"]`);
+    if(recTab)recTab.classList.toggle("study-hidden",studyModeActive);
+    if(studyModeActive&&$("#panelTabs button.active")?.dataset.tab==="recommend"){
+      const queueTab=$(`#panelTabs button[data-tab="queue"]`);
+      $$("#panelTabs button").forEach(item=>item.classList.toggle("active",item===queueTab));
+      $("#queueBody").style.display="block";$("#recommendBody").style.display="none";
+    }
+    requestAnimationFrame(()=>updateGlider?.($("#panelTabs"),false));
+    if($(".view.active")?.dataset.view==="history")scheduleHistoryRender?.();
+  };
+  const captureModeSnapshot=mode=>{
+    studyModeSnapshots[mode]={
+      tracks:playlist.splice(0),currentIndex,manualQueueActive,
+      playQueue:playQueue.splice(0),playingQueuedTrack,queueResumeIndex,overrideQueue,
+      playMode,shuffleTimeline:[...shuffleTimeline],shuffleTimelineCursor,shuffleHistory:[...shuffleHistory]
+    };
+  };
+  const clearActiveModeState=()=>{
+    playlist.length=0;currentIndex=-1;listeningKey=null;lastTimeMark=0;
+    manualQueueActive=false;playQueue.length=0;playingQueuedTrack=false;queueResumeIndex=null;overrideQueue=null;
+    shuffleTimeline=[];shuffleTimelineCursor=-1;shuffleHistory=[];
+  };
+  const loadRememberedStudyLibrary=async(options={})=>{
+    if(!fileAdapter.supportsPersistedStudyFolder())return 0;
+    const files=await fileAdapter.restoreRememberedStudyFolder();
+    if(!files?.length)return 0;
+    const tracks=await buildStudyTracksFromFiles(files);
+    studyModeSnapshots.study={tracks,currentIndex:-1,manualQueueActive:false,playQueue:[],playingQueuedTrack:false,queueResumeIndex:null,overrideQueue:null,playMode:"shuffle",shuffleTimeline:[],shuffleTimelineCursor:-1,shuffleHistory:[]};
+    studyFolderLoaded=true;
+    if(studyModeActive){
+      playlist.push(...tracks);
+      renderMiniQueue({instantPosition:true,incremental:true});
+      if(options.pickTrack!==false&&playlist.length>0)loadTrack(Math.floor(Math.random()*playlist.length),false);
+    }
+    return tracks.length;
+  };
+  const chooseDefaultStudyFolder=()=>{
+    if(studyFolderTask)return studyFolderTask;
+    studyFolderTask=(async()=>{
+      const files=await fileAdapter.pickAndRememberStudyFolder();
+      const tracks=await buildStudyTracksFromFiles(files);
+      studyModeSnapshots.study={tracks,currentIndex:-1,manualQueueActive:false,playQueue:[],playingQueuedTrack:false,queueResumeIndex:null,overrideQueue:null,playMode:"shuffle",shuffleTimeline:[],shuffleTimelineCursor:-1,shuffleHistory:[]};
+      studyFolderLoaded=true;
+      refreshStudyFolderHint();
+      if(studyModeActive){
+        clearActiveModeState();
+        playlist.push(...tracks);
+        setMode("shuffle",{persist:false});
+        renderMiniQueue({instantPosition:true,incremental:true});
+        if(playlist.length>0){
+          loadTrack(Math.floor(Math.random()*playlist.length),false);
+          showToast(tr(`学习模式已载入 ${playlist.length} 个音频`,`Loaded ${playlist.length} study audio files`));
+        }else resetIdlePlayerDisplay();
+      }
+      return tracks.length;
+    })().finally(()=>{studyFolderTask=null;});
+    return studyFolderTask;
+  };
+  let savedNormalPlayMode=playMode;
+  const nativeFolder=fileAdapter.hasNativeMusicFolder();
+  const loadNormalStartupLibrary=()=>{
+    normalLibraryLoaded=true;
+    return (nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:true,pickTrack:!readSession()?.track})):null):Promise.resolve())
+      .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);});
+  };
+  const setStudyMode=(enabled,options={})=>{
+    const run=async()=>{
+      const target=Boolean(enabled);
+      if(target===studyModeActive&&!options.force)return studyModeActive;
+      if(!options.fromStartup){
+        flushHistory(true);
+        pauseAudio();
+        if(!studyModeActive)savedNormalPlayMode=playMode;
+        captureModeSnapshot(studyModeActive?"study":"normal");
+      }
+      studyModeActive=target;
+      syncStudyModeUI();
+      clearActiveModeState();
+      if(studyModeActive){
+        setMode("shuffle",{persist:false});
+        const snap=studyModeSnapshots.study;
+        if(snap?.tracks?.length){
+          playlist.push(...snap.tracks);
+          shuffleTimeline=[...(snap.shuffleTimeline||[])];
+          shuffleTimelineCursor=snap.shuffleTimelineCursor??-1;
+          shuffleHistory=[...(snap.shuffleHistory||[])];
+          const pick=snap.currentIndex>=0&&snap.currentIndex<playlist.length?snap.currentIndex:Math.floor(Math.random()*playlist.length);
+          loadTrack(pick,false);
+          renderMiniQueue({instantPosition:true,incremental:true});
+        }else{
+          const loadedCount=await loadRememberedStudyLibrary({pickTrack:true});
+          if(!loadedCount&&options.interactive){
+            try{await chooseDefaultStudyFolder();}
+            catch(error){if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));}
+          }
+          if(!playlist.length){
+            resetIdlePlayerDisplay();
+            renderMiniQueue({instantPosition:true});
+          }
+        }
+        if(!options.fromStartup)showToast(tr("已进入学习模式","Study Mode enabled"));
+      }else{
+        const snap=studyModeSnapshots.normal;
+        setMode(snap?.playMode||savedNormalPlayMode||"sequential",{persist:false});
+        if(snap?.tracks?.length){
+          playlist.push(...snap.tracks);
+          playQueue.push(...(snap.playQueue||[]));
+          manualQueueActive=!!snap.manualQueueActive;
+          playingQueuedTrack=!!snap.playingQueuedTrack;
+          queueResumeIndex=snap.queueResumeIndex??null;
+          overrideQueue=snap.overrideQueue??null;
+          shuffleTimeline=[...(snap.shuffleTimeline||[])];
+          shuffleTimelineCursor=snap.shuffleTimelineCursor??-1;
+          shuffleHistory=[...(snap.shuffleHistory||[])];
+          const targetIdx=snap.currentIndex>=0&&snap.currentIndex<playlist.length?snap.currentIndex:(playlist.length>0?0:-1);
+          if(targetIdx>=0)loadTrack(targetIdx,false);else resetIdlePlayerDisplay();
+          render(searchInputSafe());
+          renderMiniQueue({instantPosition:true,incremental:true});
+        }else if(!normalLibraryLoaded){
+          resetIdlePlayerDisplay();
+          render(searchInputSafe());
+          renderMiniQueue({instantPosition:true});
+          await loadNormalStartupLibrary();
+          if(!normalSessionRestored)restoreSession();
+        }else{
+          resetIdlePlayerDisplay();
+          render(searchInputSafe());
+          renderMiniQueue({instantPosition:true});
+        }
+        if(!options.fromStartup)showToast(tr("已退出学习模式","Exited Study Mode"));
+      }
+      return studyModeActive;
+    };
+    const next=studySwitchChain.then(run,run);
+    studySwitchChain=next.catch(()=>{});
+    return next;
+  };
+  $("#studyModeBtn")?.addEventListener("click",()=>{setStudyMode(!studyModeActive,{interactive:true});});
   const spectrumService=GPModules.createSpectrumService({analyzer:spectrumAnalyzer,storage:adapters.storage,bus,events:contracts.events});
   const historyService=GPModules.createHistoryService({checkpoint:emitListeningCheckpoint,incrementPlayCount,render:renderHistory,getSnapshot:()=>Object.freeze(structuredClone(loadHistoryStore())),destroy:()=>{}});
   const neuralService=GPModules.createNeuralService({recordBehavior:recordBehaviorEvent,generateDailyMix,getUserModel:()=>GPDatabase.getUserModel("default")});
@@ -138,7 +312,7 @@
   });
   const engines=Object.freeze({audio:audioEngine,bionic:bionicEngine,recognition:recognitionEngine,spectrum:spectrumAnalyzer,spatial:spatialRuntime,motion:motionEngine});
   const context=GPModules.createAppContext({store,bus,actions,selectors,contracts,adapters,engines,services});
-  const publicFacade=Object.freeze({generation:8,version:"8.0.1",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder}),selectors,getState:store.getState});
+  const publicFacade=Object.freeze({generation:8,version:"8.0.1",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
   window.GP=publicFacade;
   /* Resume where you left off, paused (as CinemaX does): the song and the place in it, the manual queue, the page and the side
      panel. Saved as you go under glassPlayerSession; songs are found again by their audio identity (contentKey), as track ids
@@ -146,7 +320,7 @@
   const SESSION_KEY="glassPlayerSession";let sessionReady=false,lastSession="";
   const keyOfTrackId=id=>playlist.find(track=>track.id===id)?.contentKey||null;
   function saveSession(){
-    if(!sessionReady)return;
+    if(!sessionReady||studyModeActive)return;
     const text=JSON.stringify({track:playlist[currentIndex]?.contentKey||null,position:Math.round((Number(audio.currentTime)||0)*10)/10,
       queue:playQueue.map(keyOfTrackId).filter(Boolean),manualQueue:manualQueueActive,
       view:$(".view.active")?.dataset.view||"player",panel:$("#panelTabs .active")?.dataset.tab||"queue"});
@@ -154,7 +328,13 @@
     try{GPBrowserStorage.setLocal(SESSION_KEY,text);}catch(error){}
   }
   const readSession=()=>{try{return JSON.parse(GPBrowserStorage.getLocal(SESSION_KEY)||"null");}catch(error){return null;}};
-  function restoreSession(){
+  function restoreSession(options={}){
+    if(options.studyBoot){
+      sessionReady=true;lastSession="";
+      if(playlist.length===0)resetIdlePlayerDisplay();
+      return;
+    }
+    normalSessionRestored=true;
     const saved=readSession();
     if(saved){
       const indexOf=key=>key?playlist.findIndex(track=>track.contentKey===key):-1;
@@ -185,12 +365,14 @@
   addEventListener("pagehide",saveSession);document.addEventListener("visibilitychange",()=>{if(document.hidden)saveSession();});
   /* Electron: the remembered music folder hydrates unchanged songs straight from the saved manifest & cache with zero
      audio reads, and shows the full manual-style import dialog only for new, modified, or uncached files. */
-  const nativeFolder=fileAdapter.hasNativeMusicFolder();
-  const startupLibrary=(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:true,pickTrack:!readSession()?.track})):null):Promise.resolve())
-    .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);})
-    .finally(restoreSession);
+  const startupLibrary=(typeof launchMode!=="undefined"&&launchMode==="study")
+    ?setStudyMode(true,{fromStartup:true,force:true}).catch(error=>{console.warn("[GP] Study folder load failed",error);}).finally(()=>restoreSession({studyBoot:true}))
+    :(nativeFolder?fileAdapter.restoreRememberedAudioFolder().then(files=>files.length?(typeof hydrateStartupLibrary==="function"?hydrateStartupLibrary(files,{pickTrack:!readSession()?.track}):addFiles(files,{quiet:true,pickTrack:!readSession()?.track})):null):Promise.resolve())
+      .catch(error=>{finishImportProgress(null,error);console.warn("[GP] Music folder load failed",error);})
+      .finally(()=>{if(typeof normalLibraryLoaded!=="undefined")normalLibraryLoaded=true;restoreSession();});
   if(nativeFolder)globalThis.glassAPI.music.get().then(dir=>{const hint=$("#defaultFolderHint");if(dir)GP.i18n.setText(hint,`打开 Glass Player 时自动载入：${dir}`,`Loads when Glass Player opens: ${dir}`);
     else GP.i18n.setText(hint,"选择后，每次打开 Glass Player 都会自动载入，并回到上次的位置。","Once chosen, it loads every time Glass Player opens, right where you left off.");}).catch(()=>{});
+  refreshStudyFolderHint();
   showDataRestored();
   GPDataVault.start({beforeReload:()=>{historyStoreCache=null;historyStoreDirty=false;},onStatus:renderDataVaultStatus,onProgress:({percent,...detail})=>{if(rescanModalMode!=="dataRunning")openDataProgress(tr("正在载入你的数据","Loading Your Data"),tr("正在准备…","Getting ready…"));paintDataProgress(percent,detail);}});
 })();

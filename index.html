@@ -191,9 +191,15 @@
       </div>
 
       <div class="side-panel glass">
-        <div class="panel-tabs" id="panelTabs">
-          <button data-tab="queue" class="active">播放队列</button>
-          <button data-tab="recommend">每日推荐</button>
+        <div class="panel-header-row">
+          <div class="panel-tabs" id="panelTabs">
+            <button data-tab="queue" class="active">播放队列</button>
+            <button data-tab="recommend">每日推荐</button>
+          </div>
+          <button class="study-mode-toggle ripple-target" id="studyModeBtn" type="button" aria-pressed="false" title="学习模式">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 014.5 3H11v18H4.5A2.5 2.5 0 012 18.5z"/><path d="M22 5.5A2.5 2.5 0 0019.5 3H13v18h6.5a2.5 2.5 0 002.5-2.5z"/></svg>
+            <span id="studyModeBtnLabel">学习模式</span>
+          </button>
         </div>
         <div class="panel-body" id="queueBody">
           <div class="queue-toolbar">
@@ -292,6 +298,7 @@
         <button data-history-mode="time" class="active">听歌时间</button>
         <button data-history-mode="favorites">最近最爱</button>
         <button data-history-mode="data">听歌数据</button>
+        <button data-history-mode="study">学习模式</button>
       </div>
       <div class="segmented history-range-seg" id="rangeSeg">
         <button data-r="day" class="active">今天</button>
@@ -333,6 +340,7 @@
     </div>
     <div class="history-pane" id="historyFavoritesPane"><div class="favorites-grid" id="favoritesGrid"></div></div>
     <div class="history-pane" id="historyDataPane"><div class="data-dashboard" id="dataDashboard"></div></div>
+    <div class="history-pane" id="historyStudyPane"><div class="study-history-shell" id="studyHistoryShell"></div></div>
    </div>
   </section>
 
@@ -459,7 +467,7 @@
         <select class="font-select" id="fontSelect" aria-hidden="true" tabindex="-1">
           <optgroup label="精选字体">
             <option data-font-profile="apple" value="'SF Pro Display', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Apple 系统字体</option>
-            <option value="Inter, 'Segoe UI', Arial, sans-serif">Inter</option>
+            <option value="Inter, 'Segoe UI', Arial, sans-serif" selected>Inter</option>
             <option value="MiSans, Arial, sans-serif">Mi Sans</option>
             <option value="'Cascadia Code', Consolas, monospace">Cascadia Code</option>
             <option value="'Trebuchet MS', Arial, sans-serif">Trebuchet MS</option>
@@ -597,6 +605,8 @@
             <div class="settings-section-title">音乐库</div>
             <div class="setting-row settings-rescan-row"><div class="metadata-rescan-copy"><strong>音乐库数据</strong><span>重新读取当前导入歌曲的 Genre、文件名信息、时长与封面；保留 Spectrum ID、MFCC、Energy、BPM 和收听历史。</span></div><button class="metadata-rescan-btn ripple-target" id="rescanLibraryBtn" type="button"><svg class="scan-cycle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.15 10.2A7.5 7.5 0 004.85 10.2"/><path d="M19.15 7.4v2.8h-2.8"/><path d="M4.85 13.8A7.5 7.5 0 0019.15 13.8"/><path d="M4.85 16.6v-2.8h2.8"/></svg><span>重新扫描歌曲库</span></button></div>
             <div class="setting-row default-folder-row"><div class="setting-copy"><div class="setting-label">默认音乐文件夹</div><div class="setting-hint" id="defaultFolderHint">选择后仅在本次导入；打开 HTML 时不会自动导入。</div></div><button class="metadata-rescan-btn ripple-target" id="defaultFolderBtn" type="button">选择文件夹</button></div>
+            <div class="setting-row default-folder-row"><div class="setting-copy"><div class="setting-label">默认学习文件夹</div><div class="setting-hint" id="defaultStudyFolderHint">选择后，开启学习模式时会自动随机播放其中的音频。</div></div><button class="metadata-rescan-btn ripple-target" id="defaultStudyFolderBtn" type="button">选择文件夹</button></div>
+            <div class="setting-row default-folder-row"><div class="setting-copy"><div class="setting-label">启动模式</div></div><div class="segmented launch-mode-seg" id="launchModeSeg" data-gp-glider><button type="button" data-launch-mode="normal" class="active">常规音乐</button><button type="button" data-launch-mode="study">学习模式</button></div></div>
           </section>
           <section class="settings-pane" data-settings-pane="data">
             <div class="settings-section-title">数据</div>
