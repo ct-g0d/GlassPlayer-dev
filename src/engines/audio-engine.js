@@ -22,6 +22,12 @@
   let playbackIntentToken = 0;
   let pendingPlayToken = 0;
   let playMode = "sequential";      // sequential | shuffle | repeatOne
+  let studyModeActive = false;
+  let launchMode = "normal";        // normal | study (defaults to normal)
+  let studyFolderLoaded = false;
+  let normalLibraryLoaded = false;
+  let normalSessionRestored = false;
+  const studyModeSnapshots = { normal: null, study: null };
   let shuffleHistory = []; // compatibility mirror; navigation uses the bounded timeline below
   let shuffleTimeline = [];
   let shuffleTimelineCursor = -1;

@@ -65,22 +65,58 @@
     if(event.key==="Escape")closeRescanModal();
   });
 
-  const defaultFolderButton=$("#defaultFolderBtn"),defaultFolderHint=$("#defaultFolderHint");
-  defaultFolderButton?.addEventListener("click",async()=>{
-    const chooseDefaultFolder=window.GP?.commands?.chooseDefaultMusicFolder;
-    if(typeof chooseDefaultFolder!=="function"){
-      GP.i18n.setText(defaultFolderHint,"当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。","This browser cannot remember folders automatically; use Add Folder each time.");
-      return;
-    }
-    defaultFolderButton.disabled=true;
-    try{
-      const count=Number(await chooseDefaultFolder())||0;
-      if(count)GP.i18n.setText(defaultFolderHint,`默认文件夹已选择；本次找到 ${count} 个音频文件。`,`Default folder selected; found ${count} audio files this time.`);
-      else GP.i18n.setText(defaultFolderHint,"默认文件夹中没有找到音频文件。","No audio files were found in the default folder.");
-      showToast(count?tr("已保存默认文件夹；本次已完成导入。","Default folder saved; its music was imported this time."):tr("默认文件夹中没有找到音频文件。","No audio files were found in the default folder."));
-    }catch(error){
-      if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));
-    }finally{defaultFolderButton.disabled=false;}
+  function wireFolderSetting(buttonSelector,hintSelector,getCommand,copy){
+    const button=$(buttonSelector),hint=$(hintSelector);
+    button?.addEventListener("click",async()=>{
+      const chooseFolder=getCommand();
+      if(typeof chooseFolder!=="function"){
+        GP.i18n.setText(hint,copy.unsupportedZh,copy.unsupportedEn);
+        return;
+      }
+      button.disabled=true;
+      try{
+        const count=Number(await chooseFolder())||0;
+        if(count)GP.i18n.setText(hint,copy.foundZh(count),copy.foundEn(count));
+        else GP.i18n.setText(hint,copy.emptyZh,copy.emptyEn);
+        showToast(count?tr(copy.toastOkZh,copy.toastOkEn):tr(copy.toastEmptyZh,copy.toastEmptyEn));
+      }catch(error){
+        if(error?.name!=="AbortError")showToast(tr("导入未完成：请重试","Import incomplete: please try again"));
+      }finally{button.disabled=false;}
+    });
+  }
+  wireFolderSetting("#defaultFolderBtn","#defaultFolderHint",()=>window.GP?.commands?.chooseDefaultMusicFolder,{
+    unsupportedZh:"当前浏览器不支持自动记住文件夹；请每次使用添加文件夹。",
+    unsupportedEn:"This browser cannot remember folders automatically; use Add Folder each time.",
+    foundZh:count=>`默认文件夹已选择；本次找到 ${count} 个音频文件。`,
+    foundEn:count=>`Default folder selected; found ${count} audio files this time.`,
+    emptyZh:"默认文件夹中没有找到音频文件。",
+    emptyEn:"No audio files were found in the default folder.",
+    toastOkZh:"已保存默认文件夹；本次已完成导入。",
+    toastOkEn:"Default folder saved; its music was imported this time.",
+    toastEmptyZh:"默认文件夹中没有找到音频文件。",
+    toastEmptyEn:"No audio files were found in the default folder."
+  });
+  wireFolderSetting("#defaultStudyFolderBtn","#defaultStudyFolderHint",()=>window.GP?.commands?.chooseDefaultStudyFolder,{
+    unsupportedZh:"当前浏览器不支持自动记住学习文件夹。",
+    unsupportedEn:"This browser cannot remember a study folder automatically.",
+    foundZh:count=>`学习文件夹已选择；找到 ${count} 个音频文件。`,
+    foundEn:count=>`Study folder selected; found ${count} audio files.`,
+    emptyZh:"学习文件夹中没有找到音频文件。",
+    emptyEn:"No audio files were found in the study folder.",
+    toastOkZh:"已保存学习文件夹。",
+    toastOkEn:"Study folder saved.",
+    toastEmptyZh:"学习文件夹中没有找到音频文件。",
+    toastEmptyEn:"No audio files were found in the study folder."
+  });
+  function syncLaunchModeUI(animate=false){
+    const group=$("#launchModeSeg");if(!group)return;
+    $$("#launchModeSeg button").forEach(button=>button.classList.toggle("active",button.dataset.launchMode===launchMode));
+    if(typeof updateGlider==="function")requestAnimationFrame(()=>updateGlider(group,animate));
+  }
+  $("#launchModeSeg")?.addEventListener("click",e=>{
+    const button=e.target.closest("button[data-launch-mode]");if(!button)return;
+    launchMode=button.dataset.launchMode==="study"?"study":"normal";
+    syncLaunchModeUI(true);savePrefs();
   });
 
   $("#languageSeg").addEventListener("click",e=>{const button=e.target.closest("button");if(!button)return;GP.i18n.setLanguage(button.dataset.lang);syncSortUI();renderRecommendList();$("#modeLabel").textContent=tr(modeLabels[playMode][0],modeLabels[playMode][1]);savePrefs();nexusTheme?.setLang?.(button.dataset.lang);requestAnimationFrame(()=>{GLIDER_SELECTORS.filter(selector=>selector!=="#languageSeg").forEach(selector=>updateGlider($(selector),false));updateGlider($("#languageSeg"),true);updateNavGlider(false);});});
@@ -385,6 +421,11 @@
     document.documentElement.style.setProperty("--font-scale","1");
     $("#fontWeightSlider").value=450;
     applyFontWeight(450);
+    selectDefaultFontOption();
+    applyFontFamily();
+    syncFontPicker();
+    launchMode="normal";
+    syncLaunchModeUI(true);
     savePrefs();
     showToast(tr("已恢复默认设置","Settings restored to defaults"));
   });
@@ -642,10 +683,18 @@
         volume: currentVolume(), playMode, playbackRate,
         crossfadeEnabled, crossfadeSeconds, adaptiveColorOn, spatialEnabled, spatialMode, spatialLastMode, loudnessNormalizationEnabled,
         fluidMotionEnabled, continuousPlayEnabled, keyboardControlsEnabled,
+        launchMode,
         eqPresetKey, eqGains, customEQGains
       }));
     }catch(e){}
     if(typeof scheduleTraditionalPiPRefresh==="function")scheduleTraditionalPiPRefresh(true);
+  }
+  function selectDefaultFontOption(){
+    const select=$("#fontSelect");if(!select)return;
+    const options=Array.from(select.options);
+    const interOption=options.find(option=>primaryStackFamily(option.value)==="Inter");
+    if(interOption)select.value=interOption.value;
+    else select.selectedIndex=0;
   }
   function loadPrefs(){
     let p; try{ p = JSON.parse(GPBrowserStorage.getLocal("glassPlayerPrefs")); }catch(e){}
@@ -658,7 +707,7 @@
     $$("#bgSeg button").forEach(b => b.classList.toggle("active", b.dataset.v===bgMode));
     const fontOptions=Array.from($("#fontSelect").options);
     if(p.font&&fontOptions.some(option=>option.value===p.font))$("#fontSelect").value=p.font;
-    else $("#fontSelect").selectedIndex=0;
+    else selectDefaultFontOption();
     applyFontFamily();
     $("#fontSizeSlider").value = p.fontScale || 1;
     document.documentElement.style.setProperty("--font-scale", $("#fontSizeSlider").value);
@@ -700,5 +749,7 @@
     setEQPresetLabel(eqPresetKey);
     setMode(["sequential","shuffle","repeatOne"].includes(p.playMode)?p.playMode:"sequential");
     setAccent(p.accentKey || "navy");
+    launchMode=p.launchMode==="study"?"study":"normal";
+    syncLaunchModeUI(false);
     applyTheme(); updateVolIcon();
   }

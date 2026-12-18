@@ -54,6 +54,7 @@
   Object.assign(UI_EN,{"无损":"Lossless","播放全部":"Play All","新建歌单":"New Playlist","新建歌单…":"New Playlist…","新建歌单名称":"New playlist name","重命名":"Rename","删除歌单":"Delete playlist","未命名歌单":"Untitled Playlist","歌单：全部歌曲":"Playlists: All Songs","还没有自建歌单，先去歌单里新建一个吧":"No custom playlists yet — create one from Playlists","下载报告":"Download Report","高刷新率流动视觉":"Fluid 120Hz Motion","平滑连续播放":"Seamless Continuous Playback","按键播控":"Keyboard Controls","重置界面偏好":"Reset Interface Preferences","恢复默认":"Restore Defaults","已恢复默认设置":"Settings restored to defaults"});
   Object.assign(UI_EN,{"启用 120Hz 流畅动效与光斑流动":"Smooth 120Hz motion and flowing glow","基于硬件刷新率自适应调度，在支持高刷的显示设备上呈现丝滑的玻璃界面交互。":"Follows your display's refresh rate, so the glass interface moves smoothly on high-refresh screens."});
   Object.assign(UI_EN,{"单曲播放结束时自动衔接下一首":"Move straight into the next song when one ends","保持队列连续过渡，并在切歌时保留自然的无缝播放体验。":"Keeps the queue flowing, with natural, gapless changes between songs.","启用键盘快捷键 (Space 暂停/播放, 方向键控制)":"Enable keyboard shortcuts (Space to play/pause, arrow keys to control)","支持使用空格键快速暂停/恢复播放，左右方向键快进快退，上下方向键微调音量。":"Space pauses and resumes, Left and Right skip back and forward, Up and Down adjust the volume.","将主题色、字体排版、背景效果与交叉淡入淡出恢复为出厂默认设置；不会删除听歌历史和导入歌曲。":"Restores the accent color, typography, background effect and crossfade to their defaults. Listening history and imported songs are kept.","播放速度快捷选项":"Playback speed presets","键盘快捷键":"Keyboard shortcuts","ZHAN G1 / Bang & Olufsen：温和扩展低频与高频，保持人声自然和宽阔声像":"ZHAN G1 / Bang & Olufsen: gently extends bass and treble while keeping vocals natural and the stage wide"});
+  Object.assign(UI_EN,{"学习模式":"Study Mode","默认学习文件夹":"Default Study Folder","启动模式":"Launch Mode","常规音乐":"Normal Music","选择后，开启学习模式时会自动随机播放其中的音频。":"When chosen, enabling Study Mode auto-shuffles audio from this folder.","选择学习文件夹":"Choose Study Folder","尚未设置学习文件夹":"No study folder selected yet","已进入学习模式":"Study Mode enabled","已退出学习模式":"Exited Study Mode","学习时长":"Study Duration","累计学习":"All-Time Study","学习天数":"Study Days","过去十天学习时间":"Study Time · Last Ten Days","当前无学习数据":"No study data for this period","暂无学习记录":"No study sessions recorded yet","选择学习文件夹即可随机播放":"Choose a study folder to shuffle"});
   // Text set from code in both languages (folder and save hints): kept on the element so a language switch can redo it
   function setText(el,zh,en){if(!el)return;el.dataset.trZh=zh;el.dataset.trEn=en;el.textContent=tr(zh,en);}
   const i18nTextOriginal=new WeakMap();
@@ -85,7 +86,11 @@
     if(typeof renderSpatialInfo==="function")renderSpatialInfo();
     if(typeof renderLoudnessInfo==="function")renderLoudnessInfo();
     if(typeof syncTraditionalPiP==="function")syncTraditionalPiP(true);
-    if(currentIndex===-1){setNowPlayingTitle(tr("未选择歌曲","No Song Selected"));$("#nowArtist").textContent=tr("拖入或导入音乐开始播放","Drop or import music to begin");}
+    if(currentIndex===-1){
+      const inStudy=typeof studyModeActive!=="undefined"&&studyModeActive;
+      setNowPlayingTitle(tr(inStudy?"学习模式":"未选择歌曲",inStudy?"Study Mode":"No Song Selected"));
+      $("#nowArtist").textContent=tr(inStudy?"选择学习文件夹即可随机播放":"拖入或导入音乐开始播放",inStudy?"Choose a study folder to shuffle":"Drop or import music to begin");
+    }
     if(typeof syncTypographyLanguage==="function")syncTypographyLanguage();
     if(typeof syncTypographyPreviewLayout==="function")syncTypographyPreviewLayout();
     if(typeof renderAboutRuntimeInfo==="function")renderAboutRuntimeInfo();

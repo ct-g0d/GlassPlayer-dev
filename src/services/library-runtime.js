@@ -798,6 +798,10 @@
     if(playMode==="shuffle"&&currentIndex>=0){shuffleTimeline=[currentIndex];shuffleTimelineCursor=0;}
   }
   async function addFiles(fileList,options={}){   // options.quiet: the start-up load of the music folder, no toast; options.pickTrack:false leaves the choice to the resumed session
+    if(typeof studyModeActive!=="undefined"&&studyModeActive&&!options.allowDuringStudy){
+      showToast(tr("请先退出学习模式再导入音乐库歌曲","Exit Study Mode before importing into Music Library"));
+      return;
+    }
     const all = Array.from(fileList);
     const audioFiles = all.filter(f => f.type.startsWith("audio/") || /\.(mp3|wav|m4a|flac|ogg|aac|wma)$/i.test(f.name));
     if(audioFiles.length === 0){if(options.prepared)finishImportProgress({files:0});return;}
@@ -886,6 +890,7 @@
   }
 
   function saveMusicManifestFromPlaylist(){
+    if(typeof studyModeActive!=="undefined"&&studyModeActive)return;
     if(!globalThis.glassAPI?.music?.saveManifest)return;
     const entries={};
     for(let i=0;i<playlist.length;i++){
@@ -898,6 +903,34 @@
     Promise.resolve(globalThis.glassAPI.music.get?.()).catch(()=>"").then(folder=>{
       return globalThis.glassAPI.music.saveManifest({folder:folder||"",entries});
     }).catch(()=>{});
+  }
+
+  async function buildStudyTracksFromFiles(fileList){
+    const audioFiles=Array.from(fileList||[])
+      .filter(f=>f&&(f.type?.startsWith("audio/")||/\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i.test(f.name||"")))
+      .sort((a,b)=>(a.webkitRelativePath||a.name||"").localeCompare(b.webkitRelativePath||b.name||""));
+    const fallbackAlbum=tr("学习音频","Study Audio");
+    const tracks=[];
+    for(let i=0;i<audioFiles.length;i++){
+      const file=audioFiles[i];
+      const parsed=parseName(file.name||"Audio");
+      const rel=String(file.webkitRelativePath||"");
+      const folderPart=rel.includes("/")?rel.split("/")[0]:"";
+      tracks.push({
+        id:++idCounter,
+        title:parsed.title,
+        artist:parsed.artist,
+        album:folderPart||fallbackAlbum,
+        duration:0,
+        file,
+        url:file.gpUrl||null,
+        coverUrl:null,
+        thumbUrl:null,
+        isStudyTrack:true
+      });
+      if(i>0&&i%300===0)await yieldToInputPriority();
+    }
+    return tracks;
   }
 
   async function hydrateStartupLibrary(fileList,options={}){

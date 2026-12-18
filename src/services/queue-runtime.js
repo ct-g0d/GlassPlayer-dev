@@ -552,10 +552,11 @@
     if(manualQueueActive&&playQueue.length===0)manualQueueActive=false;
     const summaryTitle=$(".queue-summary strong");
     if(!manualQueueActive){
-      summaryTitle.textContent=tr("歌单顺序","Library Order");
-      $("#queueCount").textContent=tr(`${playlist.length} 首歌`,`${playlist.length} songs`);
+      const inStudy=typeof studyModeActive!=="undefined"&&studyModeActive;
+      summaryTitle.textContent=inStudy?tr("学习音频","Study Audio"):tr("歌单顺序","Library Order");
+      $("#queueCount").textContent=inStudy?tr(`${playlist.length} 个音频`,`${playlist.length} audio files`):tr(`${playlist.length} 首歌`,`${playlist.length} songs`);
       $("#clearQueueBtn").style.display="none";
-      const signature=`${uiLanguage}:${playlist.length}:${hashString(playlist.map(track=>`${track.id}|${track.title}|${track.artist}|${track.duration||0}`).join("\u0001"))}`;
+      const signature=`${inStudy?"study":"music"}:${uiLanguage}:${playlist.length}:${hashString(playlist.map(track=>`${track.id}|${track.title}|${track.artist}|${track.duration||0}`).join("\u0001"))}`;
       const existingRows=el.querySelectorAll(".queue-default-item");
       if(miniQueueDefaultSignature===signature&&existingRows.length===playlist.length){
         if(miniQueuePlayingIndex!==currentIndex){
@@ -566,7 +567,13 @@
         positionCurrentQueueRow(instantPosition);return;
       }
       el.innerHTML="";miniQueueDefaultSignature=signature;miniQueuePlayingIndex=currentIndex;
-      if(playlist.length===0){el.innerHTML=`<div class="empty-state" style="padding:24px 10px;"><p>${tr("歌单是空的，先去「歌单」页导入音乐吧","Your library is empty. Import music from Library.")}</p></div>`;return;}
+      if(el.dataset.defaultQueueWired!=="1"){el.dataset.defaultQueueWired="1";el.addEventListener("click",event=>{const studyBtn=event.target.closest("#inlineStudyFolderBtn");if(studyBtn){window.GP?.commands?.chooseDefaultStudyFolder?.();return;}const item=event.target.closest(".queue-default-item");if(item&&el.contains(item))playAt(+item.dataset.idx);});}
+      if(playlist.length===0){
+        el.innerHTML=inStudy
+          ?`<div class="empty-state" style="padding:24px 10px;"><p>${tr("尚未选择学习文件夹","No study folder selected yet")}</p><button class="metadata-rescan-btn ripple-target study-empty-action" id="inlineStudyFolderBtn" type="button">${tr("选择学习文件夹","Choose Study Folder")}</button></div>`
+          :`<div class="empty-state" style="padding:24px 10px;"><p>${tr("歌单是空的，先去「歌单」页导入音乐吧","Your library is empty. Import music from Library.")}</p></div>`;
+        return;
+      }
       const defaultRows=[];
       for(let idx=0;idx<playlist.length;idx++){
         const t=playlist[idx];
@@ -574,7 +581,6 @@
         const cover=thumb?`<img src="${thumb}" class="track-thumb" loading="lazy" decoding="async">`:`<div class="track-thumb"><svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg></div>`;
         defaultRows.push(`<div class="track-item queue-default-item ripple-target${idx===currentIndex?' playing':''}" data-idx="${idx}">${cover}<div class="track-info"><div class="t-title">${escapeHtml(t.title)}</div><div class="t-artist">${escapeHtml(t.artist)}</div></div><div class="track-dur">${t.duration?fmtTime(t.duration):"--:--"}</div></div>`);
       }
-      if(el.dataset.defaultQueueWired!=="1"){el.dataset.defaultQueueWired="1";el.addEventListener("click",event=>{const item=event.target.closest(".queue-default-item");if(item&&el.contains(item))playAt(+item.dataset.idx);});}
       if(options.incremental===true){
         const expectedSignature=signature;
         return (async()=>{
@@ -879,6 +885,7 @@
       const targetView=VIEW_SHORTCUTS[key];
       if(targetView){
         event.preventDefault();
+        if(targetView==="library"&&typeof studyModeActive!=="undefined"&&studyModeActive)return;
         const nav=$(`.nav-item[data-view="${targetView}"]`);
         nav?nav.click():switchPrimaryView?.(targetView);
         return;

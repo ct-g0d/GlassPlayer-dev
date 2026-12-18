@@ -238,7 +238,7 @@
       if(audio.currentTime - lastTimeMark > 4) flushHistory();
       maybeTriggerAutoCrossfade();
     });
-    d.addEventListener("loadedmetadata", () => { if(d === audio){ $("#durTime").textContent = fmtTime(audio.duration); syncMediaSessionPosition(true); } });
+    d.addEventListener("loadedmetadata", () => { if(d === audio){ const track=playlist[currentIndex]; if(track&&!track.duration&&Number.isFinite(audio.duration)&&audio.duration>0)track.duration=audio.duration; $("#durTime").textContent = fmtTime(audio.duration); syncMediaSessionPosition(true); } });
     d.addEventListener("seeked", () => { if(d === audio) syncMediaSessionPosition(true); });
     d.addEventListener("ratechange", () => { if(d === audio) syncMediaSessionPosition(true); });
     d.addEventListener("ended", () => { if(d === audio) onEnded(); });

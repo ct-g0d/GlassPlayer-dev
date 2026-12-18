@@ -429,14 +429,14 @@
     repeatOne:'<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/>'
   };
   const modeLabels = { sequential:["顺序播放","Sequential"], shuffle:["随机播放","Shuffle"], repeatOne:["单曲循环","Repeat One"] };
-  function setMode(mode){
+  function setMode(mode, options={}){
     const previous=playMode;playMode = mode; shuffleHistory = [];
     shuffleTimeline=currentIndex>=0&&mode==="shuffle"?[currentIndex]:[];shuffleTimelineCursor=shuffleTimeline.length-1;
     $("#modeIcon").innerHTML = modeIcons[mode];
     $("#modeLabel").textContent = tr(modeLabels[mode][0],modeLabels[mode][1]);
     $("#modeBtn").classList.toggle("active", mode !== "sequential");
     $("#repeatOneBadge").style.display = mode === "repeatOne" ? "grid" : "none";
-    savePrefs();
+    if(options.persist!==false)savePrefs();
     if(previous!==mode){
       recordBehaviorEvent("play_mode_change",playlist[currentIndex]||null,{previous,mode});if(previous==="shuffle"||mode==="shuffle")recordBehaviorEvent("shuffle_toggle",playlist[currentIndex]||null,{enabled:mode==="shuffle"});if(previous==="repeatOne"||mode==="repeatOne")recordBehaviorEvent("repeat_toggle",playlist[currentIndex]||null,{enabled:mode==="repeatOne"});
       if(manualQueueActive){

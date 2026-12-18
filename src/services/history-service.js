@@ -195,8 +195,16 @@
     const store = loadHistoryStore();
     const t = playlist[currentIndex];
     if(!t) return;
-    const entry = ensureSongEntry(store, listeningKey, t);
     const day = todayKey();
+    if(typeof studyModeActive!=="undefined"&&studyModeActive){
+      store.study = store.study && typeof store.study === "object" ? store.study : { totalSeconds: 0, daily: {} };
+      store.study.daily = store.study.daily || {};
+      store.study.daily[day] = (store.study.daily[day] || 0) + delta;
+      store.study.totalSeconds = (store.study.totalSeconds || 0) + delta;
+      saveHistoryStore(store, forcePersist);
+      return;
+    }
+    const entry = ensureSongEntry(store, listeningKey, t);
     entry.daily[day] = (entry.daily[day]||0) + delta;
     entry.totalSeconds = (entry.totalSeconds||0) + delta;
     store.daily[day] = (store.daily[day]||0) + delta;
@@ -206,7 +214,7 @@
     saveHistoryStore(store,forcePersist);
   }
   function incrementPlayCount(){
-    if(!listeningKey) return;
+    if(!listeningKey||(typeof studyModeActive!=="undefined"&&studyModeActive)) return;
     const store = loadHistoryStore();
     const t = playlist[currentIndex];
     if(!t) return;
@@ -337,14 +345,20 @@
     if(GP?.i18n?.setText)GP.i18n.setText(label,zh,en);
     else label.textContent=tr(zh,en);
   }
+  function formatPeriodComparison(dailyMap,range,currentRange,current,emptyText){
+    const safe=value=>typeof escapeHtml==="function"?escapeHtml(value):String(value??"");
+    if(!currentRange)return {className:"history-compare flat",html:safe(tr("持续积累中","Growing with every listen"))};
+    if(current<=0)return {className:"history-compare flat",html:safe(emptyText)};
+    const previous=sumDailyRange(dailyMap,calendarHistoryRange(range,1)),diff=current-previous;
+    if(Math.abs(diff)<1)return {className:"history-compare flat",html:safe(tr("与上一周期持平","No change from the previous period"))};
+    const up=diff>0,period=uiLanguage==="zh"?({day:"昨天",week:"上一周",month:"上一个月",year:"去年"}[range]):({day:"yesterday",week:"the previous week",month:"the previous month",year:"last year"}[range]);
+    return {className:`history-compare ${up?"up":"down"}`,html:`<span class="compare-arrow">${up?"▲":"▼"}</span>${safe(tr(`相比${period}${up?"增加":"减少"} ${fmtDuration(Math.abs(diff))}`,`${fmtDuration(Math.abs(diff))} ${up?"more":"less"} than ${period}`))}`};
+  }
   function renderHistoryComparison(store,range,currentRange,current){
     const el=$("#historyCompare");if(!el)return;
     if(!currentRange){el.textContent=tr("持续积累中","Growing with every listen");el.className="history-compare flat";return;}
-    const previous=sumDailyRange(store.daily,calendarHistoryRange(range,1)),diff=current-previous;
-    if(Math.abs(diff)<1){el.textContent=tr("与上一周期持平","No change from the previous period");el.className="history-compare flat";return;}
-    const up=diff>0,period=uiLanguage==="zh"?({day:"昨天",week:"上一周",month:"上一个月",year:"去年"}[range]):({day:"yesterday",week:"the previous week",month:"the previous month",year:"last year"}[range]);
-    el.className=`history-compare ${up?"up":"down"}`;
-    el.innerHTML=`<span class="compare-arrow">${up?"▲":"▼"}</span>${tr(`相比${period}${up?"增加":"减少"} ${fmtDuration(Math.abs(diff))}`,`${fmtDuration(Math.abs(diff))} ${up?"more":"less"} than ${period}`)}`;
+    const state=formatPeriodComparison(store.daily,range,currentRange,current,tr("当前无听歌数据","No listening data for this period"));
+    el.className=state.className;el.innerHTML=state.html;
   }
   function renderHistoryRanking(store,range){
     const candidates=Object.entries(store.songs||{}).map(([historyKey,s])=>{const track=currentTrackForHistory(historyKey,s);return {...s,historyKey,track,title:track?.title||s.title,artist:track?.artist||s.artist,rangeSeconds:sumSongRange(s,range)};}).filter(s=>s.rangeSeconds>0).sort((a,b)=>b.rangeSeconds-a.rangeSeconds),ranked=candidates.slice(0,50);
@@ -436,12 +450,33 @@
     if(!insights.length)insights.push(tr("数据仍不足以形成可信洞察；Resonance Boost 会继续在本地积累证据。","There is not enough evidence for reliable insights yet; Resonance Boost will keep learning locally."));
     return insights.slice(0,5);
   }
-  function renderListeningData(store){
-    const recent=Array.from({length:10},(_,i)=>{const offset=9-i,d=historyDay(offset);return {label:d.toLocaleDateString(uiLanguage==="zh"?"zh-CN":"en-US",{month:"numeric",day:"numeric"}),tip:d.toLocaleDateString(uiLanguage==="zh"?"zh-CN":"en-US",{month:"short",day:"numeric",weekday:"short"}),value:Number(store.daily?.[todayKey(d)])||0};}),max=Math.max(1,...recent.map(d=>d.value)),W=720,H=170,padX=30,padTop=20,padBottom=30;
+  function renderDailyCurveSVG(dailyMap){
+    const recent=Array.from({length:10},(_,i)=>{const offset=9-i,d=historyDay(offset);return {label:d.toLocaleDateString(uiLanguage==="zh"?"zh-CN":"en-US",{month:"numeric",day:"numeric"}),tip:d.toLocaleDateString(uiLanguage==="zh"?"zh-CN":"en-US",{month:"short",day:"numeric",weekday:"short"}),value:Number(dailyMap?.[todayKey(d)])||0};}),max=Math.max(1,...recent.map(d=>d.value)),W=720,H=170,padX=30,padTop=20,padBottom=30;
     const points=recent.map((d,i)=>({x:padX+i*(W-padX*2)/9,y:H-padBottom-(d.value/max)*(H-padTop-padBottom),...d}));
     const curvePath=monotoneCurvePath(points,.62);
     const areaPath=`${curvePath} L ${W-padX} ${H-padBottom} L ${padX} ${H-padBottom} Z`;
-    const svg=`<svg class="line-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="historyAreaGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>${[0,.5,1].map(n=>`<line class="chart-grid" x1="${padX}" y1="${padTop+n*(H-padTop-padBottom)}" x2="${W-padX}" y2="${padTop+n*(H-padTop-padBottom)}"/>`).join("")}<path class="chart-area" d="${areaPath}"/><path class="chart-line" d="${curvePath}"/>${points.map(p=>`<circle class="chart-dot" cx="${p.x}" cy="${p.y}" r="4.5" data-chart-tip="${escapeHtml(`${p.tip} · ${fmtDuration(p.value)}`)}"/><text class="chart-label" x="${p.x}" y="${H-8}">${escapeHtml(p.label)}</text>`).join("")}</svg>`;
+    return `<svg class="line-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="historyAreaGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>${[0,.5,1].map(n=>`<line class="chart-grid" x1="${padX}" y1="${padTop+n*(H-padTop-padBottom)}" x2="${W-padX}" y2="${padTop+n*(H-padTop-padBottom)}"/>`).join("")}<path class="chart-area" d="${areaPath}"/><path class="chart-line" d="${curvePath}"/>${points.map(p=>`<circle class="chart-dot" cx="${p.x}" cy="${p.y}" r="4.5" data-chart-tip="${escapeHtml(`${p.tip} · ${fmtDuration(p.value)}`)}"/><text class="chart-label" x="${p.x}" y="${H-8}">${escapeHtml(p.label)}</text>`).join("")}</svg>`;
+  }
+  function renderStudyHistory(store,range){
+    const shell=$("#studyHistoryShell");if(!shell)return;
+    const daily=store.study?.daily||{},dateRange=calendarHistoryRange(range),total=sumDailyRange(daily,dateRange),allTotal=sumDailyRange(daily,null);
+    const activeDays=Object.entries(daily).filter(([key,val])=>dayKeyInRange(key,dateRange)&&(Number(val)||0)>0).length;
+    const compareTitle=HISTORY_COMPARE_LABELS[range]?tr(...HISTORY_COMPARE_LABELS[range]):tr("持续积累中","All-Time");
+    const cmp=formatPeriodComparison(daily,range,dateRange,total,tr("当前无学习数据","No study data for this period"));
+    const chartSvg=renderDailyCurveSVG(daily);
+    const daysText=tr(`${activeDays} 天`,`${activeDays} ${activeDays===1?"day":"days"}`);
+    const bodyHtml=`
+      <div class="history-summary-grid study-history-summary">
+        <section class="history-stat-card glass"><span class="history-stat-label">${escapeHtml(tr("学习时长","Study Duration"))}</span><strong class="stat-number" id="studyStatNumber">${escapeHtml(fmtDuration(total))}</strong></section>
+        <section class="history-stat-card glass"><span class="history-stat-label">${escapeHtml(compareTitle)}</span><strong class="history-stat-value"><span class="${cmp.className}" id="studyHistoryCompare">${cmp.html}</span></strong></section>
+        <section class="history-stat-card glass"><span class="history-stat-label">${escapeHtml(tr("学习天数","Study Days"))}</span><strong class="history-stat-value" id="studyStatDays">${escapeHtml(daysText)}</strong></section>
+        <section class="history-stat-card glass"><span class="history-stat-label">${escapeHtml(tr("累计学习","All-Time Study"))}</span><strong class="history-stat-value" id="studyStatAllTime">${escapeHtml(fmtDuration(allTotal))}</strong></section>
+      </div>
+      <section class="data-card wide"><h3>${escapeHtml(tr("过去十天学习时间","Study Time · Last Ten Days"))}</h3>${allTotal>0||total>0?chartSvg:`<div class="study-history-empty">${escapeHtml(tr("暂无学习记录","No study sessions recorded yet"))}</div>`}</section>`;
+    setBatchedScrollHTML(shell,bodyHtml);
+  }
+  function renderListeningData(store){
+    const svg=renderDailyCurveSVG(store.daily);
     const weeks=Array.from({length:12},(_,i)=>{const age=11-i,[name,value]=artistTopForCalendarRange(store,calendarHistoryRange("week",age));return {label:age===0?tr("本周","This week"):tr(`${age}周前`,`${age}w ago`),name,value};});
     const months=Array.from({length:12},(_,i)=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-(11-i));const [name,value]=artistTopForMonth(store,d);return {label:d.toLocaleDateString(uiLanguage==="zh"?"zh-CN":"en-US",{month:"short"}),name,value};});
     const insights=buildListeningInsights(store);
@@ -453,7 +488,9 @@
   function chooseOpeningHistoryRange(store){
     if(historyOpeningRangeChosen||$(".view.active")?.dataset.view!=="history")return;
     historyOpeningRangeChosen=true;
-    const range=["day","week","month","year","all"].find(kind=>sumDailyRange(store.daily,calendarHistoryRange(kind))>0);
+    const mode=$("#historyModeSeg button.active")?.dataset.historyMode||"time";
+    const dailySource=mode==="study"?store.study?.daily:store.daily;
+    const range=["day","week","month","year","all"].find(kind=>sumDailyRange(dailySource,calendarHistoryRange(kind))>0);
     if(!range||range==="day")return;
     $$("#rangeSeg button").forEach(button=>button.classList.toggle("active",button.dataset.r===range));
     requestAnimationFrame(()=>updateGlider($("#rangeSeg"),false));
@@ -464,12 +501,12 @@
     const store=loadHistoryStore(),mode=$("#historyModeSeg button.active")?.dataset.historyMode||"time";
     chooseOpeningHistoryRange(store);
     lastVisibleHistoryRefreshAt=Date.now();
-    $$(".history-pane").forEach(p=>p.classList.toggle("active",p.id===({time:"historyTimePane",favorites:"historyFavoritesPane",data:"historyDataPane"}[mode])));
+    $$(".history-pane").forEach(p=>p.classList.toggle("active",p.id===({time:"historyTimePane",favorites:"historyFavoritesPane",data:"historyDataPane",study:"historyStudyPane"}[mode])));
     const activeRange=$("#rangeSeg button.active")?.dataset.r||"day";
     const signature=`${historyStoreRevision}|${uiLanguage}|${playlist.length}|${activeRange}`;
     if(historyRenderedSignatures.get(mode)===signature)return;
     historyRenderedSignatures.set(mode,signature);
-    if(mode==="favorites"){renderRecentFavorites(store);return;}if(mode==="data"){renderListeningData(store);return;}
+    if(mode==="favorites"){renderRecentFavorites(store);return;}if(mode==="data"){renderListeningData(store);return;}if(mode==="study"){renderStudyHistory(store,activeRange);return;}
     const range=activeRange,dateRange=calendarHistoryRange(range),total=sumDailyRange(store.daily,dateRange);
     updateHistoryCompareLabel(range);
     $("#statNumber").textContent=fmtDuration(total);
@@ -506,7 +543,7 @@
   $("#historyModeSeg").addEventListener("click",e=>{
     const btn=e.target.closest("button");if(!btn)return;
     $$("#historyModeSeg button").forEach(b=>b.classList.remove("active"));btn.classList.add("active");
-    const mode=btn.dataset.historyMode,targetId={time:"historyTimePane",favorites:"historyFavoritesPane",data:"historyDataPane"}[mode];
+    const mode=btn.dataset.historyMode,targetId={time:"historyTimePane",favorites:"historyFavoritesPane",data:"historyDataPane",study:"historyStudyPane"}[mode];
     requestAnimationFrame(()=>updateGlider($("#historyModeSeg"),true));
     const host=$("#historyModeSeg");
     transitionMotionSector(host,()=>$(".history-pane.active"),()=>{
