@@ -530,7 +530,7 @@ function testHistoryCompareLabelFollowsSelectedRange() {
 async function testStudyModeIsolationAndInterDefault() {
   const indexHtml = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
   assert.match(indexHtml, /<option value="Inter, 'Segoe UI', Arial, sans-serif" selected>Inter<\/option>/, "Inter should be selected by default in fontSelect");
-  assert.match(indexHtml, /id="studyModeBtn"[\s\S]*data-tab="recommend"|data-tab="recommend"[\s\S]*id="studyModeBtn"/, "index.html must include Study Mode toggle button in Play panel");
+  assert.match(indexHtml, /class="window-controls"[\s\S]*id="studyModeBtn"[\s\S]*<nav class="sidebar glass">/, "Study Mode toggle button must sit in #appShell top-right outside the cards");
   assert.match(indexHtml, /data-history-mode="study"/, "index.html must include Study Mode segment in Listening History");
   assert.match(indexHtml, /id="launchModeSeg"[\s\S]*data-launch-mode="normal" class="active"[\s\S]*data-launch-mode="study"/, "Settings launch mode must default to normal, never study");
 
@@ -539,9 +539,42 @@ async function testStudyModeIsolationAndInterDefault() {
   assert.match(settingsSrc, /primaryStackFamily\(option\.value\)==="Inter"/, "Default font helper must select Inter");
   assert.match(settingsSrc, /launchMode=p\.launchMode==="study"\?"study":"normal"/, "Launch mode must default to normal unless explicitly saved as study");
   const appCss = fs.readFileSync(path.join(root, "app.css"), "utf8");
+  assert.match(appCss, /\.study-mode-toggle\{\s*position:absolute;\s*top:6px;\s*right:12px;/, "Study Mode button must be positioned at top-right outside panels");
   assert.match(appCss, /\.nav-item\.is-disabled,\.panel-tabs button\.is-disabled/, "Both Library nav and Recommendations tab must grey out cleanly when disabled");
   assert.match(appCss, /\[data-theme="light"\] .*\.history-range-seg/, "History range selector must keep frosted contrast in Light mode");
   assert.match(appCss, /\.history-stat-song\{\s*color:var\(--favorite-answer-contrast/, "Most Played Song must use readable adaptive contrast variable");
+
+  // Verify Ctrl+S toggles Study Mode everywhere and Study Mode blocks library/search shortcuts while keeping transport hotkeys enabled
+  const queueSrc = source("src/services/queue-runtime.js");
+  let keyListener = null;
+  let toggledStudy = 0;
+  let switchedViews = [];
+  let enqueued = 0;
+  const searchEl = { focus() {}, select() {}, blur() {} };
+  const activeViewEl = { dataset: { view: "library" } };
+  const shortcutSection = queueSrc.slice(queueSrc.indexOf("  const VIEW_SHORTCUTS="));
+  const shortcutSandbox = {
+    studyModeActive: true,
+    rescanModalMode: "closed",
+    $: sel => sel === ".view.active" ? activeViewEl : sel === "#search" ? searchEl : null,
+    switchPrimaryView: v => switchedViews.push(v),
+    searchInputSafe: () => "song",
+    rankedLibrarySearch: () => ({ indices: [0] }),
+    collectionTrackIndices: () => [0],
+    enqueueSearchResults: () => { enqueued++; },
+    enqueueTrack: () => { enqueued++; },
+    window: { GP: { commands: { toggleStudyMode: () => { toggledStudy++; } } } },
+    document: { activeElement: null, addEventListener: (ev, fn) => { if (ev === "keydown") keyListener = fn; } }
+  };
+  vm.runInNewContext(shortcutSection, shortcutSandbox);
+  keyListener({ ctrlKey: true, key: "s", preventDefault() {} });
+  keyListener({ ctrlKey: true, key: "2", preventDefault() {} });
+  keyListener({ ctrlKey: true, key: "a", preventDefault() {} });
+  keyListener({ ctrlKey: true, key: "3", preventDefault() {} });
+  assert.equal(toggledStudy, 1, "Ctrl+S must toggle Study Mode");
+  assert.deepEqual(switchedViews, ["history"], "Ctrl+2 must stay disabled in Study Mode while Ctrl+3 remains active");
+  assert.equal(enqueued, 0, "Library search shortcuts must stay disabled in Study Mode");
+  assert.doesNotMatch(source("src/services/pip-runtime.js"), /studyModeActive/, "F9/F10/F11/Space transport shortcuts must stay unrestricted in Study Mode");
 
   // 1. file-adapter study folder contract
   let studyFactory = null;

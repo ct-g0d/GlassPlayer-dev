@@ -882,6 +882,11 @@
     if(typeof rescanModalMode!=="undefined"&&rescanModalMode!=="closed")return;
     const key=String(event.key||"").toLowerCase();
     if(!event.shiftKey){
+      if(key==="s"){
+        event.preventDefault();
+        window.GP?.commands?.toggleStudyMode?.();
+        return;
+      }
       const targetView=VIEW_SHORTCUTS[key];
       if(targetView){
         event.preventDefault();
@@ -891,16 +896,8 @@
         return;
       }
     }
+    if(typeof studyModeActive!=="undefined"&&studyModeActive)return;
     if($(".view.active")?.dataset.view!=="library")return;
-    if(key==="s"&&!event.shiftKey){
-      event.preventDefault();
-      const search=$("#search");
-      if(search){
-        if(document.activeElement===search)search.blur();
-        else{search.focus();search.select();}
-      }
-      return;
-    }
     if(key==="a"){
       const query=searchInputSafe().trim();
       if(!query)return;

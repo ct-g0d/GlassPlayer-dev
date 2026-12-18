@@ -348,11 +348,9 @@ input[type="range"]:not(.eq-slider).dragging::-webkit-slider-thumb{ margin-top:-
 
   /* side panel next to now-playing: queue / visualizer / daily-mix tabs */
   .side-panel{ min-width:0; width:100%; max-width:100%; box-sizing:border-box; padding:clamp(18px,2vw,28px) clamp(8px,1vw,16px) clamp(20px,2vw,26px); display:flex; flex-direction:column; overflow:hidden; min-height:0; contain:layout paint; }
-  .panel-header-row{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:2px 12px 12px; }
   .panel-tabs{ display:inline-flex; width:max-content; gap:3px; background:var(--button-track-bg); border-radius:var(--radius-m); padding:3px; margin:2px 12px 12px; }
-  .panel-header-row .panel-tabs{ margin:0; }
-  .study-mode-toggle{ display:inline-flex; align-items:center; gap:6px; height:36px; padding:0 12px; border-radius:var(--radius-m); border:1px solid var(--glass-border); background:var(--button-track-bg); color:var(--text-secondary); font:inherit; font-size:.82em; font-weight:650; cursor:pointer; flex-shrink:0; transition:background-color .22s ease,border-color .22s ease,color .22s ease,box-shadow .22s ease; }
-  .study-mode-toggle svg{ width:15px; height:15px; flex-shrink:0; }
+  .study-mode-toggle{ position:absolute; top:6px; right:12px; z-index:50; -webkit-app-region:no-drag; display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 11px; border-radius:var(--radius-m); border:1px solid var(--glass-border); background:var(--button-track-bg); color:var(--text-secondary); font:inherit; font-size:.78em; font-weight:650; cursor:pointer; flex-shrink:0; backdrop-filter:blur(10px) saturate(106%); -webkit-backdrop-filter:blur(10px) saturate(106%); transition:background-color .22s ease,border-color .22s ease,color .22s ease,box-shadow .22s ease; }
+  .study-mode-toggle svg{ width:14px; height:14px; flex-shrink:0; }
   .study-mode-toggle:hover{ color:var(--text-primary); border-color:rgba(var(--accent-rgb),.26); }
   .study-mode-toggle.active{ background:var(--accent); border-color:transparent; color:var(--accent-contrast); font-weight:700; box-shadow:0 4px 14px rgba(var(--accent-rgb),.28); }
   .study-empty-action{ margin-top:12px; }
@@ -813,10 +811,10 @@ input[type="range"]:not(.eq-slider).dragging::-webkit-slider-thumb{ margin-top:-
   [data-theme="light"] .import-btns .pill-btn,[data-theme="light"] .sort-btn,[data-theme="light"] .history-mode-seg,[data-theme="light"] .history-range-seg,[data-theme="light"] .export-log-btn,[data-theme="light"] .release-tag{
     background:var(--light-control-white); border-color:transparent; box-shadow:0 3px 12px rgba(31,38,54,.055);
   }
-  [data-theme="light"] .history-mode-seg,[data-theme="light"] .history-range-seg,[data-theme="light"] .release-tag{ background:rgba(255,255,255,.76); }
-  [data-theme="light"] .history-mode-seg button:not(.active),[data-theme="light"] .history-range-seg button:not(.active){ color:rgba(18,18,22,.82); }
-  [data-theme="dark"] .history-mode-seg,[data-theme="dark"] .history-range-seg,[data-theme="dark"] .release-tag{ background:rgba(28,28,34,.74); }
-  [data-theme="dark"] .history-mode-seg button:not(.active),[data-theme="dark"] .history-range-seg button:not(.active){ color:rgba(242,242,248,.82); }
+  [data-theme="light"] .history-mode-seg,[data-theme="light"] .history-range-seg,[data-theme="light"] .release-tag,[data-theme="light"] .study-mode-toggle:not(.active){ background:rgba(255,255,255,.76); }
+  [data-theme="light"] .history-mode-seg button:not(.active),[data-theme="light"] .history-range-seg button:not(.active),[data-theme="light"] .study-mode-toggle:not(.active){ color:rgba(18,18,22,.82); border-color:rgba(255,255,255,.68); box-shadow:0 2px 10px rgba(0,0,0,.08); }
+  [data-theme="dark"] .history-mode-seg,[data-theme="dark"] .history-range-seg,[data-theme="dark"] .release-tag,[data-theme="dark"] .study-mode-toggle:not(.active){ background:rgba(28,28,34,.74); }
+  [data-theme="dark"] .history-mode-seg button:not(.active),[data-theme="dark"] .history-range-seg button:not(.active),[data-theme="dark"] .study-mode-toggle:not(.active){ color:rgba(242,242,248,.82); border-color:rgba(255,255,255,.14); box-shadow:0 2px 10px rgba(0,0,0,.22); }
   [data-theme="light"] #addFilesBtn,[data-theme="light"] #addFolderBtn,[data-theme="light"] #sortBtn,
   [data-theme="light"] #playMixBtn,[data-theme="light"] .export-log-btn,[data-theme="light"] .release-tag,
   [data-theme="dark"] #addFilesBtn,[data-theme="dark"] #addFolderBtn,[data-theme="dark"] #sortBtn,
