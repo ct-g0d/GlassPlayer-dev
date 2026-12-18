@@ -538,6 +538,10 @@ async function testStudyModeIsolationAndInterDefault() {
   const settingsSrc = source("src/ui/settings-view.js");
   assert.match(settingsSrc, /primaryStackFamily\(option\.value\)==="Inter"/, "Default font helper must select Inter");
   assert.match(settingsSrc, /launchMode=p\.launchMode==="study"\?"study":"normal"/, "Launch mode must default to normal unless explicitly saved as study");
+  const appCss = fs.readFileSync(path.join(root, "app.css"), "utf8");
+  assert.match(appCss, /\.nav-item\.is-disabled,\.panel-tabs button\.is-disabled/, "Both Library nav and Recommendations tab must grey out cleanly when disabled");
+  assert.match(appCss, /\[data-theme="light"\] .*\.history-range-seg/, "History range selector must keep frosted contrast in Light mode");
+  assert.match(appCss, /\.history-stat-song\{\s*color:var\(--favorite-answer-contrast/, "Most Played Song must use readable adaptive contrast variable");
 
   // 1. file-adapter study folder contract
   let studyFactory = null;

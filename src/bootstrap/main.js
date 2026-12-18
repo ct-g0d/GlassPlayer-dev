@@ -161,7 +161,7 @@
       switchPrimaryView("player");requestAnimationFrame(()=>updateNavGlider?.(true));
     }
     const recTab=$(`#panelTabs button[data-tab="recommend"]`);
-    if(recTab)recTab.classList.toggle("study-hidden",studyModeActive);
+    if(recTab){recTab.classList.toggle("is-disabled",studyModeActive);recTab.setAttribute("aria-disabled",String(studyModeActive));recTab.disabled=studyModeActive;}
     if(studyModeActive&&$("#panelTabs button.active")?.dataset.tab==="recommend"){
       const queueTab=$(`#panelTabs button[data-tab="queue"]`);
       $$("#panelTabs button").forEach(item=>item.classList.toggle("active",item===queueTab));
