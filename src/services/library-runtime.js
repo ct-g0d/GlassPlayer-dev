@@ -1202,4 +1202,68 @@
       scheduleArtworkSweep();
     }
   }
+  const studyCoverPromises=new WeakMap();
+  let studyCoverPumpToken=0;
+  function patchStudyTrackThumb(idx,coverUrl){
+    if(idx<0||!coverUrl)return;
+    const rows=document.querySelectorAll?.(`#miniQueueList .queue-default-item[data-idx="${idx}"]`);
+    if(!rows?.length)return;
+    rows.forEach(row=>{
+      const existing=row.querySelector(".track-thumb");
+      if(!existing)return;
+      if(existing.tagName==="IMG"){if(existing.getAttribute("src")!==coverUrl)existing.src=coverUrl;return;}
+      const img=document.createElement("img");
+      img.className="track-thumb";img.loading="lazy";img.decoding="async";img.src=coverUrl;
+      existing.replaceWith(img);
+    });
+  }
+  function ensureStudyTrackCover(track){
+    if(!track||!track.isStudyTrack||!track.file)return Promise.resolve(track?.coverUrl||null);
+    if(track.coverUrl)return Promise.resolve(track.coverUrl);
+    if(track._studyCoverAttempted)return Promise.resolve(null);
+    const inflight=studyCoverPromises.get(track);
+    if(inflight)return inflight;
+    const task=(async()=>{
+      try{
+        const coverUrl=await extractEmbeddedCover(track.file);
+        if(coverUrl){
+          track.coverUrl=coverUrl;
+          const idx=playlist.indexOf(track);
+          if(idx>=0)patchStudyTrackThumb(idx,coverUrl);
+          if(playlist[currentIndex]===track){
+            if(typeof updateArtDisplay==="function")updateArtDisplay();
+            if(typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
+            if(typeof updateAmbient==="function")updateAmbient();
+            if(typeof applyAdaptiveAccent==="function")applyAdaptiveAccent();
+            if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
+          }
+        }
+        return coverUrl||null;
+      }catch(error){
+        return null;
+      }finally{
+        track._studyCoverAttempted=true;
+        studyCoverPromises.delete(track);
+      }
+    })();
+    studyCoverPromises.set(track,task);
+    return task;
+  }
+  function hydrateStudyCovers(tracks){
+    const token=++studyCoverPumpToken;
+    if(!Array.isArray(tracks)||!tracks.length)return Promise.resolve();
+    const list=tracks.slice();
+    let cursor=0;
+    const worker=async()=>{
+      while(token===studyCoverPumpToken){
+        if(typeof studyModeActive!=="undefined"&&!studyModeActive)return;
+        if(cursor>=list.length)return;
+        const track=list[cursor++];
+        if(!track||!track.isStudyTrack||track.coverUrl||track._studyCoverAttempted)continue;
+        await ensureStudyTrackCover(track);
+        await yieldToInputPriority();
+      }
+    };
+    return Promise.all([worker(),worker()]);
+  }
 

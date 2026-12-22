@@ -544,13 +544,20 @@ async function testStudyModeIsolationAndInterDefault() {
   assert.match(appCss, /\[data-theme="light"\] .*\.history-range-seg/, "History range selector must keep frosted contrast in Light mode");
   assert.match(appCss, /\.history-stat-song\{\s*color:var\(--favorite-answer-contrast/, "Most Played Song must use readable adaptive contrast variable");
 
-  // Verify Ctrl+S toggles Study Mode everywhere and Study Mode blocks library/search shortcuts while keeping transport hotkeys enabled
+  assert.match(indexHtml, /id="studyModeBtn"[^>]*aria-keyshortcuts="Control\+Shift\+S"/, "Study Mode button must advertise Control+Shift+S");
+  // Verify Ctrl+Shift+S toggles Study Mode everywhere, Ctrl+S focuses/blurs Library search in normal mode,
+  // and Study Mode blocks library/search shortcuts while keeping transport hotkeys enabled
   const queueSrc = source("src/services/queue-runtime.js");
   let keyListener = null;
   let toggledStudy = 0;
   let switchedViews = [];
   let enqueued = 0;
-  const searchEl = { focus() {}, select() {}, blur() {} };
+  let searchFocused = 0, searchSelected = 0, searchBlurred = 0;
+  const searchEl = {
+    focus() { searchFocused++; shortcutSandbox.document.activeElement = searchEl; },
+    select() { searchSelected++; },
+    blur() { searchBlurred++; shortcutSandbox.document.activeElement = null; }
+  };
   const activeViewEl = { dataset: { view: "library" } };
   const shortcutSection = queueSrc.slice(queueSrc.indexOf("  const VIEW_SHORTCUTS="));
   const shortcutSandbox = {
@@ -567,13 +574,27 @@ async function testStudyModeIsolationAndInterDefault() {
     document: { activeElement: null, addEventListener: (ev, fn) => { if (ev === "keydown") keyListener = fn; } }
   };
   vm.runInNewContext(shortcutSection, shortcutSandbox);
-  keyListener({ ctrlKey: true, key: "s", preventDefault() {} });
-  keyListener({ ctrlKey: true, key: "2", preventDefault() {} });
-  keyListener({ ctrlKey: true, key: "a", preventDefault() {} });
-  keyListener({ ctrlKey: true, key: "3", preventDefault() {} });
-  assert.equal(toggledStudy, 1, "Ctrl+S must toggle Study Mode");
+  keyListener({ ctrlKey: true, shiftKey: false, key: "s", preventDefault() {} });
+  keyListener({ ctrlKey: true, shiftKey: true, key: "S", preventDefault() {} });
+  keyListener({ ctrlKey: true, shiftKey: false, key: "2", preventDefault() {} });
+  keyListener({ ctrlKey: true, shiftKey: false, key: "a", preventDefault() {} });
+  keyListener({ ctrlKey: true, shiftKey: false, key: "3", preventDefault() {} });
+  assert.equal(toggledStudy, 1, "Ctrl+Shift+S must toggle Study Mode");
+  assert.equal(searchFocused, 0, "Ctrl+S must stay disabled in Study Mode");
   assert.deepEqual(switchedViews, ["history"], "Ctrl+2 must stay disabled in Study Mode while Ctrl+3 remains active");
   assert.equal(enqueued, 0, "Library search shortcuts must stay disabled in Study Mode");
+  shortcutSandbox.studyModeActive = false;
+  activeViewEl.dataset.view = "player";
+  keyListener({ ctrlKey: true, shiftKey: false, key: "s", preventDefault() {} });
+  assert.equal(searchFocused, 0, "Ctrl+S must not focus search outside Library view");
+  keyListener({ ctrlKey: true, shiftKey: true, key: "s", preventDefault() {} });
+  assert.equal(toggledStudy, 2, "Ctrl+Shift+S must toggle Study Mode from normal mode in any view");
+  activeViewEl.dataset.view = "library";
+  keyListener({ ctrlKey: true, shiftKey: false, key: "s", preventDefault() {} });
+  assert.equal(searchFocused, 1, "Ctrl+S must focus search bar in Library view");
+  assert.equal(searchSelected, 1, "Ctrl+S must select existing text in search bar");
+  keyListener({ ctrlKey: true, shiftKey: false, key: "s", preventDefault() {} });
+  assert.equal(searchBlurred, 1, "Ctrl+S again must blur search bar when already focused");
   assert.doesNotMatch(source("src/services/pip-runtime.js"), /studyModeActive/, "F9/F10/F11/Space transport shortcuts must stay unrestricted in Study Mode");
 
   // 1. file-adapter study folder contract
@@ -676,6 +697,119 @@ async function testStudyModeIsolationAndInterDefault() {
   assert.equal(neuralSandbox.weightedPickIndex(0), 2, "Study Mode must shuffle uniformly without neural scoring");
 }
 
+async function testPlayAudioDoesNotSkipPausedMidSongWhenQueued() {
+  const playback = source("src/services/playback-runtime.js");
+  const playSection = section(playback, "  function playAudio(){", "\n  function pauseAudio(){");
+  const loaded = [];
+  let tookQueue = 0;
+  let audioPlayCalls = 0;
+  const deck = {
+    src: "app://glassplayer/music/a.flac",
+    paused: true,
+    ended: false,
+    currentTime: 92.4,
+    play() { audioPlayCalls++; this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; }
+  };
+  const sandbox = {
+    playlist: [{ id: 1, title: "A" }, { id: 2, title: "B" }],
+    playQueue: [2],
+    currentIndex: 0,
+    playMode: "sequential",
+    manualQueueActive: true,
+    playingQueuedTrack: false,
+    pendingSelectionSource: null,
+    pendingAutoPlayOnReady: false,
+    playbackIntentToken: 0,
+    pendingPlayToken: 0,
+    wantsPlayback: false,
+    pauseCommitTimer: 0,
+    pauseEnvelopeToken: 0,
+    firstPlaybackQueueAlignment: false,
+    queueAlignOnNextPlayback: false,
+    audio: deck,
+    audioCtx: { state: "running", currentTime: 1, resume: () => Promise.resolve() },
+    masterGain: { gain: { cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} } },
+    clearNativeEndPause() {},
+    cancelAudioCtxIdleSuspend() {},
+    ensureAudioCtx() {},
+    takeNextQueuedIndex() { tookQueue++; return 1; },
+    beginQueuedPlayback() { sandbox.playingQueuedTrack = true; },
+    loadTrack(idx) { loaded.push(idx); },
+    ensureTrackMediaURL: t => t.url || "app://glassplayer/music/a.flac",
+    positionCurrentQueueRow() {},
+    resetBehaviorMediaClock() {},
+    syncMediaSessionMetadata() {},
+    setPlaybackVisualState() {},
+    syncMediaSession() {},
+    $: () => ({ value: "0.7" })
+  };
+  vm.runInNewContext(`${playSection}\nglobalThis.play=playAudio;globalThis.resetQueued=()=>{playingQueuedTrack=false;};`, sandbox, { filename: "playback-runtime.js" });
+
+  // Mid-song paused track + newly queued song must resume current track instead of skipping
+  sandbox.play();
+  await Promise.resolve();
+  assert.equal(tookQueue, 0, "playAudio must not pop the manual queue while a track is paused mid-song");
+  assert.deepEqual(loaded, [], "playAudio must not skip a paused mid-song track");
+  assert.equal(audioPlayCalls, 1, "playAudio must resume the current audio deck");
+
+  // Once the track has ended, playAudio may advance into the queued track
+  deck.ended = true;
+  deck.paused = true;
+  sandbox.play();
+  assert.equal(tookQueue, 1, "playAudio should start queued track when current track has ended");
+  assert.deepEqual(loaded, [1]);
+
+  // At 0:00 before playback has started, playAudio may start the queued track
+  sandbox.resetQueued();
+  deck.ended = false;
+  deck.currentTime = 0;
+  sandbox.play();
+  assert.equal(tookQueue, 2, "playAudio should start queued track when current track is still at 0:00");
+  assert.deepEqual(loaded, [1, 1]);
+}
+
+async function testStudyTrackCoverExtractionUpdatesUIOnce() {
+  const libSrc = source("src/services/library-runtime.js");
+  const start = libSrc.indexOf("  const studyCoverPromises=new WeakMap();");
+  assert.notEqual(start, -1, "missing study cover helpers");
+  let extracts = 0, artUpdates = 0, metaUpdates = 0, ambientUpdates = 0, accentUpdates = 0;
+  const thumbNode = { tagName: "DIV", replacedWith: null, replaceWith(node) { this.replacedWith = node; } };
+  const rowNode = { querySelector: sel => sel === ".track-thumb" ? thumbNode : null };
+  const track = { id: 10, isStudyTrack: true, file: { name: "001 - Deep Focus.m4a" }, coverUrl: null, thumbUrl: null };
+  const sandbox = {
+    WeakMap, Promise, Array,
+    playlist: [track],
+    currentIndex: 0,
+    studyModeActive: true,
+    document: {
+      pictureInPictureElement: null,
+      querySelectorAll: sel => sel === '#miniQueueList .queue-default-item[data-idx="0"]' ? [rowNode] : [],
+      createElement: tag => ({ tagName: tag.toUpperCase(), className: "", loading: "", decoding: "", src: "" })
+    },
+    extractEmbeddedCover: async () => { extracts++; return "blob:study-cover-1"; },
+    updateArtDisplay: () => { artUpdates++; },
+    syncMediaSessionMetadata: () => { metaUpdates++; },
+    updateAmbient: () => { ambientUpdates++; },
+    applyAdaptiveAccent: () => { accentUpdates++; },
+    yieldToInputPriority: async () => {}
+  };
+  vm.runInNewContext(`${libSrc.slice(start)}\nglobalThis.ensure=ensureStudyTrackCover;globalThis.hydrate=hydrateStudyCovers;`, sandbox, { filename: "study-cover.js" });
+  const first = await sandbox.ensure(track);
+  const second = await sandbox.ensure(track);
+  await sandbox.hydrate([track]);
+  assert.equal(first, "blob:study-cover-1");
+  assert.equal(second, "blob:study-cover-1");
+  assert.equal(extracts, 1, "study cover must only be extracted once per track");
+  assert.equal(track.coverUrl, "blob:study-cover-1");
+  assert.equal(track.thumbUrl, null, "study cover must not fabricate a resized 192x192 thumbUrl");
+  assert.equal(thumbNode.replacedWith?.src, "blob:study-cover-1", "queue row placeholder must swap to extracted cover img");
+  assert.equal(artUpdates, 1);
+  assert.equal(metaUpdates, 1);
+  assert.equal(ambientUpdates, 1);
+  assert.equal(accentUpdates, 1);
+}
+
 (async () => {
   testCollectionConsumesSelectedTrackAndKeepsQueueMode();
   testLegacyUndatedSecondsStayInAllTimeTotals();
@@ -687,6 +821,8 @@ async function testStudyModeIsolationAndInterDefault() {
   await testStartupManifestHydrationSkipsUnchangedAndImportsDiffOnly();
   testImportRunsWithoutBlockingModalAndSerifAvoidsSimSun();
   await testStudyModeIsolationAndInterDefault();
+  await testPlayAudioDoesNotSkipPausedMidSongWhenQueued();
+  await testStudyTrackCoverExtractionUpdatesUIOnce();
   console.log("PASS service regression tests");
 })().catch(error => {
   console.error(error.stack || error);

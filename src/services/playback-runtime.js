@@ -129,6 +129,7 @@
     currentIndex = idx;
     if(autoplay===false)queueAlignOnNextPlayback=true;
     const t = playlist[idx];
+    if(t?.isStudyTrack&&!t.coverUrl&&typeof ensureStudyTrackCover==="function")ensureStudyTrackCover(t);
     audio.src = ensureTrackMediaURL(t);
     if(audioCtx)applyDeckNormalization(activeIdx,t);
     lastTimeMark = 0;
@@ -149,6 +150,7 @@
     const fromIdx = activeIdx, toIdx = 1-activeIdx;
     const standby = decks[toIdx];
     const t = playlist[idx];
+    if(t?.isStudyTrack&&!t.coverUrl&&typeof ensureStudyTrackCover==="function")ensureStudyTrackCover(t);
     ensureTrackMediaURL(t);
     const now = audioCtx.currentTime, dur = Number.isFinite(durationOverride)?Math.max(.018,durationOverride):crossfadeSeconds;
     const gFrom = deckGains[fromIdx], gTo = deckGains[toIdx];
@@ -272,7 +274,8 @@
     if(typeof cancelAudioCtxIdleSuspend==="function")cancelAudioCtxIdleSuspend();
     ensureAudioCtx();
     if(audioCtx?.state === "suspended") audioCtx.resume().catch(()=>{});
-    if(playMode!=="repeatOne"&&manualQueueActive&&!playingQueuedTrack&&playQueue.length){
+    const hasInProgressTrack=currentIndex>=0&&!audio.ended&&Number(audio.currentTime)>0;
+    if(playMode!=="repeatOne"&&manualQueueActive&&!playingQueuedTrack&&playQueue.length&&!hasInProgressTrack){
       const queuedIdx=takeNextQueuedIndex();
       if(queuedIdx!==null){beginQueuedPlayback();pendingSelectionSource="queue";loadTrack(queuedIdx,true);return;}
     }
