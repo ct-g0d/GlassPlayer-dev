@@ -195,6 +195,7 @@
       playlist.push(...tracks);
       renderMiniQueue({instantPosition:true,incremental:true});
       if(options.pickTrack!==false&&playlist.length>0)loadTrack(Math.floor(Math.random()*playlist.length),false);
+      if(typeof hydrateStudyCovers==="function")hydrateStudyCovers(playlist);
     }
     return tracks.length;
   };
@@ -203,6 +204,8 @@
     studyFolderTask=(async()=>{
       const files=await fileAdapter.pickAndRememberStudyFolder();
       const tracks=await buildStudyTracksFromFiles(files);
+      const prevStudyTracks=studyModeSnapshots.study?.tracks||[];
+      prevStudyTracks.forEach(t=>{if(t?.coverUrl&&!tracks.includes(t))URL.revokeObjectURL(t.coverUrl);});
       studyModeSnapshots.study={tracks,currentIndex:-1,manualQueueActive:false,playQueue:[],playingQueuedTrack:false,queueResumeIndex:null,overrideQueue:null,playMode:"shuffle",shuffleTimeline:[],shuffleTimelineCursor:-1,shuffleHistory:[]};
       studyFolderLoaded=true;
       refreshStudyFolderHint();
@@ -213,6 +216,7 @@
         renderMiniQueue({instantPosition:true,incremental:true});
         if(playlist.length>0){
           loadTrack(Math.floor(Math.random()*playlist.length),false);
+          if(typeof hydrateStudyCovers==="function")hydrateStudyCovers(playlist);
           showToast(tr(`学习模式已载入 ${playlist.length} 个音频`,`Loaded ${playlist.length} study audio files`));
         }else resetIdlePlayerDisplay();
       }
@@ -251,6 +255,7 @@
           const pick=snap.currentIndex>=0&&snap.currentIndex<playlist.length?snap.currentIndex:Math.floor(Math.random()*playlist.length);
           loadTrack(pick,false);
           renderMiniQueue({instantPosition:true,incremental:true});
+          if(typeof hydrateStudyCovers==="function")hydrateStudyCovers(playlist);
         }else{
           const loadedCount=await loadRememberedStudyLibrary({pickTrack:true});
           if(!loadedCount&&options.interactive){
