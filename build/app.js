@@ -809,7 +809,7 @@ window.GPModules.register = function register(name,factory){
   GPDatabase.use(gpIndexedDB);
   const GP=window.GP={
     generation:8,
-    version:"8.0.1",
+    version:"8.1.0",
     architecture:"Peregrine Lake",
     engines:{core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,recognition:"GP Bionic ID 1.0",neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`},
     paths:{core:["audio.js","database.js","analyzer.js","recognition.js"],ui:["timeline.js"],storage:["indexeddb.js"]},
@@ -992,6 +992,7 @@ window.GPModules.register = function register(name,factory){
   
 
 
+  Object.assign(UI_EN,{"版本 8.1.0":"Ver. 8.1.0","当前版本 8.1.0 — QUIET HOURS":"Current Version 8.1.0 — QUIET HOURS","版本 8.1.0 — QUIET HOURS":"Ver. 8.1.0 — QUIET HOURS","QUIET HOURS":"QUIET HOURS","SIGNAL LOCK":"SIGNAL LOCK","KEYSTROKE":"KEYSTROKE","CLEAR GLASS":"CLEAR GLASS"});
   Object.assign(UI_EN,{"版本 8.0.1":"Ver. 8.0.1","当前版本 8.0.1 — VELVET DRIFT":"Current Version 8.0.1 — VELVET DRIFT","版本 8.0.1 — VELVET DRIFT":"Ver. 8.0.1 — VELVET DRIFT","VELVET DRIFT":"VELVET DRIFT"});
   Object.assign(UI_EN,{"版本 7.8.0":"Ver. 7.8.0","当前版本 7.8.0 — ENCORE UPDATE":"Current Version 7.8.0 — ENCORE UPDATE","版本 7.8.0 — ENCORE UPDATE":"Ver. 7.8.0 — ENCORE UPDATE","ENCORE UPDATE":"ENCORE UPDATE","FINAL PRESSING":"FINAL PRESSING"});
   Object.assign(UI_EN,{"版本 7.7.0":"Ver. 7.7.0","当前版本 7.7.0 — LOCALIZATION UPDATE":"Current Version 7.7.0 — LOCALIZATION UPDATE","版本 7.7.0 — LOCALIZATION UPDATE":"Ver. 7.7.0 — LOCALIZATION UPDATE","LOCALIZATION UPDATE":"LOCALIZATION UPDATE"});
@@ -1064,6 +1065,116 @@ window.GPModules.register = function register(name,factory){
           "届时仍保持 Core / UI / Storage 边界，以 storage/sqlite.js 替换 storage/indexeddb.js，避免重写播放器界面、Neural模型和上层业务。"
         ]}
       ]
+    },
+    {
+      version:"8.1.0", date:"2026-12-22", kind:"minor",
+      summary:"QUIET HOURS：新增独立学习模式（Study Mode）与默认 Inter 字体，优化暗色封面上的历史页对比度，修复暂停中途加队列跳歌，并将搜索与学习模式快捷键拆分为 Ctrl+S / Ctrl+Shift+S。",
+      sections:[
+        {title:"学习模式",items:[
+          "新增独立学习模式，右上角窗口栏提供常驻切换按钮（Ctrl+Shift+S），可记住专用学习文件夹并在进入时自动随机播放。",
+          "学习模式与普通音乐库及 Resonance Boost 行为模型完全隔离；期间音乐库、推荐与搜索框保留可见并置灰禁用，同时保持 F9/F10/F11 与播放控制可用。",
+          "新增学习时长统计：与听歌记录共享页面，独立记录学习时长、累计学习天数与过去十天趋势曲线，并在设置中提供默认学习文件夹与启动模式选项。",
+          "按需异步提取学习模式音频内嵌封面，驱动当前封面、氛围光晕、SMTC 与队列缩略图，不拖慢启动速度。"
+        ]},
+        {title:"排版与可读性",items:[
+          "全新启动与恢复默认设置时，界面默认字体切换为内置 Inter（已保存的自定义字体偏好保持不变）。",
+          "优化深色模糊封面下浅色主题的听歌记录时间切换与「最爱歌曲」标签对比度，确保毛玻璃控件与文字清晰易读。"
+        ]},
+        {title:"播放与快捷键",items:[
+          "修复暂停在歌曲中途时加入队列再点播放会直接跳过当前歌曲的问题；未加载、0:00 或播完时仍正常切至队列曲目。",
+          "修复窗口隐藏或最小化导致曲目切换动画（transitionNowPlayingMeta）挂起的问题。",
+          "恢复 Ctrl+S 用于聚焦/全选/失焦音乐库搜索框，将学习模式切换移至 Ctrl+Shift+S。"
+        ]}
+      ],english:{summary:"QUIET HOURS adds an isolated Study Mode with Inter as the default font, crisp History contrast over dark covers, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",sections:[
+        {title:"Study Mode",items:[
+          "Added an isolated Study Mode with a persistent top-right window toggle (Ctrl+Shift+S), dedicated remembered folder persistence, and automatic random shuffle.",
+          "Study Mode stays completely isolated from the normal Music Library and Resonance Boost models; Library, Recommendations, and Search remain visible but disabled/greyed while F9/F10/F11 and playback controls stay active.",
+          "Shared Listening History with a dedicated Study Duration segment tracking elapsed study time, days, and a 10-day trend curve, plus Default Study Folder and Launch Mode settings.",
+          "Lazily extracted embedded cover art for Study Mode tracks so active artwork, ambient visuals, SMTC, and queue thumbnails appear without slowing startup."
+        ]},
+        {title:"Typography & Contrast",items:[
+          "Made bundled Inter the default interface font on fresh start and preference reset while preserving saved user font preferences.",
+          "Frosted the History range switcher per theme and raised label contrast over dark blurred album art so controls stay legible."
+        ]},
+        {title:"Playback & Shortcuts",items:[
+          "Fixed queuing a song while paused mid-track so resuming continues the current song instead of skipping; queued tracks still start when idle, at 0:00, or after playback ends.",
+          "Prevented track-title transition animations (transitionNowPlayingMeta) from stalling when the window is hidden or minimized.",
+          "Restored Ctrl+S to focus/select/blur the Library search bar and moved the Study Mode toggle to Ctrl+Shift+S."
+        ]}
+      ]}
+    },
+    {
+      version:"8.0.4", date:"2026-12-18", kind:"patch",
+      summary:"CLEAR GLASS：移除阻塞式歌曲导入弹窗改为后台静默导入，修复中文衬线字体回退 SimSun 发虚的问题，并完善仅 Glass Player 启动模式下的托盘隐藏行为。",
+      sections:[
+        {title:"静默导入与字体",items:[
+          "移除阻塞式「更新用户模型…」导入弹窗与 Enter 关闭步骤，歌曲改为后台静默导入，手动导入仅弹出非阻塞提示。",
+          "调整衬线字体栈，优先使用 Noto Serif SC/TC/HK、Source Han Serif SC 与 STSong 等矢量中文字体，避免英文界面下 New York 衬线回退至点阵宋体发虚。"
+        ]},
+        {title:"Mac X 宿主集成",items:[
+          "在仅启动 Glass Player 模式下，点击关闭按钮改为隐藏至系统托盘（保留 Windows 11 SMTC 控制），点击托盘图标或桌面快捷方式直接回到 Glass Player 而非完整启动器。"
+        ]}
+      ],english:{summary:"CLEAR GLASS switches song imports to silent background processing, replaces pixelated SimSun CJK serif fallbacks with crisp vector fonts, and enforces tray-hide behavior in Glass-Player-only mode.",sections:[
+        {title:"Silent Imports & Fonts",items:[
+          "Removed the blocking import loading modal and Enter-to-Done prompt; songs import silently in the background with a non-blocking toast on manual imports.",
+          "Prioritized vector CJK serif fallbacks (Noto Serif SC/TC/HK, Source Han Serif SC, STSong) instead of Windows bitmap SimSun under New York serif."
+        ]},
+        {title:"Mac X Host Behavior",items:[
+          "In Glass-Player-only boot mode, closing the window hides Glass Player to the tray (keeping Windows 11 SMTC active), and tray or shortcut clicks return straight to Glass Player instead of the full launcher."
+        ]}
+      ]}
+    },
+    {
+      version:"8.0.3", date:"2026-12-16", kind:"patch",
+      summary:"KEYSTROKE：新增完整键盘快捷键与搜索结果一键入队，并修复改名歌曲的历史记录统一归并与时间范围对比标签。",
+      sections:[
+        {title:"键盘快捷键",items:[
+          "新增 Ctrl+1–4 快速切换播放、音乐库、听歌记录与设置视图。",
+          "新增 Ctrl+S 聚焦音乐库搜索框、Ctrl+A 将首条搜索结果加入队列、Ctrl+Shift+A 将全部匹配搜索结果加入队列，以及导入完成时按 Enter 关闭弹窗。"
+        ]},
+        {title:"听歌记录",items:[
+          "统一归并改名或重标歌曲的所有历史记录（基于 spectrumId、旧键、别名与唯一标题），保留历史无日期汇总且不串歌。",
+          "修复时间范围对比卡片标题固定显示「昨日对比」的问题，现随今天、本周、本月、今年与全部动态切换。"
+        ]},
+        {title:"打包元数据",items:[
+          "为 Planner.exe 写入完整的 PE 产品与版本元数据。"
+        ]}
+      ],english:{summary:"KEYSTROKE adds view, search, and quick-queue keyboard shortcuts, unifies renamed songs in Listening History, and syncs comparison labels to the selected range.",sections:[
+        {title:"Keyboard Shortcuts",items:[
+          "Added Ctrl+1–4 to switch between Player, Library, History, and Settings.",
+          "Added Ctrl+S to focus Library search, Ctrl+A to queue the first search result, Ctrl+Shift+A to queue all matching search results, and Enter to dismiss finished import dialogs."
+        ]},
+        {title:"Listening History",items:[
+          "Unified renamed or re-tagged songs across canonical spectrumId, legacy keys, aliases, and unique-title entries without losing undated totals or merging distinct versions.",
+          "Updated the comparison card header dynamically for Today, This Week, This Month, This Year, and All in both Chinese and English."
+        ]},
+        {title:"Packaging",items:[
+          "Stamped full PE product and version metadata onto Planner.exe."
+        ]}
+      ]}
+    },
+    {
+      version:"8.0.2", date:"2026-12-10", kind:"patch",
+      summary:"SIGNAL LOCK：释放硬件媒体键冲突以确保 Windows SMTC 与蓝牙 AVRCP 正常工作，完善宿主桥接、悬浮窗与启动模式选择。",
+      sections:[
+        {title:"媒体键与 SMTC",items:[
+          "释放抢占系统的硬件 Media* 全局快捷键，使 Windows 11 SMTC 与蓝牙耳机 AVRCP 播控正常响应。",
+          "新增 SMTC 守护逻辑，并持续改进快捷键、悬浮播放器（PiP）与 Nexus 宿主桥接稳定性。"
+        ]},
+        {title:"Mac X 宿主与工程规范",items:[
+          "Mac X 新增 Planner 与 Glass Player 启动选择器（Ctrl+1 / Ctrl+2）、右键隐藏到后台、D 盘数据存储链接与 Start Menu AppUserModelId 注册。",
+          "新增通用 DESIGN.md 规范并清理过期文档。"
+        ]}
+      ],english:{summary:"SIGNAL LOCK frees hardware Media* shortcuts so Windows SMTC and Bluetooth AVRCP work reliably, alongside SMTC guard, PiP, Nexus bridge, and boot-chooser upgrades.",sections:[
+        {title:"Media Keys & SMTC",items:[
+          "Released conflicting hardware Media* globalShortcuts so Windows 11 SMTC and Bluetooth AVRCP controls respond reliably.",
+          "Added SMTC guard hardening and refined hotkeys, floating player (PiP), and Nexus bridge sync."
+        ]},
+        {title:"Mac X Host & Docs",items:[
+          "Added Planner vs Glass Player boot chooser (Ctrl+1 / Ctrl+2), right-click close-to-background, D-drive storage linking, and Windows 11 AppUserModelId registration.",
+          "Added universal DESIGN.md guardrails and cleaned up legacy documentation."
+        ]}
+      ]}
     },
     {
       version:"8.0.1", date:"2026-12-06", kind:"patch",
@@ -3690,6 +3801,10 @@ window.GPModules.register = function register(name,factory){
 
   const RELEASE_EN={
     "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "8.1.0":"QUIET HOURS adds an isolated Study Mode with lazy cover art, Inter as the default font, dark-cover History contrast fixes, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",
+    "8.0.4":"CLEAR GLASS switches song imports to silent background processing, replaces SimSun CJK serif fallbacks with vector fonts, and enforces tray-hide behavior in Glass-Player-only mode.",
+    "8.0.3":"KEYSTROKE adds view, search, and quick-queue keyboard shortcuts (including Ctrl+Shift+A), unifies renamed tracks in History, and syncs comparison labels to the selected range.",
+    "8.0.2":"SIGNAL LOCK frees hardware Media* shortcuts for Windows SMTC and Bluetooth AVRCP, adds SMTC guard hardening and Nexus bridge sync, and brings the Mac X boot chooser.",
     "8.0.1":"VELVET DRIFT brings acoustic atmosphere-flow shuffle with a 30-song drift arc and zero-wait manifest hydration for instant startups.",
     "7.8.0":"ENCORE UPDATE remembers your music folder and opens right where you left off, paused.",
     "7.7.1":"FINAL PRESSING is the last intentionally maintained version of Glass Player. From here, it becomes part of my superapp, MacX.",
@@ -5142,14 +5257,14 @@ window.GPModules.register = function register(name,factory){
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
     const releaseButton=({release,i})=>`<button class="release-button ripple-target" data-release-index="${i}"><strong>${escapeHTML(release.version)}</strong></button>`;
-    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="8"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="8.0"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
+    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="8"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="8.1"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
     index.innerHTML = `<div class="release-index-label">${tr("选择版本","Select Version")}</div>${direct.map(releaseButton).join("")}${tree}`;
     if(!index.dataset.wired){index.addEventListener("click", e => {const summary=e.target.closest("summary");if(summary&&index.contains(summary)){e.preventDefault();toggleReleaseBranch(summary.parentElement);return;}const button = e.target.closest(".release-button");if(button)selectRelease(Number(button.dataset.releaseIndex),true);});index.dataset.wired="1";}
     selectRelease(1,false);
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.0.1 — VELVET DRIFT`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.0 — QUIET HOURS`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -5164,7 +5279,7 @@ window.GPModules.register = function register(name,factory){
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.0.1 VELVET DRIFT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.1.0 QUIET HOURS.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
@@ -13022,7 +13137,7 @@ window.GPModules.register = function register(name,factory){
   });
   const engines=Object.freeze({audio:audioEngine,bionic:bionicEngine,recognition:recognitionEngine,spectrum:spectrumAnalyzer,spatial:spatialRuntime,motion:motionEngine});
   const context=GPModules.createAppContext({store,bus,actions,selectors,contracts,adapters,engines,services});
-  const publicFacade=Object.freeze({generation:8,version:"8.0.1",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
+  const publicFacade=Object.freeze({generation:8,version:"8.1.0",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
   window.GP=publicFacade;
   /* Resume where you left off, paused (as CinemaX does): the song and the place in it, the manual queue, the page and the side
      panel. Saved as you go under glassPlayerSession; songs are found again by their audio identity (contentKey), as track ids
