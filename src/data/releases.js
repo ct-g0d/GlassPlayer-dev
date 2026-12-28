@@ -15,9 +15,14 @@
       ]
     },
     {
-      version:"8.1.0", date:"2026-12-22", kind:"minor",
-      summary:"QUIET HOURS：新增独立学习模式（Study Mode）与默认 Inter 字体，优化暗色封面上的历史页对比度，修复暂停中途加队列跳歌，并将搜索与学习模式快捷键拆分为 Ctrl+S / Ctrl+Shift+S。",
+      version:"8.1.0", date:"2026-12-28", kind:"minor",
+      summary:"QUIET HOURS：新增独立学习模式（Study Mode）、多设备 30 分钟增量自动同步与离线队列、默认 Inter 字体，优化暗色封面上的历史页对比度，修复暂停中途加队列跳歌，并将搜索与学习模式快捷键拆分为 Ctrl+S / Ctrl+Shift+S。",
       sections:[
+        {title:"多设备增量自动同步",items:[
+          "新增 CT Node 30 分钟定时增量自动同步：仅追加上传新增的播放时长与完播事件（基于唯一 eventKey 去重），绝不上传或覆盖整库文件。",
+          "新增持久化离线队列（Outbox）：断网或 CT Node 未启动时自动本地暂存新增听歌记录，恢复联网、下次启动或点击「立即同步」后自动补传。",
+          "听歌记录页新增「多设备听歌来源」与「最近同步记录」卡片，实时展示 Nexus Desktop、iPhone 等各设备时长占比，并支持单调合并外部同步记录而无需重启应用。"
+        ]},
         {title:"学习模式",items:[
           "新增独立学习模式，右上角窗口栏提供常驻切换按钮（Ctrl+Shift+S），可记住专用学习文件夹并在进入时自动随机播放。",
           "学习模式与普通音乐库及 Resonance Boost 行为模型完全隔离；期间音乐库、推荐与搜索框保留可见并置灰禁用，同时保持 F9/F10/F11 与播放控制可用。",
@@ -33,7 +38,12 @@
           "修复窗口隐藏或最小化导致曲目切换动画（transitionNowPlayingMeta）挂起的问题。",
           "恢复 Ctrl+S 用于聚焦/全选/失焦音乐库搜索框，将学习模式切换移至 Ctrl+Shift+S。"
         ]}
-      ],english:{summary:"QUIET HOURS adds an isolated Study Mode with Inter as the default font, crisp History contrast over dark covers, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",sections:[
+      ],english:{summary:"QUIET HOURS adds 30-minute additive multi-device sync with an offline outbox, isolated Study Mode with Inter as the default font, crisp History contrast over dark covers, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",sections:[
+        {title:"Multi-Device Additive Sync",items:[
+          "Added 30-minute automatic additive delta sync with CT Node: pushes only newly recorded listening increments via deduplicated eventKey batches instead of uploading or replacing the full database.",
+          "Added a persistent offline outbox so plays recorded while disconnected or while CT Node is offline automatically flush on reconnect, next startup, or via the Sync Now button.",
+          "Added a Listening by Device breakdown and Recent Synced Plays list inside Listening History, plus live monotonic disk-history merging without restarting Nexus."
+        ]},
         {title:"Study Mode",items:[
           "Added an isolated Study Mode with a persistent top-right window toggle (Ctrl+Shift+S), dedicated remembered folder persistence, and automatic random shuffle.",
           "Study Mode stays completely isolated from the normal Music Library and Resonance Boost models; Library, Recommendations, and Search remain visible but disabled/greyed while F9/F10/F11 and playback controls stay active.",

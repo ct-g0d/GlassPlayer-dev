@@ -119,11 +119,12 @@
   const GPDataVault=(()=>{
     const DB_NAME="glass-player-gen4",DB_VERSION=5,FORMAT="glass-player-export",HOURLY=3600000,LEAVING=600000,BATCH_ROWS=50,BATCH_BYTES=64*1048576;
     const STORES=Object.freeze({trackCache:"contentKey",trackFeatures:"contentKey",behaviorEvents:"id",userModel:"id",recommendations:"id"});
-    const HISTORY="glassPlayerHistory",PREFS="glassPlayerPrefs",SIDEBAR="glassPlayerSidebarCollapsed",REVISION="glassPlayerDiskRevision";
+    const HISTORY="glassPlayerHistory",PREFS="glassPlayerPrefs",SIDEBAR="glassPlayerSidebarCollapsed",PLAYLISTS="glassPlayerPlaylists",FAVORITES="glassPlayerFavorites",REVISION="glassPlayerDiskRevision";
+    const SYNC_THROTTLE_MS=15000;
     const EXTENSIONS=Object.freeze({"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"});
     const onDisk = location.protocol.startsWith("http") || location.protocol === "app:" || location.protocol === "nexus:" || location.protocol === "file:" || Boolean(window.macxWindow || window.electronAPI || window.__ELECTRON__ || window.glassAPI);
     const adapter=()=>GPDatabase.requireAdapter();
-    let lastFlushAt=Date.now(),flushing=null,importing=false,reporter=null,coverRefs=null,savedAt=0,state=onDisk?"ready":"unavailable",notify=()=>{};
+    let lastFlushAt=Date.now(),lastSyncCheckAt=0,syncingLocal=null,flushing=null,importing=false,reporter=null,coverRefs=null,savedAt=0,state=onDisk?"ready":"unavailable",notify=()=>{};
     const setState=value=>{state=value;notify(status());};
     const progress=(percent,phase,completed,total)=>reporter?.({percent:Math.min(100,percent),phase,completed,total});
     const nextPaint=()=>new Promise(resolve=>setTimeout(resolve));
@@ -146,9 +147,21 @@
       const response=await fetch(`/db/${path}`,{method:"PUT",headers:{"X-GP":"1",...headers},body});
       if(!response.ok)throw Object.assign(new Error(`Disk write failed: ${path}`),{status:response.status});
     }
-    // Merging two histories never lowers a count, whichever copy is behind
+    const ISO_DATE_RE=/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+    const parseIsoTimestamp=value=>{
+      if(typeof value!=="string"||!ISO_DATE_RE.test(value))return NaN;
+      return Date.parse(value);
+    };
+    // Merging two histories never lowers a count or timestamp, whichever copy is behind
     function mergeHigher(a,b){
       if(typeof a==="number"&&typeof b==="number")return Math.max(a,b);
+      if(typeof a==="string"&&typeof b==="string"){
+        const ta=parseIsoTimestamp(a),tb=parseIsoTimestamp(b);
+        if(Number.isFinite(ta)&&Number.isFinite(tb))return Math.max(ta,tb)===ta?a:b;
+        if(Number.isFinite(ta)&&!b.trim())return a;
+        if(Number.isFinite(tb)&&!a.trim())return b;
+      }
+      if(Array.isArray(a)&&Array.isArray(b))return Array.from(new Set([...a,...b]));
       if(a&&b&&typeof a==="object"&&typeof b==="object"&&!Array.isArray(a)&&!Array.isArray(b)){
         const merged={...a};
         for(const key of Object.keys(b))merged[key]=key in a?mergeHigher(a[key],b[key]):b[key];
@@ -157,12 +170,98 @@
       return b??a;
     }
     const parseLocal=key=>{try{return JSON.parse(GPBrowserStorage.getLocal(key));}catch(error){return null;}};
+    const parseJsonValue=val=>{
+      if(typeof val==="string"){try{return JSON.parse(val);}catch(error){return null;}}
+      return val&&typeof val==="object"?val:null;
+    };
+    const playlistUpdatedMs=pl=>{
+      if(!pl||typeof pl!=="object")return 0;
+      const raw=pl.updatedAt??pl.createdAt;
+      if(typeof raw==="number")return Number.isFinite(raw)?raw:0;
+      if(typeof raw==="string"){const ts=Date.parse(raw);return Number.isFinite(ts)?ts:0;}
+      return 0;
+    };
+    function mergePlaylistsById(localList,incomingList,preferIncomingOnTie){
+      const byId=new Map(),order=[];
+      const upsert=(list,preferOnTie)=>{
+        if(!Array.isArray(list))return;
+        for(const pl of list){
+          if(!pl||typeof pl!=="object")continue;
+          const id=String(pl.id??"").trim();
+          if(!id)continue;
+          if(!byId.has(id)){byId.set(id,pl);order.push(id);continue;}
+          const prevTs=playlistUpdatedMs(byId.get(id)),nextTs=playlistUpdatedMs(pl);
+          if(nextTs>prevTs||(preferOnTie&&nextTs===prevTs))byId.set(id,pl);
+        }
+      };
+      upsert(localList,false);
+      upsert(incomingList,Boolean(preferIncomingOnTie));
+      return order.map(id=>byId.get(id));
+    }
+    function mergeFavoritesUnion(localList,incomingList){
+      const out=[],seen=new Set();
+      for(const list of [localList,incomingList]){
+        if(!Array.isArray(list))continue;
+        for(const item of list){
+          const key=typeof item==="string"?item:JSON.stringify(item);
+          if(!key||seen.has(key))continue;
+          seen.add(key);
+          out.push(item);
+        }
+      }
+      return out;
+    }
     function mergeLocal(incoming,replace){
+      if(!incoming||typeof incoming!=="object")return;
       if(incoming[HISTORY]){
-        const merged=mergeHigher(parseLocal(HISTORY),JSON.parse(incoming[HISTORY]));
-        GPBrowserStorage.setLocal(HISTORY,JSON.stringify(merged));
+        try{
+          const incomingHistory=parseJsonValue(incoming[HISTORY]);
+          if(incomingHistory&&typeof incomingHistory==="object"&&!Array.isArray(incomingHistory)){
+            const merged=mergeHigher(parseLocal(HISTORY),incomingHistory);
+            GPBrowserStorage.setLocal(HISTORY,JSON.stringify(merged));
+          }
+        }catch(error){}
+      }
+      if(incoming[PLAYLISTS]!=null){
+        const incomingPlaylists=parseJsonValue(incoming[PLAYLISTS]);
+        if(Array.isArray(incomingPlaylists)){
+          const mergedPlaylists=mergePlaylistsById(parseLocal(PLAYLISTS),incomingPlaylists,replace);
+          GPBrowserStorage.setLocal(PLAYLISTS,JSON.stringify(mergedPlaylists));
+        }
+      }
+      if(incoming[FAVORITES]!=null){
+        const incomingFavorites=parseJsonValue(incoming[FAVORITES]);
+        if(Array.isArray(incomingFavorites)){
+          const mergedFavorites=mergeFavoritesUnion(parseLocal(FAVORITES),incomingFavorites);
+          GPBrowserStorage.setLocal(FAVORITES,JSON.stringify(mergedFavorites));
+        }
       }
       for(const key of [PREFS,SIDEBAR])if(incoming[key]!=null&&(replace||GPBrowserStorage.getLocal(key)==null))GPBrowserStorage.setLocal(key,incoming[key]);
+    }
+    async function syncNewerLocalFromDisk(manifest){
+      if(!manifest||Number(manifest.revision)<=knownRevision())return false;
+      const diskLocal=await readDisk("local.json");
+      if(diskLocal&&typeof diskLocal==="object")mergeLocal(diskLocal,false);
+      GPBrowserStorage.setLocal(REVISION,String(manifest.revision));
+      savedAt=manifest.savedAt||savedAt;
+      try{window.dispatchEvent(new CustomEvent("gp:disk-history-synced",{detail:{revision:manifest.revision}}));}catch(error){}
+      return true;
+    }
+    function checkDiskLocalSync(force=false){
+      if(!onDisk||importing||flushing||syncingLocal)return Promise.resolve(false);
+      const now=Date.now();
+      if(!force&&now-lastSyncCheckAt<SYNC_THROTTLE_MS)return Promise.resolve(false);
+      lastSyncCheckAt=now;
+      return syncingLocal=(async()=>{
+        try{
+          const manifest=await readDisk("manifest.json");
+          if(manifest&&Number(manifest.revision)>knownRevision()){
+            return await syncNewerLocalFromDisk(manifest);
+          }
+          return false;
+        }catch(error){return false;}
+        finally{syncingLocal=null;}
+      })();
     }
     async function revive(value){
       if(!value||typeof value!=="object")return value;
@@ -247,13 +346,17 @@
       coverRefs.set(key,ref);
       return ref;
     }
-    async function saveToDisk(){
+    async function saveToDisk(attempt=0){
       const manifest=await readDisk("manifest.json");
       const base=manifest?.revision||0;
-      if(base&&base!==knownRevision()){setState("conflict");return false;}
+      let diskLocal=null,mergedExternal=false;
+      if(base&&base>knownRevision()){
+        diskLocal=await readDisk("local.json");
+        if(diskLocal&&typeof diskLocal==="object"){mergeLocal(diskLocal,false);mergedExternal=true;}
+      }else if(base&&base!==knownRevision()){setState("conflict");return false;}
       if(!base&&await localIsEmpty())return false;
       if(!coverRefs)await loadCoverRefs();
-      const docs={"local.json":JSON.stringify({[HISTORY]:GPBrowserStorage.getLocal(HISTORY),[PREFS]:GPBrowserStorage.getLocal(PREFS),[SIDEBAR]:GPBrowserStorage.getLocal(SIDEBAR)})},counts={};
+      const docs={},counts={};
       for(const store of Object.keys(STORES)){
         const rows=(await adapter().getAll(store)).filter(row=>!row.folderHandle);
         if(store==="trackCache")for(let index=0;index<rows.length;index++){
@@ -263,6 +366,10 @@
         }
         docs[`${store}.json`]=docText(rows);counts[store]=rows.length;
       }
+      if(!diskLocal&&base)diskLocal=await readDisk("local.json").catch(()=>null);
+      const localPayload={...(diskLocal&&typeof diskLocal==="object"?diskLocal:{}),[HISTORY]:GPBrowserStorage.getLocal(HISTORY),[PREFS]:GPBrowserStorage.getLocal(PREFS),[SIDEBAR]:GPBrowserStorage.getLocal(SIDEBAR)};
+      for(const key of [PLAYLISTS,FAVORITES]){const val=GPBrowserStorage.getLocal(key);if(val!=null)localPayload[key]=val;}
+      docs["local.json"]=JSON.stringify(localPayload);
       const files={};
       let changed=!base;
       for(const [name,text] of Object.entries(docs)){
@@ -273,9 +380,24 @@
       }
       if(!changed)return false;
       const next={format:1,revision:base+1,savedAt:Date.now(),files,counts};
-      await writeDisk("manifest.json",JSON.stringify(next,null,2),{"X-GP-Base":String(base)});
+      try{
+        await writeDisk("manifest.json",JSON.stringify(next,null,2),{"X-GP-Base":String(base)});
+      }catch(error){
+        if(error&&error.status===409){
+          const latestLocal=await readDisk("local.json").catch(()=>null);
+          if(latestLocal&&typeof latestLocal==="object"){
+            mergeLocal(latestLocal,false);
+            try{window.dispatchEvent(new CustomEvent("gp:disk-history-synced",{detail:{conflict:true}}));}catch(e){}
+          }
+          if(attempt<2)return saveToDisk(attempt+1);
+        }
+        throw error;
+      }
       GPBrowserStorage.setLocal(REVISION,String(next.revision));
       savedAt=next.savedAt;
+      if(mergedExternal){
+        try{window.dispatchEvent(new CustomEvent("gp:disk-history-synced",{detail:{revision:next.revision}}));}catch(error){}
+      }
       return true;
     }
     function flush(onProgress){
@@ -302,14 +424,16 @@
             location.reload();
             return;
           }
-          // IndexedDB is the live copy. Do not reread the full disk backup or reload the player when it already has data.
-          GPBrowserStorage.setLocal(REVISION,String(manifest.revision));
+          // IndexedDB is the live copy. Still merge newer disk local.json history monotonically without reloading.
+          if(Number(manifest.revision)>knownRevision())await syncNewerLocalFromDisk(manifest);
+          else GPBrowserStorage.setLocal(REVISION,String(manifest.revision));
         }
         if(!manifest)setTimeout(flush,60000);
         notify(status());
       }catch(error){console.warn("[GP Data]",error);setState("failed");return;}
       setInterval(flush,HOURLY);
-      document.addEventListener("visibilitychange",()=>{if(document.hidden&&Date.now()-lastFlushAt>=LEAVING)flush();});
+      window.addEventListener("focus",()=>{void checkDiskLocalSync(false);});
+      document.addEventListener("visibilitychange",()=>{if(document.hidden&&Date.now()-lastFlushAt>=LEAVING)flush();else if(!document.hidden)void checkDiskLocalSync(false);});
     }
     const toBase64=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]||"");reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
     async function encode(value){
@@ -415,5 +539,5 @@
       if(!recognised)throw new Error("Not a Glass Player export");
       return total;
     }
-    return Object.freeze({start,flush,status,exportFile,importFile,takeFinished});
+    return Object.freeze({start,flush,checkDiskLocalSync,status,exportFile,importFile,takeFinished});
   })();

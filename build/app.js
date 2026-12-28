@@ -419,11 +419,12 @@ window.GPModules.register = function register(name,factory){
   const GPDataVault=(()=>{
     const DB_NAME="glass-player-gen4",DB_VERSION=5,FORMAT="glass-player-export",HOURLY=3600000,LEAVING=600000,BATCH_ROWS=50,BATCH_BYTES=64*1048576;
     const STORES=Object.freeze({trackCache:"contentKey",trackFeatures:"contentKey",behaviorEvents:"id",userModel:"id",recommendations:"id"});
-    const HISTORY="glassPlayerHistory",PREFS="glassPlayerPrefs",SIDEBAR="glassPlayerSidebarCollapsed",REVISION="glassPlayerDiskRevision";
+    const HISTORY="glassPlayerHistory",PREFS="glassPlayerPrefs",SIDEBAR="glassPlayerSidebarCollapsed",PLAYLISTS="glassPlayerPlaylists",FAVORITES="glassPlayerFavorites",REVISION="glassPlayerDiskRevision";
+    const SYNC_THROTTLE_MS=15000;
     const EXTENSIONS=Object.freeze({"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"});
     const onDisk = location.protocol.startsWith("http") || location.protocol === "app:" || location.protocol === "nexus:" || location.protocol === "file:" || Boolean(window.macxWindow || window.electronAPI || window.__ELECTRON__ || window.glassAPI);
     const adapter=()=>GPDatabase.requireAdapter();
-    let lastFlushAt=Date.now(),flushing=null,importing=false,reporter=null,coverRefs=null,savedAt=0,state=onDisk?"ready":"unavailable",notify=()=>{};
+    let lastFlushAt=Date.now(),lastSyncCheckAt=0,syncingLocal=null,flushing=null,importing=false,reporter=null,coverRefs=null,savedAt=0,state=onDisk?"ready":"unavailable",notify=()=>{};
     const setState=value=>{state=value;notify(status());};
     const progress=(percent,phase,completed,total)=>reporter?.({percent:Math.min(100,percent),phase,completed,total});
     const nextPaint=()=>new Promise(resolve=>setTimeout(resolve));
@@ -446,9 +447,21 @@ window.GPModules.register = function register(name,factory){
       const response=await fetch(`/db/${path}`,{method:"PUT",headers:{"X-GP":"1",...headers},body});
       if(!response.ok)throw Object.assign(new Error(`Disk write failed: ${path}`),{status:response.status});
     }
-    // Merging two histories never lowers a count, whichever copy is behind
+    const ISO_DATE_RE=/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+    const parseIsoTimestamp=value=>{
+      if(typeof value!=="string"||!ISO_DATE_RE.test(value))return NaN;
+      return Date.parse(value);
+    };
+    // Merging two histories never lowers a count or timestamp, whichever copy is behind
     function mergeHigher(a,b){
       if(typeof a==="number"&&typeof b==="number")return Math.max(a,b);
+      if(typeof a==="string"&&typeof b==="string"){
+        const ta=parseIsoTimestamp(a),tb=parseIsoTimestamp(b);
+        if(Number.isFinite(ta)&&Number.isFinite(tb))return Math.max(ta,tb)===ta?a:b;
+        if(Number.isFinite(ta)&&!b.trim())return a;
+        if(Number.isFinite(tb)&&!a.trim())return b;
+      }
+      if(Array.isArray(a)&&Array.isArray(b))return Array.from(new Set([...a,...b]));
       if(a&&b&&typeof a==="object"&&typeof b==="object"&&!Array.isArray(a)&&!Array.isArray(b)){
         const merged={...a};
         for(const key of Object.keys(b))merged[key]=key in a?mergeHigher(a[key],b[key]):b[key];
@@ -457,12 +470,98 @@ window.GPModules.register = function register(name,factory){
       return b??a;
     }
     const parseLocal=key=>{try{return JSON.parse(GPBrowserStorage.getLocal(key));}catch(error){return null;}};
+    const parseJsonValue=val=>{
+      if(typeof val==="string"){try{return JSON.parse(val);}catch(error){return null;}}
+      return val&&typeof val==="object"?val:null;
+    };
+    const playlistUpdatedMs=pl=>{
+      if(!pl||typeof pl!=="object")return 0;
+      const raw=pl.updatedAt??pl.createdAt;
+      if(typeof raw==="number")return Number.isFinite(raw)?raw:0;
+      if(typeof raw==="string"){const ts=Date.parse(raw);return Number.isFinite(ts)?ts:0;}
+      return 0;
+    };
+    function mergePlaylistsById(localList,incomingList,preferIncomingOnTie){
+      const byId=new Map(),order=[];
+      const upsert=(list,preferOnTie)=>{
+        if(!Array.isArray(list))return;
+        for(const pl of list){
+          if(!pl||typeof pl!=="object")continue;
+          const id=String(pl.id??"").trim();
+          if(!id)continue;
+          if(!byId.has(id)){byId.set(id,pl);order.push(id);continue;}
+          const prevTs=playlistUpdatedMs(byId.get(id)),nextTs=playlistUpdatedMs(pl);
+          if(nextTs>prevTs||(preferOnTie&&nextTs===prevTs))byId.set(id,pl);
+        }
+      };
+      upsert(localList,false);
+      upsert(incomingList,Boolean(preferIncomingOnTie));
+      return order.map(id=>byId.get(id));
+    }
+    function mergeFavoritesUnion(localList,incomingList){
+      const out=[],seen=new Set();
+      for(const list of [localList,incomingList]){
+        if(!Array.isArray(list))continue;
+        for(const item of list){
+          const key=typeof item==="string"?item:JSON.stringify(item);
+          if(!key||seen.has(key))continue;
+          seen.add(key);
+          out.push(item);
+        }
+      }
+      return out;
+    }
     function mergeLocal(incoming,replace){
+      if(!incoming||typeof incoming!=="object")return;
       if(incoming[HISTORY]){
-        const merged=mergeHigher(parseLocal(HISTORY),JSON.parse(incoming[HISTORY]));
-        GPBrowserStorage.setLocal(HISTORY,JSON.stringify(merged));
+        try{
+          const incomingHistory=parseJsonValue(incoming[HISTORY]);
+          if(incomingHistory&&typeof incomingHistory==="object"&&!Array.isArray(incomingHistory)){
+            const merged=mergeHigher(parseLocal(HISTORY),incomingHistory);
+            GPBrowserStorage.setLocal(HISTORY,JSON.stringify(merged));
+          }
+        }catch(error){}
+      }
+      if(incoming[PLAYLISTS]!=null){
+        const incomingPlaylists=parseJsonValue(incoming[PLAYLISTS]);
+        if(Array.isArray(incomingPlaylists)){
+          const mergedPlaylists=mergePlaylistsById(parseLocal(PLAYLISTS),incomingPlaylists,replace);
+          GPBrowserStorage.setLocal(PLAYLISTS,JSON.stringify(mergedPlaylists));
+        }
+      }
+      if(incoming[FAVORITES]!=null){
+        const incomingFavorites=parseJsonValue(incoming[FAVORITES]);
+        if(Array.isArray(incomingFavorites)){
+          const mergedFavorites=mergeFavoritesUnion(parseLocal(FAVORITES),incomingFavorites);
+          GPBrowserStorage.setLocal(FAVORITES,JSON.stringify(mergedFavorites));
+        }
       }
       for(const key of [PREFS,SIDEBAR])if(incoming[key]!=null&&(replace||GPBrowserStorage.getLocal(key)==null))GPBrowserStorage.setLocal(key,incoming[key]);
+    }
+    async function syncNewerLocalFromDisk(manifest){
+      if(!manifest||Number(manifest.revision)<=knownRevision())return false;
+      const diskLocal=await readDisk("local.json");
+      if(diskLocal&&typeof diskLocal==="object")mergeLocal(diskLocal,false);
+      GPBrowserStorage.setLocal(REVISION,String(manifest.revision));
+      savedAt=manifest.savedAt||savedAt;
+      try{window.dispatchEvent(new CustomEvent("gp:disk-history-synced",{detail:{revision:manifest.revision}}));}catch(error){}
+      return true;
+    }
+    function checkDiskLocalSync(force=false){
+      if(!onDisk||importing||flushing||syncingLocal)return Promise.resolve(false);
+      const now=Date.now();
+      if(!force&&now-lastSyncCheckAt<SYNC_THROTTLE_MS)return Promise.resolve(false);
+      lastSyncCheckAt=now;
+      return syncingLocal=(async()=>{
+        try{
+          const manifest=await readDisk("manifest.json");
+          if(manifest&&Number(manifest.revision)>knownRevision()){
+            return await syncNewerLocalFromDisk(manifest);
+          }
+          return false;
+        }catch(error){return false;}
+        finally{syncingLocal=null;}
+      })();
     }
     async function revive(value){
       if(!value||typeof value!=="object")return value;
@@ -547,13 +646,17 @@ window.GPModules.register = function register(name,factory){
       coverRefs.set(key,ref);
       return ref;
     }
-    async function saveToDisk(){
+    async function saveToDisk(attempt=0){
       const manifest=await readDisk("manifest.json");
       const base=manifest?.revision||0;
-      if(base&&base!==knownRevision()){setState("conflict");return false;}
+      let diskLocal=null,mergedExternal=false;
+      if(base&&base>knownRevision()){
+        diskLocal=await readDisk("local.json");
+        if(diskLocal&&typeof diskLocal==="object"){mergeLocal(diskLocal,false);mergedExternal=true;}
+      }else if(base&&base!==knownRevision()){setState("conflict");return false;}
       if(!base&&await localIsEmpty())return false;
       if(!coverRefs)await loadCoverRefs();
-      const docs={"local.json":JSON.stringify({[HISTORY]:GPBrowserStorage.getLocal(HISTORY),[PREFS]:GPBrowserStorage.getLocal(PREFS),[SIDEBAR]:GPBrowserStorage.getLocal(SIDEBAR)})},counts={};
+      const docs={},counts={};
       for(const store of Object.keys(STORES)){
         const rows=(await adapter().getAll(store)).filter(row=>!row.folderHandle);
         if(store==="trackCache")for(let index=0;index<rows.length;index++){
@@ -563,6 +666,10 @@ window.GPModules.register = function register(name,factory){
         }
         docs[`${store}.json`]=docText(rows);counts[store]=rows.length;
       }
+      if(!diskLocal&&base)diskLocal=await readDisk("local.json").catch(()=>null);
+      const localPayload={...(diskLocal&&typeof diskLocal==="object"?diskLocal:{}),[HISTORY]:GPBrowserStorage.getLocal(HISTORY),[PREFS]:GPBrowserStorage.getLocal(PREFS),[SIDEBAR]:GPBrowserStorage.getLocal(SIDEBAR)};
+      for(const key of [PLAYLISTS,FAVORITES]){const val=GPBrowserStorage.getLocal(key);if(val!=null)localPayload[key]=val;}
+      docs["local.json"]=JSON.stringify(localPayload);
       const files={};
       let changed=!base;
       for(const [name,text] of Object.entries(docs)){
@@ -573,9 +680,24 @@ window.GPModules.register = function register(name,factory){
       }
       if(!changed)return false;
       const next={format:1,revision:base+1,savedAt:Date.now(),files,counts};
-      await writeDisk("manifest.json",JSON.stringify(next,null,2),{"X-GP-Base":String(base)});
+      try{
+        await writeDisk("manifest.json",JSON.stringify(next,null,2),{"X-GP-Base":String(base)});
+      }catch(error){
+        if(error&&error.status===409){
+          const latestLocal=await readDisk("local.json").catch(()=>null);
+          if(latestLocal&&typeof latestLocal==="object"){
+            mergeLocal(latestLocal,false);
+            try{window.dispatchEvent(new CustomEvent("gp:disk-history-synced",{detail:{conflict:true}}));}catch(e){}
+          }
+          if(attempt<2)return saveToDisk(attempt+1);
+        }
+        throw error;
+      }
       GPBrowserStorage.setLocal(REVISION,String(next.revision));
       savedAt=next.savedAt;
+      if(mergedExternal){
+        try{window.dispatchEvent(new CustomEvent("gp:disk-history-synced",{detail:{revision:next.revision}}));}catch(error){}
+      }
       return true;
     }
     function flush(onProgress){
@@ -602,14 +724,16 @@ window.GPModules.register = function register(name,factory){
             location.reload();
             return;
           }
-          // IndexedDB is the live copy. Do not reread the full disk backup or reload the player when it already has data.
-          GPBrowserStorage.setLocal(REVISION,String(manifest.revision));
+          // IndexedDB is the live copy. Still merge newer disk local.json history monotonically without reloading.
+          if(Number(manifest.revision)>knownRevision())await syncNewerLocalFromDisk(manifest);
+          else GPBrowserStorage.setLocal(REVISION,String(manifest.revision));
         }
         if(!manifest)setTimeout(flush,60000);
         notify(status());
       }catch(error){console.warn("[GP Data]",error);setState("failed");return;}
       setInterval(flush,HOURLY);
-      document.addEventListener("visibilitychange",()=>{if(document.hidden&&Date.now()-lastFlushAt>=LEAVING)flush();});
+      window.addEventListener("focus",()=>{void checkDiskLocalSync(false);});
+      document.addEventListener("visibilitychange",()=>{if(document.hidden&&Date.now()-lastFlushAt>=LEAVING)flush();else if(!document.hidden)void checkDiskLocalSync(false);});
     }
     const toBase64=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]||"");reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
     async function encode(value){
@@ -715,7 +839,7 @@ window.GPModules.register = function register(name,factory){
       if(!recognised)throw new Error("Not a Glass Player export");
       return total;
     }
-    return Object.freeze({start,flush,status,exportFile,importFile,takeFinished});
+    return Object.freeze({start,flush,checkDiskLocalSync,status,exportFile,importFile,takeFinished});
   })();
   /* ================= GP Bionic Engine 1.0 — Intelligence Core =================
      Consolidates track identity recognition, acoustic signal spectrum analysis,
@@ -1067,9 +1191,14 @@ window.GPModules.register = function register(name,factory){
       ]
     },
     {
-      version:"8.1.0", date:"2026-12-22", kind:"minor",
-      summary:"QUIET HOURS：新增独立学习模式（Study Mode）与默认 Inter 字体，优化暗色封面上的历史页对比度，修复暂停中途加队列跳歌，并将搜索与学习模式快捷键拆分为 Ctrl+S / Ctrl+Shift+S。",
+      version:"8.1.0", date:"2026-12-28", kind:"minor",
+      summary:"QUIET HOURS：新增独立学习模式（Study Mode）、多设备 30 分钟增量自动同步与离线队列、默认 Inter 字体，优化暗色封面上的历史页对比度，修复暂停中途加队列跳歌，并将搜索与学习模式快捷键拆分为 Ctrl+S / Ctrl+Shift+S。",
       sections:[
+        {title:"多设备增量自动同步",items:[
+          "新增 CT Node 30 分钟定时增量自动同步：仅追加上传新增的播放时长与完播事件（基于唯一 eventKey 去重），绝不上传或覆盖整库文件。",
+          "新增持久化离线队列（Outbox）：断网或 CT Node 未启动时自动本地暂存新增听歌记录，恢复联网、下次启动或点击「立即同步」后自动补传。",
+          "听歌记录页新增「多设备听歌来源」与「最近同步记录」卡片，实时展示 Nexus Desktop、iPhone 等各设备时长占比，并支持单调合并外部同步记录而无需重启应用。"
+        ]},
         {title:"学习模式",items:[
           "新增独立学习模式，右上角窗口栏提供常驻切换按钮（Ctrl+Shift+S），可记住专用学习文件夹并在进入时自动随机播放。",
           "学习模式与普通音乐库及 Resonance Boost 行为模型完全隔离；期间音乐库、推荐与搜索框保留可见并置灰禁用，同时保持 F9/F10/F11 与播放控制可用。",
@@ -1085,7 +1214,12 @@ window.GPModules.register = function register(name,factory){
           "修复窗口隐藏或最小化导致曲目切换动画（transitionNowPlayingMeta）挂起的问题。",
           "恢复 Ctrl+S 用于聚焦/全选/失焦音乐库搜索框，将学习模式切换移至 Ctrl+Shift+S。"
         ]}
-      ],english:{summary:"QUIET HOURS adds an isolated Study Mode with Inter as the default font, crisp History contrast over dark covers, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",sections:[
+      ],english:{summary:"QUIET HOURS adds 30-minute additive multi-device sync with an offline outbox, isolated Study Mode with Inter as the default font, crisp History contrast over dark covers, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",sections:[
+        {title:"Multi-Device Additive Sync",items:[
+          "Added 30-minute automatic additive delta sync with CT Node: pushes only newly recorded listening increments via deduplicated eventKey batches instead of uploading or replacing the full database.",
+          "Added a persistent offline outbox so plays recorded while disconnected or while CT Node is offline automatically flush on reconnect, next startup, or via the Sync Now button.",
+          "Added a Listening by Device breakdown and Recent Synced Plays list inside Listening History, plus live monotonic disk-history merging without restarting Nexus."
+        ]},
         {title:"Study Mode",items:[
           "Added an isolated Study Mode with a persistent top-right window toggle (Ctrl+Shift+S), dedicated remembered folder persistence, and automatic random shuffle.",
           "Study Mode stays completely isolated from the normal Music Library and Resonance Boost models; Library, Recommendations, and Search remain visible but disabled/greyed while F9/F10/F11 and playback controls stay active.",
@@ -10736,6 +10870,7 @@ window.GPModules.register = function register(name,factory){
     const hour=String(new Date().getHours()).padStart(2,"0");
     store.hourly[day][hour]=(store.hourly[day][hour]||0)+delta;
     saveHistoryStore(store,forcePersist);
+    ctNodeQueueListening(t, delta, false, forcePersist);
   }
   function incrementPlayCount(){
     if(!listeningKey||(typeof studyModeActive!=="undefined"&&studyModeActive)) return;
@@ -10747,6 +10882,285 @@ window.GPModules.register = function register(name,factory){
     const day=todayKey();
     entry.dailyPlays[day]=(entry.dailyPlays[day]||0)+1;
     saveHistoryStore(store);
+    ctNodeQueueListening(t, 0, true, true);
+  }
+
+  /* ================= CT Node multi-device additive auto-sync (30m + offline queue) ================= */
+  const CTNODE_SYNC_BASE="http://127.0.0.1:38472";
+  const CTNODE_DEVICE_ID="nexus-desktop";
+  const CTNODE_DEVICE_NAME="Nexus Desktop";
+  const CTNODE_DEVICE_PLATFORM="nexus-desktop";
+  const CTNODE_AUTO_SYNC_MS=30*60*1000;
+  const CTNODE_OUTBOX_KEY="glassPlayerCtNodeOutbox";
+  const CTNODE_SYNC_META_KEY="glassPlayerCtNodeSyncMeta";
+  const CTNODE_MAX_OUTBOX=500;
+  const CTNODE_BATCH_SIZE=100;
+  let ctNodePending=null,ctNodeSyncing=null,ctNodeLastDevicesRange="",ctNodeLastDevicesAt=0,ctNodeDeviceReqId=0,ctNodeLastPayload=null,ctNodeLastLocalTotal=0,ctNodeLastError="";
+
+  function ctNodeReadOutbox(){
+    try{
+      const raw=GPBrowserStorage.getLocal(CTNODE_OUTBOX_KEY);
+      const list=raw?JSON.parse(raw):[];
+      return Array.isArray(list)?list.filter(ev=>ev&&typeof ev==="object"&&ev.title):[];
+    }catch(e){return [];}
+  }
+  function ctNodeWriteOutbox(list){
+    const safe=Array.isArray(list)?list.slice(-CTNODE_MAX_OUTBOX):[];
+    try{GPBrowserStorage.setLocal(CTNODE_OUTBOX_KEY,JSON.stringify(safe));}catch(e){}
+    return safe;
+  }
+  function ctNodeReadSyncMeta(){
+    try{
+      const raw=GPBrowserStorage.getLocal(CTNODE_SYNC_META_KEY);
+      const obj=raw?JSON.parse(raw):null;
+      return obj&&typeof obj==="object"?obj:{lastSyncedAt:0};
+    }catch(e){return {lastSyncedAt:0};}
+  }
+  function ctNodeWriteSyncMeta(patch){
+    const next={...ctNodeReadSyncMeta(),...(patch||{})};
+    try{GPBrowserStorage.setLocal(CTNODE_SYNC_META_KEY,JSON.stringify(next));}catch(e){}
+    return next;
+  }
+  function ctNodeCommitPendingToOutbox(force=false){
+    const item=ctNodePending;
+    if(!item)return 0;
+    if(!force&&item.seconds<3&&!item.completed)return 0;
+    if(item.seconds<1&&!item.completed){ctNodePending=null;return 0;}
+    ctNodePending=null;
+    const secs=Math.round(Math.max(0,item.seconds)*10)/10;
+    const ts=Date.now();
+    const eventKey=`${CTNODE_DEVICE_ID}:${item.artist}|${item.title}:${ts}:${Math.round(secs*10)}`;
+    const outbox=ctNodeReadOutbox();
+    outbox.push({
+      artist:item.artist,
+      title:item.title,
+      album:item.album,
+      seconds:secs,
+      completed:Boolean(item.completed),
+      ts,
+      eventKey,
+      deviceId:CTNODE_DEVICE_ID,
+      deviceName:CTNODE_DEVICE_NAME,
+      platform:CTNODE_DEVICE_PLATFORM
+    });
+    ctNodeWriteOutbox(outbox);
+    return outbox.length;
+  }
+  function ctNodeQueueListening(track,deltaSec,completed,commitNow=false){
+    if(!track||(!deltaSec&&!completed))return;
+    const artist=String(track.artist||"").trim()||"Unknown Artist";
+    const title=String(track.title||track.name||"").trim();
+    if(!title)return;
+    const album=String(track.album||"").trim();
+    const key=`${artist}||${title}`;
+    if(ctNodePending&&ctNodePending.key!==key)ctNodeCommitPendingToOutbox(true);
+    if(!ctNodePending)ctNodePending={key,artist,title,album,seconds:0,completed:false};
+    if(deltaSec>0)ctNodePending.seconds+=deltaSec;
+    if(completed)ctNodePending.completed=true;
+    if(commitNow||completed||ctNodePending.seconds>=30){
+      ctNodeCommitPendingToOutbox(Boolean(commitNow||completed));
+    }
+  }
+  async function ctNodeFlushOutbox({reason="auto",keepalive=false,pullDisk=false}={}){
+    ctNodeCommitPendingToOutbox(true);
+    if(keepalive){
+      const outbox=ctNodeReadOutbox();
+      if(!outbox.length)return false;
+      const chunk=outbox.slice(0,CTNODE_BATCH_SIZE);
+      try{
+        fetch(`${CTNODE_SYNC_BASE}/api/music/history`,{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          keepalive:true,
+          body:JSON.stringify({
+            action:"syncBatch",
+            deviceId:CTNODE_DEVICE_ID,
+            deviceName:CTNODE_DEVICE_NAME,
+            platform:CTNODE_DEVICE_PLATFORM,
+            events:chunk
+          })
+        }).then(res=>{
+          if(!res.ok)return;
+          const keys=new Set(chunk.map(ev=>ev.eventKey));
+          ctNodeWriteOutbox(ctNodeReadOutbox().filter(ev=>!keys.has(ev.eventKey)));
+          ctNodeWriteSyncMeta({lastSyncedAt:Date.now()});
+        }).catch(()=>{});
+      }catch(e){}
+      return true;
+    }
+    if(ctNodeSyncing)return ctNodeSyncing;
+    ctNodeSyncing=(async()=>{
+      let pushed=0;
+      let ok=true;
+      try{
+        while(true){
+          const outbox=ctNodeReadOutbox();
+          if(!outbox.length)break;
+          const chunk=outbox.slice(0,CTNODE_BATCH_SIZE);
+          const res=await fetch(`${CTNODE_SYNC_BASE}/api/music/history`,{
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            cache:"no-store",
+            body:JSON.stringify({
+              action:"syncBatch",
+              deviceId:CTNODE_DEVICE_ID,
+              deviceName:CTNODE_DEVICE_NAME,
+              platform:CTNODE_DEVICE_PLATFORM,
+              events:chunk
+            })
+          });
+          if(!res.ok)throw new Error(`HTTP ${res.status}`);
+          const payload=await res.json().catch(()=>null);
+          if(payload&&payload.ok===false)throw new Error(payload.error||"Sync rejected");
+          const ackKeys=new Set(chunk.map(ev=>ev.eventKey));
+          ctNodeWriteOutbox(ctNodeReadOutbox().filter(ev=>!ackKeys.has(ev.eventKey)));
+          pushed+=chunk.length;
+        }
+        ctNodeLastError="";
+        if(pushed>0||reason==="manual"||reason==="timer"||reason==="online"){
+          ctNodeWriteSyncMeta({lastSyncedAt:Date.now()});
+        }
+      }catch(err){
+        ok=false;
+        ctNodeLastError=String(err?.message||"Offline");
+      }
+      if(pullDisk&&typeof GPDataVault!=="undefined"&&typeof GPDataVault.checkDiskLocalSync==="function"){
+        try{await GPDataVault.checkDiskLocalSync(true);}catch(e){}
+      }
+      if($(".view[data-view=\"history\"]")?.classList.contains("active")){
+        const activeRange=$("#rangeSeg button.active")?.dataset.r||"month";
+        ctNodeLastDevicesAt=0;
+        refreshCtNodeDevices(activeRange,ctNodeLastLocalTotal);
+      }
+      return ok;
+    })().finally(()=>{ctNodeSyncing=null;});
+    return ctNodeSyncing;
+  }
+  if(typeof window!=="undefined"&&typeof window.addEventListener==="function"){
+    window.addEventListener("gp:disk-history-synced",()=>{
+      historyStoreCache=null;
+      historyStoreRevision+=1;
+      historyRenderedSignatures.clear();
+      if($(".view[data-view=\"history\"]")?.classList.contains("active"))scheduleHistoryRender();
+    });
+    window.addEventListener("online",()=>{void ctNodeFlushOutbox({reason:"online",pullDisk:true});});
+    window.addEventListener("pagehide",()=>{void ctNodeFlushOutbox({reason:"pagehide",keepalive:true});});
+    window.addEventListener("beforeunload",()=>{void ctNodeFlushOutbox({reason:"unload",keepalive:true});});
+    if(typeof setTimeout==="function")setTimeout(()=>{void ctNodeFlushOutbox({reason:"startup",pullDisk:true});},4500);
+    if(typeof setInterval==="function")setInterval(()=>{void ctNodeFlushOutbox({reason:"timer",pullDisk:true});},CTNODE_AUTO_SYNC_MS);
+  }
+  function ctNodePlatformLabel(plat){
+    switch(String(plat||"").toLowerCase()){
+      case "nexus-desktop":return tr("桌面端","Nexus Desktop");
+      case "ios-pwa":return tr("iPhone 应用","iPhone App");
+      case "ios-web":return tr("iPhone 浏览器","iPhone Web");
+      case "android-pwa":return tr("Android 应用","Android App");
+      case "android-web":
+      case "android":return "Android";
+      case "desktop-web":return tr("网页端","Desktop Web");
+      case "legacy":return tr("历史记录","Earlier");
+      default:return tr("设备","Device");
+    }
+  }
+  function ctNodeFormatSyncStatus(){
+    const queued=ctNodeReadOutbox().length;
+    const meta=ctNodeReadSyncMeta();
+    if(ctNodeSyncing)return tr("同步中…","Syncing…");
+    if(queued>0&&ctNodeLastError)return tr(`离线 · 待同步 ${queued} 条`,`Offline · ${queued} queued`);
+    if(queued>0)return tr(`待同步 ${queued} 条 · 30m 自动`,`${queued} queued · 30m auto`);
+    if(meta.lastSyncedAt){
+      const d=new Date(meta.lastSyncedAt);
+      const hh=String(d.getHours()).padStart(2,"0"),mm=String(d.getMinutes()).padStart(2,"0");
+      return tr(`30m 自动 · ${hh}:${mm} 已同步`,`30m auto · Synced ${hh}:${mm}`);
+    }
+    return tr("30m 自动增量同步","30m Additive Sync");
+  }
+  function ensureCtNodeDeviceCardHost(){
+    const pane=$("#historyTimePane");
+    if(!pane)return null;
+    let host=$("#ctNodeDeviceCard");
+    if(!host){
+      host=document.createElement("section");
+      host.id="ctNodeDeviceCard";
+      host.className="history-stat-card glass ct-sync-devices";
+      host.style.cssText="margin:12px 0 6px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;";
+      const grid=pane.querySelector(".history-summary-grid");
+      if(grid&&grid.nextSibling)pane.insertBefore(host,grid.nextSibling);
+      else pane.appendChild(host);
+    }
+    return host;
+  }
+  function renderCtNodeDevicesCard(payload,localTotalSec){
+    const host=ensureCtNodeDeviceCardHost();
+    if(!host)return;
+    ctNodeLastPayload=payload;
+    ctNodeLastLocalTotal=Number(localTotalSec)||0;
+    const devices=Array.isArray(payload?.devices)?payload.devices:[];
+    const events=Array.isArray(payload?.recentEvents)?payload.recentEvents.slice(0,6):[];
+    const queued=ctNodeReadOutbox().length;
+    if(!devices.length&&!events.length&&!queued){host.style.display="none";return;}
+    host.style.display="flex";
+    const remoteTotal=Number(payload?.summary?.totalSeconds)||0;
+    if(remoteTotal>localTotalSec+1){
+      const statEl=$("#statNumber");
+      if(statEl)statEl.textContent=fmtDuration(remoteTotal);
+    }
+    const rowsHtml=devices.map((d,idx)=>{
+      const pct=Math.max(0,Math.min(100,Number(d.sharePct)||0));
+      const barColor=idx===0?"var(--accent,#5ca8ff)":"rgba(255,255,255,0.28)";
+      const meta=[fmtDuration(Number(d.totalSeconds)||0),d.playCount?`${d.playCount} ${tr("次","plays")}`:"",`${pct.toFixed(1)}%`].filter(Boolean).join(" · ");
+      return `<div style="display:flex;flex-direction:column;gap:4px;">`
+        +`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;">`
+        +`<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.deviceName||ctNodePlatformLabel(d.platform))}<span style="font-size:10.5px;font-weight:500;opacity:0.68;padding:1px 6px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);">${escapeHtml(ctNodePlatformLabel(d.platform))}</span></span>`
+        +`<span style="font-variant-numeric:tabular-nums;opacity:0.82;white-space:nowrap;">${escapeHtml(meta)}</span>`
+        +`</div>`
+        +`<div style="height:5px;border-radius:999px;background:rgba(255,255,255,0.10);overflow:hidden;"><div style="height:100%;width:${pct.toFixed(1)}%;background:${barColor};border-radius:999px;"></div></div>`
+        +`</div>`;
+    }).join("");
+    const evHtml=events.length
+      ? `<div style="border-top:1px solid rgba(255,255,255,0.10);padding-top:8px;display:flex;flex-direction:column;gap:4px;">`
+        +`<div style="font-size:11px;font-weight:600;opacity:0.62;letter-spacing:0.04em;text-transform:uppercase;">${escapeHtml(tr("最近同步记录","Recent Synced Plays"))}</div>`
+        +events.map(ev=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;opacity:0.86;">`
+          +`<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(ev.title||"Unknown")} <span style="opacity:0.62;">— ${escapeHtml(ev.artist||"")}</span></span>`
+          +`<span style="flex:none;font-size:11px;font-variant-numeric:tabular-nums;opacity:0.75;">${escapeHtml(ev.deviceName||ctNodePlatformLabel(ev.platform))} · ${escapeHtml(fmtDuration(Number(ev.seconds)||0))}</span>`
+          +`</div>`).join("")
+        +`</div>`
+      : "";
+    host.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">`
+      +`<span class="history-stat-label" style="margin:0;">${escapeHtml(tr("多设备听歌来源","Listening by Device"))}</span>`
+      +`<span style="display:inline-flex;align-items:center;gap:8px;font-size:11.5px;opacity:0.82;font-variant-numeric:tabular-nums;">`
+      +`<span>${escapeHtml(ctNodeFormatSyncStatus())}</span>`
+      +`<button type="button" id="ctNodeSyncNowBtn" style="font:inherit;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:inherit;cursor:pointer;">${escapeHtml(tr("立即同步","Sync Now"))}</button>`
+      +`</span>`
+      +`</div>`
+      +(rowsHtml?`<div style="display:flex;flex-direction:column;gap:8px;">${rowsHtml}</div>`:"")
+      +evHtml;
+    const syncBtn=host.querySelector("#ctNodeSyncNowBtn");
+    if(syncBtn){
+      syncBtn.addEventListener("click",()=>{
+        syncBtn.disabled=true;
+        syncBtn.textContent=tr("同步中…","Syncing…");
+        void ctNodeFlushOutbox({reason:"manual",pullDisk:true});
+      });
+    }
+  }
+  function refreshCtNodeDevices(rangeKey,localTotalSec){
+    ctNodeLastLocalTotal=Number(localTotalSec)||0;
+    const r=({day:"day",week:"week",month:"month",year:"year",all:"all"})[rangeKey]||"month";
+    const now=Date.now();
+    if(r===ctNodeLastDevicesRange&&now-ctNodeLastDevicesAt<4000)return;
+    ctNodeLastDevicesRange=r;ctNodeLastDevicesAt=now;
+    const reqId=++ctNodeDeviceReqId;
+    fetch(`${CTNODE_SYNC_BASE}/api/music/history?range=${encodeURIComponent(r)}`,{cache:"no-store"})
+      .then(res=>res.ok?res.json():null)
+      .then(payload=>{
+        if(reqId!==ctNodeDeviceReqId||!payload||payload.ok===false)return;
+        renderCtNodeDevicesCard(payload,localTotalSec);
+      })
+      .catch(()=>{
+        if(reqId!==ctNodeDeviceReqId)return;
+        if(ctNodeReadOutbox().length>0)renderCtNodeDevicesCard(ctNodeLastPayload||{devices:[],recentEvents:[]},localTotalSec);
+      });
   }
   function sumSongInRange(entry, days, now){
     if(!entry.daily) return days===Infinity?(entry.totalSeconds||0):0;
@@ -11036,8 +11450,8 @@ window.GPModules.register = function register(name,factory){
     $("#statNumber").textContent=fmtDuration(total);
     $("#historyStatTopSong").textContent="—";
     $("#historyStatTopArtist").textContent="—";
-    if(total<=0){const compare=$("#historyCompare"),topList=$("#topList");compare.textContent=tr("当前无听歌数据","No listening data for this period");compare.className="history-compare flat";setBatchedScrollHTML(topList,`<div class="empty-state"><p>${tr("当前无听歌数据","No listening data for this period")}</p></div>`);return;}
-    renderHistoryComparison(store,range,dateRange,total);renderHistoryRanking(store,dateRange);
+    if(total<=0){const compare=$("#historyCompare"),topList=$("#topList");compare.textContent=tr("当前无听歌数据","No listening data for this period");compare.className="history-compare flat";setBatchedScrollHTML(topList,`<div class="empty-state"><p>${tr("当前无听歌数据","No listening data for this period")}</p></div>`);if(typeof refreshCtNodeDevices==="function")refreshCtNodeDevices(range,total);return;}
+    renderHistoryComparison(store,range,dateRange,total);renderHistoryRanking(store,dateRange);if(typeof refreshCtNodeDevices==="function")refreshCtNodeDevices(range,total);
   }
   let historyModeRenderFrame=0,historyIdleRender=0,historyFallbackTimer=0;
   function cancelScheduledHistoryRender(){
