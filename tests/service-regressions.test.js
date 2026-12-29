@@ -810,6 +810,51 @@ async function testStudyTrackCoverExtractionUpdatesUIOnce() {
   assert.equal(accentUpdates, 1);
 }
 
+function testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime() {
+  const mainSrc = source("main.cjs");
+  assert.match(mainSrc, /const addedAt = Number\.isFinite\(s\.birthtimeMs\) && s\.birthtimeMs > 0 \? Math\.round\(s\.birthtimeMs\) : Math\.round\(s\.mtimeMs\);/, "main.cjs scanMusicFolder must expose birthtimeMs as addedAt with mtimeMs fallback");
+
+  const fileAdapterSrc = source("src/adapters/browser/file-adapter.js");
+  assert.match(fileAdapterSrc, /const addedAt=Number\.isFinite\(entry\.addedAt\)&&entry\.addedAt>0\?entry\.addedAt:entry\.lastModified;/, "file-adapter diskFile must forward entry.addedAt");
+
+  const indexSrc = source("index.html");
+  assert.match(indexSrc, /<button class="ripple-target" data-sort="added">添加时间<\/button>/, "Library sort popover must expose Date Added option");
+
+  const i18nSrc = source("src/data/i18n.js");
+  assert.match(i18nSrc, /"排序：添加时间":"Sort: Date Added","添加时间":"Date Added"/, "Date Added sort strings must be translated in i18n.js");
+
+  const libSrc = source("src/services/library-runtime.js");
+  const resolveBlock = section(libSrc, "  function resolveTrackAddedAt(file,record){", "\n  function applyPersistentTrackSnapshot");
+  const queueSrc = source("src/services/queue-runtime.js");
+  const sortBlock = section(queueSrc, "  function trackAddedTimestamp(track){", "\n  function render(filterText){");
+
+  const playlist = [
+    { id: "old-edited", artist: "Avicii", title: "Wake Me Up", addedAt: 1000, fileLastModified: 9000 },
+    { id: "tie-first", artist: "Bruno Mars", title: "Marry You", addedAt: 5000, fileLastModified: 5000 },
+    { id: "tie-second", artist: "C418", title: "Sweden", addedAt: 5000, fileLastModified: 5000 },
+    { id: "newest", artist: "Carpenters", title: "Yesterday Once More", addedAt: 8000, fileLastModified: 8000 }
+  ];
+  const sandbox = { Number, playlist, librarySortMode: "added" };
+  vm.runInNewContext(`${resolveBlock}\n${sortBlock}\nglobalThis.resolveAdded=resolveTrackAddedAt;globalThis.sortVisible=sortVisibleTrackIndices;globalThis.setSort=m=>{librarySortMode=m;};`, sandbox, { filename: "sort-date-added.js" });
+
+  // Birthtime (file.addedAt) must win over later cachedAt/lastModified from tag edits.
+  assert.equal(sandbox.resolveAdded({ addedAt: 1723184434000, lastModified: 1798286234000 }, { cachedAt: 1798000000000 }), 1723184434000, "file.addedAt must take precedence over cachedAt and lastModified");
+  assert.equal(sandbox.resolveAdded({ lastModified: 1700000000000 }, { cachedAt: 1790000000000 }), 1790000000000, "browser imports without file.addedAt should fall back to cachedAt");
+  assert.equal(sandbox.resolveAdded({ lastModified: 1700000000000 }, null), 1700000000000, "uncached browser files should fall back to lastModified");
+
+  // Date Added sorts newest first, preserving original order on ties, ignoring clobbered fileLastModified.
+  assert.deepEqual(Array.from(sandbox.sortVisible([0, 1, 2, 3])), [3, 1, 2, 0], "added sort must order newest first and tie-break by original index");
+
+  // Original order leaves indices untouched.
+  sandbox.setSort("original");
+  assert.deepEqual(Array.from(sandbox.sortVisible([0, 1, 2, 3])), [0, 1, 2, 3]);
+
+  // Settings persistence must save and validate librarySortMode.
+  const settingsSrc = source("src/ui/settings-view.js");
+  assert.match(settingsSrc, /launchMode,\s*librarySortMode,/, "savePrefs must persist librarySortMode");
+  assert.match(settingsSrc, /librarySortMode=\["original","artist","title","added"\]\.includes\(p\.librarySortMode\)\?p\.librarySortMode:"original";/, "loadPrefs must restore and validate librarySortMode");
+}
+
 (async () => {
   testCollectionConsumesSelectedTrackAndKeepsQueueMode();
   testLegacyUndatedSecondsStayInAllTimeTotals();
@@ -823,6 +868,7 @@ async function testStudyTrackCoverExtractionUpdatesUIOnce() {
   await testStudyModeIsolationAndInterDefault();
   await testPlayAudioDoesNotSkipPausedMidSongWhenQueued();
   await testStudyTrackCoverExtractionUpdatesUIOnce();
+  testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime();
   console.log("PASS service regression tests");
 })().catch(error => {
   console.error(error.stack || error);

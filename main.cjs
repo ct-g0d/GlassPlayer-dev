@@ -225,7 +225,7 @@ async function scanMusicFolder(root) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) await visit(full);
       else if (entry.isFile() && AUDIO_EXT.test(entry.name)) {
-        try { const s = await fsp.stat(full); out.push({ rel: path.relative(root, full).split(path.sep).join('/'), name: entry.name, size: s.size, lastModified: Math.round(s.mtimeMs) }); } catch {}
+        try { const s = await fsp.stat(full); const addedAt = Number.isFinite(s.birthtimeMs) && s.birthtimeMs > 0 ? Math.round(s.birthtimeMs) : Math.round(s.mtimeMs); out.push({ rel: path.relative(root, full).split(path.sep).join('/'), name: entry.name, size: s.size, lastModified: Math.round(s.mtimeMs), addedAt }); } catch {}
       }
     }
   }

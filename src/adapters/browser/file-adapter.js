@@ -25,7 +25,8 @@
       const part=(offset,length,type)=>({size:length,type,arrayBuffer:()=>read(offset,offset+length),
         slice:(start,end,sliceType="")=>{const s=clamp(start,0,length),e=Math.max(s,clamp(end,length,length));return part(offset+s,e-s,sliceType);}});
       const ext=(entry.name.split(".").pop()||"").toLowerCase(),whole=part(0,size,AUDIO_TYPES[ext]||"");
-      return Object.freeze({...whole,name:entry.name,lastModified:entry.lastModified,webkitRelativePath:`${folderName}/${entry.rel}`,gpUrl:url,
+      const addedAt=Number.isFinite(entry.addedAt)&&entry.addedAt>0?entry.addedAt:entry.lastModified;
+      return Object.freeze({...whole,name:entry.name,lastModified:entry.lastModified,addedAt,webkitRelativePath:`${folderName}/${entry.rel}`,gpUrl:url,
         arrayBuffer:()=>fetch(url).then(response=>response.arrayBuffer()),stream:()=>{const body=new TransformStream();fetch(url).then(response=>response.body.pipeTo(body.writable));return body.readable;}});
     }
     async function nativeFolderFiles(kind="music"){const bridge=nativeBridge(kind);if(!bridge)return [];const listing=await bridge.scan();return listing?listing.files.map(entry=>diskFile(entry,listing.name,kind)):[];}

@@ -276,6 +276,14 @@
   }
   function audioFormatFromName(name){return String(name||"").split(".").pop()?.toUpperCase()||"";}
   function estimateTrackBitrate(fileSize,duration){return Number(fileSize)>0&&Number(duration)>0?Math.round(Number(fileSize)*8/1000/Number(duration)):null;}
+  function resolveTrackAddedAt(file,record){
+    const fileAdded=Number(file?.addedAt);
+    if(Number.isFinite(fileAdded)&&fileAdded>0)return fileAdded;
+    const cachedAdded=Number(record?.addedAt)||Number(record?.cachedAt);
+    if(Number.isFinite(cachedAdded)&&cachedAdded>0)return cachedAdded;
+    const modified=Number(file?.lastModified)||Number(record?.fileLastModified)||Number(record?.technical?.lastModified);
+    return Number.isFinite(modified)&&modified>0?modified:0;
+  }
   function applyPersistentTrackSnapshot(track,record){
     if(!track||!record)return track;
     const technical=record.technical||{},analysis=record.analysis||{};
@@ -289,6 +297,7 @@
     track.fileSize=Number.isFinite(technical.fileSize)?technical.fileSize:(track.file?.size||0);
     track.mimeType=technical.mimeType||track.file?.type||"";
     track.fileLastModified=Number.isFinite(technical.lastModified)?technical.lastModified:(track.file?.lastModified||0);
+    if(!(Number.isFinite(track.addedAt)&&track.addedAt>0))track.addedAt=resolveTrackAddedAt(track.file,record);
     track.relativePath=technical.relativePath||track.file?.webkitRelativePath||"";
     track.bitrateKbps=Number.isFinite(technical.bitrateKbps)?technical.bitrateKbps:estimateTrackBitrate(track.fileSize,track.duration);
     track.sampleRate=Number.isFinite(technical.sampleRate)?technical.sampleRate:track.sampleRate;
@@ -329,6 +338,7 @@
         genreConfidence:Number.isFinite(track.genreConfidence)?track.genreConfidence:null,genreSource:track.genreSource||null,
         spectrumVersion:track.spectrumVersion||null,spectrumStatus:track.spectrumStatus||null},
       informationComplete:track.spectrumStatus==="complete"&&track.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION&&sampleRate!==null&&channels!==null,
+      addedAt:resolveTrackAddedAt(file,previous)||Number(track.addedAt)||previous.cachedAt||Date.now(),
       cachedAt:previous.cachedAt||Date.now(),updatedAt:Date.now()
     });
   }
@@ -686,7 +696,7 @@
       identityLinks:record?.identityLinks||null,
       legacyContentKeys:Array.isArray(record?.legacyContentKeys)?record.legacyContentKeys.slice():[],
       coverUrl:coverBlob?URL.createObjectURL(coverBlob):null,thumbUrl:(thumbBlob||coverBlob)?URL.createObjectURL(thumbBlob||coverBlob):null,
-      genre:cachedGenre||null,genreSource:metadata.genreSource||(cachedGenre?"metadata":null),format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,
+      genre:cachedGenre||null,genreSource:metadata.genreSource||(cachedGenre?"metadata":null),format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,addedAt:resolveTrackAddedAt(file,record),
       relativePath:file.webkitRelativePath||"",bitrateKbps:estimateTrackBitrate(file.size,metadata.duration),sampleRate:null,channels:null,
       peaks:null,energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,genreSecondary:null,genreScores:null,genreConfidence:null,spectrumStatus:null,spectrumVersion:null,cacheHit:true
     };
@@ -722,7 +732,7 @@
         technical:{format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",lastModified:file.lastModified||0,
           relativePath:file.webkitRelativePath||"",duration,bitrateKbps:estimateTrackBitrate(file.size,duration),sampleRate:null,channels:null},
         analysis:{energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,sampleRate:null,channels:null,peaks:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,genreSecondary:null,genreScores:null,genreConfidence:null,genreSource:null,spectrumVersion:null,spectrumStatus:null},
-        informationComplete:false,coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,cachedAt:Date.now(),updatedAt:Date.now()
+        informationComplete:false,coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,addedAt:resolveTrackAddedAt(file,null)||Date.now(),cachedAt:Date.now(),updatedAt:Date.now()
       };
       try{await GPDatabase.addTrackCache(record);stats.cacheWrites++;}
       catch(error){
@@ -735,7 +745,7 @@
       return restoreSpectrumRecord({id:idCounter++,name:file.name,artist:parsed.artist,title:parsed.title,url,duration:0,file,sourceKey:songIdentity(parsed.artist,parsed.title),contentKey,
         spectrumId:recognition?.spectrumId||contentKey,audioEssenceKey:recognition?.audioEssenceKey||contentKey,recognition:recognition||null,
         identityLinks:{spectrumId:recognition?.spectrumId||contentKey,canonicalArtistId:null,artistAliases:[parsed.artist].filter(Boolean),titleAliases:[parsed.title].filter(Boolean),genreIds:[]},legacyContentKeys:[],coverUrl:null,thumbUrl:null,genre:null,genreSource:null,
-        format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,relativePath:file.webkitRelativePath||"",bitrateKbps:null,
+        format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,addedAt:resolveTrackAddedAt(file,null)||Date.now(),relativePath:file.webkitRelativePath||"",bitrateKbps:null,
         sampleRate:null,channels:null,peaks:null,energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,
         genreSecondary:null,genreScores:null,genreConfidence:null,spectrumStatus:null,spectrumVersion:null,cacheHit:false},stats);
     }
@@ -1151,7 +1161,7 @@
     track.duration=Number(duration)||Number(previous?.metadata?.duration)||track.duration||0;
     track.genre=genre;track.genreSource=genre?"metadata":null;
     if(!genre&&track.inferredGenre){track.genre=track.inferredGenre;track.genreSource="spectrum-inference";}
-    track.sourceKey=songIdentity(artist,title);track.fileSize=file.size;track.fileLastModified=file.lastModified||0;track.mimeType=file.type||"";
+    track.sourceKey=songIdentity(artist,title);track.fileSize=file.size;track.fileLastModified=file.lastModified||0;track.addedAt=resolveTrackAddedAt(file,previous)||Number(track.addedAt)||Date.now();track.mimeType=file.type||"";
     track.relativePath=file.webkitRelativePath||track.relativePath||"";track.format=audioFormatFromName(file.name);track.bitrateKbps=estimateTrackBitrate(file.size,track.duration);
     replaceTrackArtwork(track,coverBlob,thumbBlob);
     if(playlist[currentIndex]===track&&typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
@@ -1166,7 +1176,7 @@
       identityLinks:Object.assign({spectrumId,canonicalArtistId:null,artistAliases:[],titleAliases:[],genreIds:[]},base.identityLinks||{},{spectrumId,artistAliases:aliases,titleAliases,genreIds:genre?[genre]:[]}),
       metadata:afterMetadata,metadataVersions,
       technical:Object.assign({},base.technical||{},{format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",lastModified:file.lastModified||0,relativePath:file.webkitRelativePath||"",duration:track.duration,bitrateKbps:estimateTrackBitrate(file.size,track.duration)}),
-      coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,metadataRescannedAt:Date.now(),updatedAt:Date.now()
+      coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,addedAt:track.addedAt,metadataRescannedAt:Date.now(),updatedAt:Date.now()
     });
     await GPDatabase.saveTrackCache(record);
     track.identityLinks=record.identityLinks;track.metadataVersions=metadataVersions;

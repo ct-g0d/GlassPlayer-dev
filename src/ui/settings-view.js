@@ -683,7 +683,7 @@
         volume: currentVolume(), playMode, playbackRate,
         crossfadeEnabled, crossfadeSeconds, adaptiveColorOn, spatialEnabled, spatialMode, spatialLastMode, loudnessNormalizationEnabled,
         fluidMotionEnabled, continuousPlayEnabled, keyboardControlsEnabled,
-        launchMode,
+        launchMode, librarySortMode,
         eqPresetKey, eqGains, customEQGains
       }));
     }catch(e){}
@@ -751,5 +751,7 @@
     setAccent(p.accentKey || "navy");
     launchMode=p.launchMode==="study"?"study":"normal";
     syncLaunchModeUI(false);
+    librarySortMode=["original","artist","title","added"].includes(p.librarySortMode)?p.librarySortMode:"original";
+    if(typeof syncSortUI==="function")syncSortUI();
     applyTheme(); updateVolIcon();
   }
