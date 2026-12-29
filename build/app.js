@@ -1029,7 +1029,8 @@ window.GPModules.register = function register(name,factory){
       const part=(offset,length,type)=>({size:length,type,arrayBuffer:()=>read(offset,offset+length),
         slice:(start,end,sliceType="")=>{const s=clamp(start,0,length),e=Math.max(s,clamp(end,length,length));return part(offset+s,e-s,sliceType);}});
       const ext=(entry.name.split(".").pop()||"").toLowerCase(),whole=part(0,size,AUDIO_TYPES[ext]||"");
-      return Object.freeze({...whole,name:entry.name,lastModified:entry.lastModified,webkitRelativePath:`${folderName}/${entry.rel}`,gpUrl:url,
+      const addedAt=Number.isFinite(entry.addedAt)&&entry.addedAt>0?entry.addedAt:entry.lastModified;
+      return Object.freeze({...whole,name:entry.name,lastModified:entry.lastModified,addedAt,webkitRelativePath:`${folderName}/${entry.rel}`,gpUrl:url,
         arrayBuffer:()=>fetch(url).then(response=>response.arrayBuffer()),stream:()=>{const body=new TransformStream();fetch(url).then(response=>response.body.pipeTo(body.writable));return body.readable;}});
     }
     async function nativeFolderFiles(kind="music"){const bridge=nativeBridge(kind);if(!bridge)return [];const listing=await bridge.scan();return listing?listing.files.map(entry=>diskFile(entry,listing.name,kind)):[];}
@@ -1072,7 +1073,7 @@ window.GPModules.register = function register(name,factory){
     "播放器":"Player","歌单":"Library","歌曲库":"Library","听歌历史":"Listening History","设置":"Settings","更新日志":"Changelog",
     "播放队列":"Queue","音效":"Sound","每日推荐":"Daily Mix","清空":"Clear","接下来播放":"Up Next",
     "添加文件":"Add Files","添加文件夹":"Add Folder","搜索歌曲或歌手":"Search songs or artists","筛选":"Filter","全部歌曲":"All songs","已播放":"Played","未播放":"Unplayed","视图":"View","切换列表和网格视图":"Switch between list and grid views","列表 / Grid":"List / Grid","未标注专辑":"No Album","序号":"No.","封面 + 歌名/歌手":"Artwork + Song/Artist","专辑":"Album","操作":"Actions",
-    "排序：原始顺序":"Sort: Original","原始顺序":"Original order","歌手 A–Z":"Artist A–Z","歌名 A–Z":"Title A–Z",
+    "排序：原始顺序":"Sort: Original","原始顺序":"Original order","歌手 A–Z":"Artist A–Z","歌名 A–Z":"Title A–Z","排序：添加时间":"Sort: Date Added","添加时间":"Date Added",
     "今天":"Today","本周":"This Week","本月":"This Month","本年":"This Year","全部":"All","听歌时间":"Listening Time","最近最爱":"Recent Favorites","听歌数据":"Listening Data","播放次数":"Plays","最常听歌曲":"Most Played Song","最爱艺人":"Favorite Artist","昨日对比":"Compared with Yesterday","上周对比":"Compared with Last Week","上月对比":"Compared with Last Month","去年对比":"Compared with Last Year","累计趋势":"Overall Trend","听歌时长排行 Top 10":"Top 10 Listening Time","Top 3":"Top 3","较大封面与听歌数据":"Larger covers with listening data","第 4–10 名列表":"Ranks 4–10","歌曲":"Song","时长 / 播放次数":"Duration / Plays","暂无更多歌曲":"No more songs in this range",
     "听歌时长排行 Top 50":"Top 50 Listening Time","选定时间段内的听歌时长":"Listening time in selected range",
     "外观":"Appearance","界面语言":"Interface Language","外观模式":"Appearance Mode","浅色":"Light","深色":"Dark","系统时间":"System Time","音频":"Audio","音乐库":"Music Library","数据":"Data","高级":"Advanced","关于":"About","设置分类":"Settings Categories","音效面板":"Sound panel","本地数据":"Local Data","本地保存":"Saved locally","音效与空间音频":"Sound and Spatial Audio",
@@ -8447,6 +8448,20 @@ window.GPModules.register = function register(name,factory){
         : tr("这个歌单还没有歌曲","This playlist is empty");
     const message=emptyState.querySelector("p");if(message)message.innerHTML=text;
   }
+  function trackAddedTimestamp(track){
+    const direct=Number(track?.addedAt);
+    if(Number.isFinite(direct)&&direct>0)return direct;
+    const fileAdded=Number(track?.file?.addedAt);
+    if(Number.isFinite(fileAdded)&&fileAdded>0)return fileAdded;
+    const modified=Number(track?.fileLastModified)||Number(track?.file?.lastModified);
+    return Number.isFinite(modified)&&modified>0?modified:0;
+  }
+  function sortVisibleTrackIndices(visibleIndices){
+    if(librarySortMode==="artist")visibleIndices.sort((a,b)=>playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN",{sensitivity:"base"})||playlist[a].title.localeCompare(playlist[b].title,"zh-CN"));
+    else if(librarySortMode==="title")visibleIndices.sort((a,b)=>playlist[a].title.localeCompare(playlist[b].title,"zh-CN",{sensitivity:"base"})||playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN"));
+    else if(librarySortMode==="added")visibleIndices.sort((a,b)=>(trackAddedTimestamp(playlist[b])-trackAddedTimestamp(playlist[a]))||(a-b));
+    return visibleIndices;
+  }
   function render(filterText){
     libraryRenderCommits++;
     GP.performance.libraryRenderCommits=libraryRenderCommits;
@@ -8454,10 +8469,8 @@ window.GPModules.register = function register(name,factory){
     const listEl = $("#trackList"), emptyState = $("#emptyState"), panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
     listEl.querySelectorAll(".track-item").forEach(n => n.remove());
-    const visibleIndices=collectionTrackIndices();
+    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices());
     syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
-    if(librarySortMode==="artist")visibleIndices.sort((a,b)=>playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN",{sensitivity:"base"})||playlist[a].title.localeCompare(playlist[b].title,"zh-CN"));
-    if(librarySortMode==="title")visibleIndices.sort((a,b)=>playlist[a].title.localeCompare(playlist[b].title,"zh-CN",{sensitivity:"base"})||playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN"));
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
     const result=rankedLibrarySearch(visibleIndices,q),rows=result.indices.map((idx,rank)=>trackRowHTML(playlist[idx],idx,{rank:rank+1,playCount:playCounts.get(playlist[idx].id)||0,playlistRemove:activePlaylistId()!==null}));
     updateSearchFeedback(result.similar,q,result.empty);
@@ -8471,10 +8484,8 @@ window.GPModules.register = function register(name,factory){
     const q=(filterText||"").trim(),listEl=$("#trackList"),emptyState=$("#emptyState"),panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
     listEl.querySelectorAll(".track-item").forEach(node=>node.remove());
-    const visibleIndices=collectionTrackIndices();
+    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices());
     syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
-    if(librarySortMode==="artist")visibleIndices.sort((a,b)=>playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN",{sensitivity:"base"})||playlist[a].title.localeCompare(playlist[b].title,"zh-CN"));
-    if(librarySortMode==="title")visibleIndices.sort((a,b)=>playlist[a].title.localeCompare(playlist[b].title,"zh-CN",{sensitivity:"base"})||playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN"));
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
     const result=rankedLibrarySearch(visibleIndices,q),filtered=result.indices;updateSearchFeedback(result.similar,q,result.empty);
     for(let offset=0;offset<filtered.length;offset+=chunkSize){
@@ -8496,10 +8507,10 @@ window.GPModules.register = function register(name,factory){
     });
     lastPlaybackIndicatorIndex=currentIndex;
   }
-  const SORT_LABELS={original:["排序：原始顺序","Sort: Original"],artist:["排序：歌手 A–Z","Sort: Artist A–Z"],title:["排序：歌名 A–Z","Sort: Title A–Z"]};
+  const SORT_LABELS={original:["排序：原始顺序","Sort: Original"],artist:["排序：歌手 A–Z","Sort: Artist A–Z"],title:["排序：歌名 A–Z","Sort: Title A–Z"],added:["排序：添加时间","Sort: Date Added"]};
   function syncSortUI(){ const labels=SORT_LABELS[librarySortMode]||SORT_LABELS.original;$("#sortBtnText").textContent=tr(labels[0],labels[1]); $$("#sortPop button").forEach(button=>button.classList.toggle("active",button.dataset.sort===librarySortMode)); }
   $("#sortBtn").addEventListener("click",e=>{e.stopPropagation();setMotionPopover($("#sortPop"),!$("#sortPop").classList.contains("show"));});
-  $("#sortPop").addEventListener("click",e=>{const button=e.target.closest("button");if(!button)return;librarySortMode=button.dataset.sort;syncSortUI();render(searchInputSafe());setMotionPopover($("#sortPop"),false);});
+  $("#sortPop").addEventListener("click",e=>{const button=e.target.closest("button");if(!button)return;librarySortMode=button.dataset.sort;syncSortUI();savePrefs();render(searchInputSafe());setMotionPopover($("#sortPop"),false);});
   $("#libraryViewBtn").addEventListener("click",e=>{e.stopPropagation();libraryGridView=!libraryGridView;$("#libraryViewBtn").setAttribute("aria-pressed",String(libraryGridView));$(".library-panel")?.classList.toggle("library-grid",libraryGridView);render(searchInputSafe());});
   document.addEventListener("click",e=>{if(!e.target.closest("#sortWrap"))setMotionPopover($("#sortPop"),false);});
   let miniQueueDefaultSignature="",miniQueuePlayingIndex=-1,queuePositionPending=false,queuePositionRequestToken=0,queueAlignOnNextPlayback=false,queueMotionTarget=null,queueMotionTimer=0;
@@ -9191,6 +9202,14 @@ window.GPModules.register = function register(name,factory){
   }
   function audioFormatFromName(name){return String(name||"").split(".").pop()?.toUpperCase()||"";}
   function estimateTrackBitrate(fileSize,duration){return Number(fileSize)>0&&Number(duration)>0?Math.round(Number(fileSize)*8/1000/Number(duration)):null;}
+  function resolveTrackAddedAt(file,record){
+    const fileAdded=Number(file?.addedAt);
+    if(Number.isFinite(fileAdded)&&fileAdded>0)return fileAdded;
+    const cachedAdded=Number(record?.addedAt)||Number(record?.cachedAt);
+    if(Number.isFinite(cachedAdded)&&cachedAdded>0)return cachedAdded;
+    const modified=Number(file?.lastModified)||Number(record?.fileLastModified)||Number(record?.technical?.lastModified);
+    return Number.isFinite(modified)&&modified>0?modified:0;
+  }
   function applyPersistentTrackSnapshot(track,record){
     if(!track||!record)return track;
     const technical=record.technical||{},analysis=record.analysis||{};
@@ -9204,6 +9223,7 @@ window.GPModules.register = function register(name,factory){
     track.fileSize=Number.isFinite(technical.fileSize)?technical.fileSize:(track.file?.size||0);
     track.mimeType=technical.mimeType||track.file?.type||"";
     track.fileLastModified=Number.isFinite(technical.lastModified)?technical.lastModified:(track.file?.lastModified||0);
+    if(!(Number.isFinite(track.addedAt)&&track.addedAt>0))track.addedAt=resolveTrackAddedAt(track.file,record);
     track.relativePath=technical.relativePath||track.file?.webkitRelativePath||"";
     track.bitrateKbps=Number.isFinite(technical.bitrateKbps)?technical.bitrateKbps:estimateTrackBitrate(track.fileSize,track.duration);
     track.sampleRate=Number.isFinite(technical.sampleRate)?technical.sampleRate:track.sampleRate;
@@ -9244,6 +9264,7 @@ window.GPModules.register = function register(name,factory){
         genreConfidence:Number.isFinite(track.genreConfidence)?track.genreConfidence:null,genreSource:track.genreSource||null,
         spectrumVersion:track.spectrumVersion||null,spectrumStatus:track.spectrumStatus||null},
       informationComplete:track.spectrumStatus==="complete"&&track.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION&&sampleRate!==null&&channels!==null,
+      addedAt:resolveTrackAddedAt(file,previous)||Number(track.addedAt)||previous.cachedAt||Date.now(),
       cachedAt:previous.cachedAt||Date.now(),updatedAt:Date.now()
     });
   }
@@ -9601,7 +9622,7 @@ window.GPModules.register = function register(name,factory){
       identityLinks:record?.identityLinks||null,
       legacyContentKeys:Array.isArray(record?.legacyContentKeys)?record.legacyContentKeys.slice():[],
       coverUrl:coverBlob?URL.createObjectURL(coverBlob):null,thumbUrl:(thumbBlob||coverBlob)?URL.createObjectURL(thumbBlob||coverBlob):null,
-      genre:cachedGenre||null,genreSource:metadata.genreSource||(cachedGenre?"metadata":null),format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,
+      genre:cachedGenre||null,genreSource:metadata.genreSource||(cachedGenre?"metadata":null),format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,addedAt:resolveTrackAddedAt(file,record),
       relativePath:file.webkitRelativePath||"",bitrateKbps:estimateTrackBitrate(file.size,metadata.duration),sampleRate:null,channels:null,
       peaks:null,energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,genreSecondary:null,genreScores:null,genreConfidence:null,spectrumStatus:null,spectrumVersion:null,cacheHit:true
     };
@@ -9637,7 +9658,7 @@ window.GPModules.register = function register(name,factory){
         technical:{format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",lastModified:file.lastModified||0,
           relativePath:file.webkitRelativePath||"",duration,bitrateKbps:estimateTrackBitrate(file.size,duration),sampleRate:null,channels:null},
         analysis:{energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,sampleRate:null,channels:null,peaks:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,genreSecondary:null,genreScores:null,genreConfidence:null,genreSource:null,spectrumVersion:null,spectrumStatus:null},
-        informationComplete:false,coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,cachedAt:Date.now(),updatedAt:Date.now()
+        informationComplete:false,coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,addedAt:resolveTrackAddedAt(file,null)||Date.now(),cachedAt:Date.now(),updatedAt:Date.now()
       };
       try{await GPDatabase.addTrackCache(record);stats.cacheWrites++;}
       catch(error){
@@ -9650,7 +9671,7 @@ window.GPModules.register = function register(name,factory){
       return restoreSpectrumRecord({id:idCounter++,name:file.name,artist:parsed.artist,title:parsed.title,url,duration:0,file,sourceKey:songIdentity(parsed.artist,parsed.title),contentKey,
         spectrumId:recognition?.spectrumId||contentKey,audioEssenceKey:recognition?.audioEssenceKey||contentKey,recognition:recognition||null,
         identityLinks:{spectrumId:recognition?.spectrumId||contentKey,canonicalArtistId:null,artistAliases:[parsed.artist].filter(Boolean),titleAliases:[parsed.title].filter(Boolean),genreIds:[]},legacyContentKeys:[],coverUrl:null,thumbUrl:null,genre:null,genreSource:null,
-        format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,relativePath:file.webkitRelativePath||"",bitrateKbps:null,
+        format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,addedAt:resolveTrackAddedAt(file,null)||Date.now(),relativePath:file.webkitRelativePath||"",bitrateKbps:null,
         sampleRate:null,channels:null,peaks:null,energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,
         genreSecondary:null,genreScores:null,genreConfidence:null,spectrumStatus:null,spectrumVersion:null,cacheHit:false},stats);
     }
@@ -10066,7 +10087,7 @@ window.GPModules.register = function register(name,factory){
     track.duration=Number(duration)||Number(previous?.metadata?.duration)||track.duration||0;
     track.genre=genre;track.genreSource=genre?"metadata":null;
     if(!genre&&track.inferredGenre){track.genre=track.inferredGenre;track.genreSource="spectrum-inference";}
-    track.sourceKey=songIdentity(artist,title);track.fileSize=file.size;track.fileLastModified=file.lastModified||0;track.mimeType=file.type||"";
+    track.sourceKey=songIdentity(artist,title);track.fileSize=file.size;track.fileLastModified=file.lastModified||0;track.addedAt=resolveTrackAddedAt(file,previous)||Number(track.addedAt)||Date.now();track.mimeType=file.type||"";
     track.relativePath=file.webkitRelativePath||track.relativePath||"";track.format=audioFormatFromName(file.name);track.bitrateKbps=estimateTrackBitrate(file.size,track.duration);
     replaceTrackArtwork(track,coverBlob,thumbBlob);
     if(playlist[currentIndex]===track&&typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
@@ -10081,7 +10102,7 @@ window.GPModules.register = function register(name,factory){
       identityLinks:Object.assign({spectrumId,canonicalArtistId:null,artistAliases:[],titleAliases:[],genreIds:[]},base.identityLinks||{},{spectrumId,artistAliases:aliases,titleAliases,genreIds:genre?[genre]:[]}),
       metadata:afterMetadata,metadataVersions,
       technical:Object.assign({},base.technical||{},{format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",lastModified:file.lastModified||0,relativePath:file.webkitRelativePath||"",duration:track.duration,bitrateKbps:estimateTrackBitrate(file.size,track.duration)}),
-      coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,metadataRescannedAt:Date.now(),updatedAt:Date.now()
+      coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,addedAt:track.addedAt,metadataRescannedAt:Date.now(),updatedAt:Date.now()
     });
     await GPDatabase.saveTrackCache(record);
     track.identityLinks=record.identityLinks;track.metadataVersions=metadataVersions;
@@ -13029,7 +13050,7 @@ window.GPModules.register = function register(name,factory){
         volume: currentVolume(), playMode, playbackRate,
         crossfadeEnabled, crossfadeSeconds, adaptiveColorOn, spatialEnabled, spatialMode, spatialLastMode, loudnessNormalizationEnabled,
         fluidMotionEnabled, continuousPlayEnabled, keyboardControlsEnabled,
-        launchMode,
+        launchMode, librarySortMode,
         eqPresetKey, eqGains, customEQGains
       }));
     }catch(e){}
@@ -13097,6 +13118,8 @@ window.GPModules.register = function register(name,factory){
     setAccent(p.accentKey || "navy");
     launchMode=p.launchMode==="study"?"study":"normal";
     syncLaunchModeUI(false);
+    librarySortMode=["original","artist","title","added"].includes(p.librarySortMode)?p.librarySortMode:"original";
+    if(typeof syncSortUI==="function")syncSortUI();
     applyTheme(); updateVolIcon();
   }
   /* ================= stable Edge window fitting ================= */
@@ -13321,7 +13344,7 @@ window.GPModules.register = function register(name,factory){
   const motionEngine=GPModules.createMotionEngine({transitionView:switchPrimaryView,transitionSector:transitionMotionSector,setPopover:setMotionPopover,refresh:()=>{updateAllGliders(false);refreshScrollEdgeFrames();}});
   const playbackService=GPModules.createPlaybackService({bus,events:contracts.events,runtime:{play:playAudio,pause:pauseAudio,toggle:togglePlay,playTrack:(trackId,options={})=>audioEngine.loadTrack(trackId,options.autoplay!==false),next:nextTrack,previous:prevTrack,seek:audioEngine.seek,setVolume:audioEngine.setVolume,snapshot:audioEngine.getRuntimeSnapshot}});
   const queueService=GPModules.createQueueService({add:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"end"):false;},playNext:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"next"):false;},remove:removeQueuedAt,clear:clearPlayQueue,reorder:moveQueuedTrack,resolveNextTrack:()=>playQueue[0]||null,resolvePreviousTrack:()=>shuffleTimeline[shuffleTimelineCursor-1]||null,getVisibleQueue:()=>Object.freeze([...playQueue]),restoreLibraryOrder:releaseQueuePlaybackContext});
-  const libraryService=GPModules.createLibraryService({pickFiles:adapters.file.pickAudioFiles,pickFolder:adapters.file.pickAudioFolder,importFiles:addFiles,rescan:rescanImportedLibrary,sort:mode=>{librarySortMode=mode;render($("#search")?.value||"");},search:query=>render(query),getTracks:()=>Object.freeze(playlist.map(track=>Object.freeze({id:track.id,title:track.title,artist:track.artist,album:track.album||""})))});
+  const libraryService=GPModules.createLibraryService({pickFiles:adapters.file.pickAudioFiles,pickFolder:adapters.file.pickAudioFolder,importFiles:addFiles,rescan:rescanImportedLibrary,sort:mode=>{librarySortMode=["original","artist","title","added"].includes(mode)?mode:"original";if(typeof syncSortUI==="function")syncSortUI();savePrefs();render($("#search")?.value||"");},search:query=>render(query),getTracks:()=>Object.freeze(playlist.map(track=>Object.freeze({id:track.id,title:track.title,artist:track.artist,album:track.album||"",addedAt:Number(track.addedAt)||0})))});
   let folderImportTask=null;
   const chooseDefaultMusicFolder=()=>{
     if(folderImportTask)return folderImportTask;
