@@ -38,6 +38,7 @@ window.GPModules.register = function register(name,factory){
   let manualQueueActive = false;
   let playingQueuedTrack = false;
   let queueResumeIndex = null;
+  const VALID_LIBRARY_SORT_MODES = ["original", "artist", "title", "added", "plays-desc", "plays-asc"];
   let librarySortMode = "original";
   let queueDragFrom = null;
   let queueDragState = null;
@@ -1073,7 +1074,7 @@ window.GPModules.register = function register(name,factory){
     "播放器":"Player","歌单":"Library","歌曲库":"Library","听歌历史":"Listening History","设置":"Settings","更新日志":"Changelog",
     "播放队列":"Queue","音效":"Sound","每日推荐":"Daily Mix","清空":"Clear","接下来播放":"Up Next",
     "添加文件":"Add Files","添加文件夹":"Add Folder","搜索歌曲或歌手":"Search songs or artists","筛选":"Filter","全部歌曲":"All songs","已播放":"Played","未播放":"Unplayed","视图":"View","切换列表和网格视图":"Switch between list and grid views","列表 / Grid":"List / Grid","未标注专辑":"No Album","序号":"No.","封面 + 歌名/歌手":"Artwork + Song/Artist","专辑":"Album","操作":"Actions",
-    "排序：原始顺序":"Sort: Original","原始顺序":"Original order","歌手 A–Z":"Artist A–Z","歌名 A–Z":"Title A–Z","排序：添加时间":"Sort: Date Added","添加时间":"Date Added",
+    "排序：原始顺序":"Sort: Original","原始顺序":"Original order","歌手 A–Z":"Artist A–Z","歌名 A–Z":"Title A–Z","排序：添加时间":"Sort: Date Added","添加时间":"Date Added","排序：播放 高→低":"Sort: Plays High–Low","排序：播放 低→高":"Sort: Plays Low–High","播放次数（高→低）":"Plays: High–Low","播放次数（低→高）":"Plays: Low–High",
     "今天":"Today","本周":"This Week","本月":"This Month","本年":"This Year","全部":"All","听歌时间":"Listening Time","最近最爱":"Recent Favorites","听歌数据":"Listening Data","播放次数":"Plays","最常听歌曲":"Most Played Song","最爱艺人":"Favorite Artist","昨日对比":"Compared with Yesterday","上周对比":"Compared with Last Week","上月对比":"Compared with Last Month","去年对比":"Compared with Last Year","累计趋势":"Overall Trend","听歌时长排行 Top 10":"Top 10 Listening Time","Top 3":"Top 3","较大封面与听歌数据":"Larger covers with listening data","第 4–10 名列表":"Ranks 4–10","歌曲":"Song","时长 / 播放次数":"Duration / Plays","暂无更多歌曲":"No more songs in this range",
     "听歌时长排行 Top 50":"Top 50 Listening Time","选定时间段内的听歌时长":"Listening time in selected range",
     "外观":"Appearance","界面语言":"Interface Language","外观模式":"Appearance Mode","浅色":"Light","深色":"Dark","系统时间":"System Time","音频":"Audio","音乐库":"Music Library","数据":"Data","高级":"Advanced","关于":"About","设置分类":"Settings Categories","音效面板":"Sound panel","本地数据":"Local Data","本地保存":"Saved locally","音效与空间音频":"Sound and Spatial Audio",
@@ -5664,6 +5665,7 @@ window.GPModules.register = function register(name,factory){
     requestAnimationFrame(()=>{
       fitActiveView($(`.view[data-view="${viewName}"]`));updateAllGliders(false);updateNavGlider(true);refreshScrollEdgeFrames();updateAdaptiveTextColors();updateContextualControlColors();syncSidebarCompactMode();
       if(viewName==="history")requestAnimationFrame(()=>{scheduleHistoryRender();refreshScrollEdgeFrames();updateAdaptiveTextColors();updateContextualControlColors();});
+      if(viewName==="library")requestAnimationFrame(()=>{if(typeof syncLibraryPlayCountsUI==="function")syncLibraryPlayCountsUI();if(typeof GPDataVault!=="undefined"&&typeof GPDataVault.checkDiskLocalSync==="function")void GPDataVault.checkDiskLocalSync(false);});
       if(viewName==="player")requestAnimationFrame(()=>{$("#curTime").textContent=fmtTime(audio.currentTime);if(audio.duration)seekProgress=Math.max(0,Math.min(1,audio.currentTime/audio.duration));drawWaveform();syncDiscRotationTimeline(!audio.paused&&!audio.ended);drawDiscRotation();miniEqGeometry=null;drawMiniEq();syncMiniEqMeter();refreshNowTitleMarquee();if(typeof syncPlaybackMotion120==="function")syncPlaybackMotion120();});
       else{if(typeof syncPlaybackMotion120==="function")syncPlaybackMotion120();if(typeof syncMiniEqMeter==="function")syncMiniEqMeter();}
     });
@@ -7995,7 +7997,7 @@ window.GPModules.register = function register(name,factory){
   }
 
   /* ================= rendering track lists ================= */
-  let libraryRenderCommits=0;
+  let libraryRenderCommits=0,libraryRenderedHistoryRevision=-1;
   let libraryGridView=false;
   function trackRowHTML(t, idx,options={}){
     const rowClass=options.rowClass?` ${options.rowClass}`:"";
@@ -8456,11 +8458,41 @@ window.GPModules.register = function register(name,factory){
     const modified=Number(track?.fileLastModified)||Number(track?.file?.lastModified);
     return Number.isFinite(modified)&&modified>0?modified:0;
   }
-  function sortVisibleTrackIndices(visibleIndices){
+  function sortVisibleTrackIndices(visibleIndices,playCounts=null){
     if(librarySortMode==="artist")visibleIndices.sort((a,b)=>playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN",{sensitivity:"base"})||playlist[a].title.localeCompare(playlist[b].title,"zh-CN"));
     else if(librarySortMode==="title")visibleIndices.sort((a,b)=>playlist[a].title.localeCompare(playlist[b].title,"zh-CN",{sensitivity:"base"})||playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN"));
     else if(librarySortMode==="added")visibleIndices.sort((a,b)=>(trackAddedTimestamp(playlist[b])-trackAddedTimestamp(playlist[a]))||(a-b));
+    else if(librarySortMode==="plays-desc"||librarySortMode==="plays-asc"){
+      const counts=playCounts instanceof Map?playCounts:(typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map());
+      const dir=librarySortMode==="plays-asc"?1:-1;
+      visibleIndices.sort((a,b)=>dir*((counts.get(playlist[a].id)||0)-(counts.get(playlist[b].id)||0))||(a-b));
+    }
     return visibleIndices;
+  }
+  function syncLibraryPlayCountsUI(force=false){
+    if(!playlist.length)return false;
+    const currentRev=typeof historyStoreRevision==="number"?historyStoreRevision:0;
+    if(!force&&libraryRenderedHistoryRevision===currentRev)return false;
+    const listEl=$("#trackList");
+    if(!listEl)return false;
+    if(librarySortMode==="plays-desc"||librarySortMode==="plays-asc"){
+      render(searchInputSafe());
+      return true;
+    }
+    const rows=listEl.querySelectorAll(".library-row[data-idx]");
+    if(!rows.length){
+      render(searchInputSafe());
+      return true;
+    }
+    const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
+    rows.forEach(row=>{
+      const track=playlist[+row.dataset.idx];
+      if(!track)return;
+      const cell=row.querySelector(".track-plays");
+      if(cell)cell.textContent=String(playCounts.get(track.id)||0);
+    });
+    libraryRenderedHistoryRevision=currentRev;
+    return true;
   }
   function render(filterText){
     libraryRenderCommits++;
@@ -8469,13 +8501,14 @@ window.GPModules.register = function register(name,factory){
     const listEl = $("#trackList"), emptyState = $("#emptyState"), panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
     listEl.querySelectorAll(".track-item").forEach(n => n.remove());
-    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices());
-    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
+    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices(),playCounts);
+    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
     const result=rankedLibrarySearch(visibleIndices,q),rows=result.indices.map((idx,rank)=>trackRowHTML(playlist[idx],idx,{rank:rank+1,playCount:playCounts.get(playlist[idx].id)||0,playlistRemove:activePlaylistId()!==null}));
     updateSearchFeedback(result.similar,q,result.empty);
     if(rows.length)listEl.insertAdjacentHTML("beforeend",rows.join(""));
     wireRows(listEl);
+    libraryRenderedHistoryRevision=typeof historyStoreRevision==="number"?historyStoreRevision:0;
     syncPlaylistUI(true);
     renderMiniQueue();
   }
@@ -8484,9 +8517,10 @@ window.GPModules.register = function register(name,factory){
     const q=(filterText||"").trim(),listEl=$("#trackList"),emptyState=$("#emptyState"),panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
     listEl.querySelectorAll(".track-item").forEach(node=>node.remove());
-    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices());
-    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
+    const renderHistoryRev=typeof historyStoreRevision==="number"?historyStoreRevision:0;
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
+    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices(),playCounts);
+    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
     const result=rankedLibrarySearch(visibleIndices,q),filtered=result.indices;updateSearchFeedback(result.similar,q,result.empty);
     for(let offset=0;offset<filtered.length;offset+=chunkSize){
       const rows=filtered.slice(offset,offset+chunkSize).map((idx,rank)=>trackRowHTML(playlist[idx],idx,{rank:offset+rank+1,playCount:playCounts.get(playlist[idx].id)||0,playlistRemove:activePlaylistId()!==null}));
@@ -8494,6 +8528,7 @@ window.GPModules.register = function register(name,factory){
       await new Promise(resolve=>requestAnimationFrame(resolve));
     }
     wireRows(listEl);
+    libraryRenderedHistoryRevision=renderHistoryRev;
     syncPlaylistUI(true);
   }
   let lastPlaybackIndicatorIndex=-1;
@@ -8507,7 +8542,7 @@ window.GPModules.register = function register(name,factory){
     });
     lastPlaybackIndicatorIndex=currentIndex;
   }
-  const SORT_LABELS={original:["排序：原始顺序","Sort: Original"],artist:["排序：歌手 A–Z","Sort: Artist A–Z"],title:["排序：歌名 A–Z","Sort: Title A–Z"],added:["排序：添加时间","Sort: Date Added"]};
+  const SORT_LABELS={original:["排序：原始顺序","Sort: Original"],artist:["排序：歌手 A–Z","Sort: Artist A–Z"],title:["排序：歌名 A–Z","Sort: Title A–Z"],added:["排序：添加时间","Sort: Date Added"],"plays-desc":["排序：播放 高→低","Sort: Plays High–Low"],"plays-asc":["排序：播放 低→高","Sort: Plays Low–High"]};
   function syncSortUI(){ const labels=SORT_LABELS[librarySortMode]||SORT_LABELS.original;$("#sortBtnText").textContent=tr(labels[0],labels[1]); $$("#sortPop button").forEach(button=>button.classList.toggle("active",button.dataset.sort===librarySortMode)); }
   $("#sortBtn").addEventListener("click",e=>{e.stopPropagation();setMotionPopover($("#sortPop"),!$("#sortPop").classList.contains("show"));});
   $("#sortPop").addEventListener("click",e=>{const button=e.target.closest("button");if(!button)return;librarySortMode=button.dataset.sort;syncSortUI();savePrefs();render(searchInputSafe());setMotionPopover($("#sortPop"),false);});
@@ -10903,6 +10938,7 @@ window.GPModules.register = function register(name,factory){
     const day=todayKey();
     entry.dailyPlays[day]=(entry.dailyPlays[day]||0)+1;
     saveHistoryStore(store);
+    if($(".view[data-view=\"library\"]")?.classList.contains("active")&&typeof syncLibraryPlayCountsUI==="function")syncLibraryPlayCountsUI();
     ctNodeQueueListening(t, 0, true, true);
   }
 
@@ -11062,7 +11098,9 @@ window.GPModules.register = function register(name,factory){
       historyStoreCache=null;
       historyStoreRevision+=1;
       historyRenderedSignatures.clear();
+      if(playlist.length&&typeof syncHistoryMetadataForPlaylist==="function")syncHistoryMetadataForPlaylist();
       if($(".view[data-view=\"history\"]")?.classList.contains("active"))scheduleHistoryRender();
+      if($(".view[data-view=\"library\"]")?.classList.contains("active")&&typeof syncLibraryPlayCountsUI==="function")syncLibraryPlayCountsUI();
     });
     window.addEventListener("online",()=>{void ctNodeFlushOutbox({reason:"online",pullDisk:true});});
     window.addEventListener("pagehide",()=>{void ctNodeFlushOutbox({reason:"pagehide",keepalive:true});});
@@ -13118,7 +13156,7 @@ window.GPModules.register = function register(name,factory){
     setAccent(p.accentKey || "navy");
     launchMode=p.launchMode==="study"?"study":"normal";
     syncLaunchModeUI(false);
-    librarySortMode=["original","artist","title","added"].includes(p.librarySortMode)?p.librarySortMode:"original";
+    librarySortMode=VALID_LIBRARY_SORT_MODES.includes(p.librarySortMode)?p.librarySortMode:"original";
     if(typeof syncSortUI==="function")syncSortUI();
     applyTheme(); updateVolIcon();
   }
@@ -13344,7 +13382,7 @@ window.GPModules.register = function register(name,factory){
   const motionEngine=GPModules.createMotionEngine({transitionView:switchPrimaryView,transitionSector:transitionMotionSector,setPopover:setMotionPopover,refresh:()=>{updateAllGliders(false);refreshScrollEdgeFrames();}});
   const playbackService=GPModules.createPlaybackService({bus,events:contracts.events,runtime:{play:playAudio,pause:pauseAudio,toggle:togglePlay,playTrack:(trackId,options={})=>audioEngine.loadTrack(trackId,options.autoplay!==false),next:nextTrack,previous:prevTrack,seek:audioEngine.seek,setVolume:audioEngine.setVolume,snapshot:audioEngine.getRuntimeSnapshot}});
   const queueService=GPModules.createQueueService({add:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"end"):false;},playNext:trackId=>{const index=playlist.findIndex(track=>track.id===trackId);return index>=0?enqueueTrack(index,"next"):false;},remove:removeQueuedAt,clear:clearPlayQueue,reorder:moveQueuedTrack,resolveNextTrack:()=>playQueue[0]||null,resolvePreviousTrack:()=>shuffleTimeline[shuffleTimelineCursor-1]||null,getVisibleQueue:()=>Object.freeze([...playQueue]),restoreLibraryOrder:releaseQueuePlaybackContext});
-  const libraryService=GPModules.createLibraryService({pickFiles:adapters.file.pickAudioFiles,pickFolder:adapters.file.pickAudioFolder,importFiles:addFiles,rescan:rescanImportedLibrary,sort:mode=>{librarySortMode=["original","artist","title","added"].includes(mode)?mode:"original";if(typeof syncSortUI==="function")syncSortUI();savePrefs();render($("#search")?.value||"");},search:query=>render(query),getTracks:()=>Object.freeze(playlist.map(track=>Object.freeze({id:track.id,title:track.title,artist:track.artist,album:track.album||"",addedAt:Number(track.addedAt)||0})))});
+  const libraryService=GPModules.createLibraryService({pickFiles:adapters.file.pickAudioFiles,pickFolder:adapters.file.pickAudioFolder,importFiles:addFiles,rescan:rescanImportedLibrary,sort:mode=>{librarySortMode=VALID_LIBRARY_SORT_MODES.includes(mode)?mode:"original";if(typeof syncSortUI==="function")syncSortUI();savePrefs();render($("#search")?.value||"");},search:query=>render(query),getTracks:()=>Object.freeze(playlist.map(track=>Object.freeze({id:track.id,title:track.title,artist:track.artist,album:track.album||"",addedAt:Number(track.addedAt)||0})))});
   let folderImportTask=null;
   const chooseDefaultMusicFolder=()=>{
     if(folderImportTask)return folderImportTask;

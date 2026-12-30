@@ -10,6 +10,7 @@
   let manualQueueActive = false;
   let playingQueuedTrack = false;
   let queueResumeIndex = null;
+  const VALID_LIBRARY_SORT_MODES = ["original", "artist", "title", "added", "plays-desc", "plays-asc"];
   let librarySortMode = "original";
   let queueDragFrom = null;
   let queueDragState = null;

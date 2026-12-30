@@ -850,9 +850,76 @@ function testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime() {
   assert.deepEqual(Array.from(sandbox.sortVisible([0, 1, 2, 3])), [0, 1, 2, 3]);
 
   // Settings persistence must save and validate librarySortMode.
+  const audioSrc = source("src/engines/audio-engine.js");
+  assert.match(audioSrc, /const VALID_LIBRARY_SORT_MODES = \["original", "artist", "title", "added", "plays-desc", "plays-asc"\];/, "VALID_LIBRARY_SORT_MODES must list all supported sort modes");
   const settingsSrc = source("src/ui/settings-view.js");
   assert.match(settingsSrc, /launchMode,\s*librarySortMode,/, "savePrefs must persist librarySortMode");
-  assert.match(settingsSrc, /librarySortMode=\["original","artist","title","added"\]\.includes\(p\.librarySortMode\)\?p\.librarySortMode:"original";/, "loadPrefs must restore and validate librarySortMode");
+  assert.match(settingsSrc, /librarySortMode=VALID_LIBRARY_SORT_MODES\.includes\(p\.librarySortMode\)\?p\.librarySortMode:"original";/, "loadPrefs must restore and validate librarySortMode");
+}
+
+function testLibraryPlayCountSortAndLiveSyncRefresh() {
+  const indexSrc = source("index.html");
+  assert.match(indexSrc, /<button class="ripple-target" data-sort="plays-desc">播放次数（高→低）<\/button>/, "Library sort popover must expose high-to-low play count option");
+  assert.match(indexSrc, /<button class="ripple-target" data-sort="plays-asc">播放次数（低→高）<\/button>/, "Library sort popover must expose low-to-high play count option");
+
+  const i18nSrc = source("src/data/i18n.js");
+  assert.match(i18nSrc, /"排序：播放 高→低":"Sort: Plays High–Low","排序：播放 低→高":"Sort: Plays Low–High","播放次数（高→低）":"Plays: High–Low","播放次数（低→高）":"Plays: Low–High"/, "Play count sort labels must be translated in i18n.js");
+
+  const historySrc = source("src/services/history-service.js");
+  assert.match(historySrc, /entry\.dailyPlays\[day\]=\(entry\.dailyPlays\[day\]\|\|0\)\+1;\s*saveHistoryStore\(store\);\s*if\(\$\("\.view\[data-view=\\"library\\"\]"\)\?\.classList\.contains\("active"\)&&typeof syncLibraryPlayCountsUI==="function"\)syncLibraryPlayCountsUI\(\);/, "incrementPlayCount must refresh visible Library play counts");
+  assert.match(historySrc, /window\.addEventListener\("gp:disk-history-synced",\(\)=>\{[\s\S]*?syncHistoryMetadataForPlaylist\(\);[\s\S]*?syncLibraryPlayCountsUI\(\);[\s\S]*?\}\);/, "gp:disk-history-synced must reconcile metadata and refresh visible Library play counts");
+
+  const sharedSrc = source("src/ui/shared-controls.js");
+  assert.match(sharedSrc, /if\(viewName==="library"\)requestAnimationFrame\(\(\)=>\{if\(typeof syncLibraryPlayCountsUI==="function"\)syncLibraryPlayCountsUI\(\);if\(typeof GPDataVault!=="undefined"&&typeof GPDataVault\.checkDiskLocalSync==="function"\)void GPDataVault\.checkDiskLocalSync\(false\);\}\);/, "switching to Library must refresh stale play counts and check disk history sync");
+
+  const queueSrc = source("src/services/queue-runtime.js");
+  const sortBlock = section(queueSrc, "  function trackAddedTimestamp(track){", "\n  function render(filterText){");
+
+  const playlist = [
+    { id: "a", artist: "Alpha", title: "Zero Plays" },
+    { id: "b", artist: "Beta", title: "Most Played" },
+    { id: "c", artist: "Gamma", title: "Tie First" },
+    { id: "d", artist: "Delta", title: "Tie Second" }
+  ];
+  const counts = new Map([["a", 0], ["b", 12], ["c", 3], ["d", 3]]);
+  const cells = playlist.map((_t, idx) => ({ textContent: "0", idx }));
+  const rows = cells.map((cell, idx) => ({
+    dataset: { idx: String(idx) },
+    querySelector: sel => sel === ".track-plays" ? cell : null
+  }));
+  let renders = 0;
+  const sandbox = {
+    Map, Number, String, playlist,
+    librarySortMode: "plays-desc",
+    libraryRenderedHistoryRevision: 0,
+    historyStoreRevision: 1,
+    getLibraryPlayCounts: () => counts,
+    searchInputSafe: () => "",
+    render: () => { renders++; sandbox.libraryRenderedHistoryRevision = sandbox.historyStoreRevision; },
+    $: sel => sel === "#trackList" ? { querySelectorAll: () => rows } : null
+  };
+  vm.runInNewContext(`${sortBlock}\nglobalThis.sortVisible=sortVisibleTrackIndices;globalThis.syncCounts=syncLibraryPlayCountsUI;globalThis.setSort=m=>{librarySortMode=m;};globalThis.bumpRev=()=>{historyStoreRevision+=1;};`, sandbox, { filename: "playcount-sort-sync.js" });
+
+  // Play count descending: 12, 3 (idx 2), 3 (idx 3), 0
+  assert.deepEqual(Array.from(sandbox.sortVisible([0, 1, 2, 3], counts)), [1, 2, 3, 0], "plays-desc must rank highest play count first with original-order tie-breaking");
+
+  // Play count ascending: 0, 3 (idx 2), 3 (idx 3), 12
+  sandbox.setSort("plays-asc");
+  assert.deepEqual(Array.from(sandbox.sortVisible([0, 1, 2, 3], counts)), [0, 2, 3, 1], "plays-asc must rank lowest play count first with original-order tie-breaking");
+
+  // When sorted by play count and history revision advances, syncLibraryPlayCountsUI must re-render so row order updates.
+  assert.equal(sandbox.syncCounts(), true);
+  assert.equal(renders, 1, "play-count sort mode must trigger full render when history changes");
+  assert.equal(sandbox.syncCounts(), false, "repeated sync with unchanged history revision must be a no-op");
+
+  // When sorted by original/date-added and a track play count updates (e.g. from disk sync or local play),
+  // syncLibraryPlayCountsUI must patch .track-plays in place without rebuilding the DOM.
+  sandbox.setSort("original");
+  counts.set("a", 1);
+  sandbox.bumpRev();
+  assert.equal(sandbox.syncCounts(), true);
+  assert.equal(renders, 1, "non-play-count sort mode must patch .track-plays in place without re-rendering");
+  assert.deepEqual(cells.map(c => c.textContent), ["1", "12", "3", "3"], "in-place sync must update all Library row play count cells");
 }
 
 (async () => {
@@ -869,6 +936,7 @@ function testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime() {
   await testPlayAudioDoesNotSkipPausedMidSongWhenQueued();
   await testStudyTrackCoverExtractionUpdatesUIOnce();
   testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime();
+  testLibraryPlayCountSortAndLiveSyncRefresh();
   console.log("PASS service regression tests");
 })().catch(error => {
   console.error(error.stack || error);

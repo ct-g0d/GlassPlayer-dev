@@ -224,6 +224,7 @@
     const day=todayKey();
     entry.dailyPlays[day]=(entry.dailyPlays[day]||0)+1;
     saveHistoryStore(store);
+    if($(".view[data-view=\"library\"]")?.classList.contains("active")&&typeof syncLibraryPlayCountsUI==="function")syncLibraryPlayCountsUI();
     ctNodeQueueListening(t, 0, true, true);
   }
 
@@ -383,7 +384,9 @@
       historyStoreCache=null;
       historyStoreRevision+=1;
       historyRenderedSignatures.clear();
+      if(playlist.length&&typeof syncHistoryMetadataForPlaylist==="function")syncHistoryMetadataForPlaylist();
       if($(".view[data-view=\"history\"]")?.classList.contains("active"))scheduleHistoryRender();
+      if($(".view[data-view=\"library\"]")?.classList.contains("active")&&typeof syncLibraryPlayCountsUI==="function")syncLibraryPlayCountsUI();
     });
     window.addEventListener("online",()=>{void ctNodeFlushOutbox({reason:"online",pullDisk:true});});
     window.addEventListener("pagehide",()=>{void ctNodeFlushOutbox({reason:"pagehide",keepalive:true});});

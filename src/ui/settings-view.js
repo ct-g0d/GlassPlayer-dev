@@ -751,7 +751,7 @@
     setAccent(p.accentKey || "navy");
     launchMode=p.launchMode==="study"?"study":"normal";
     syncLaunchModeUI(false);
-    librarySortMode=["original","artist","title","added"].includes(p.librarySortMode)?p.librarySortMode:"original";
+    librarySortMode=VALID_LIBRARY_SORT_MODES.includes(p.librarySortMode)?p.librarySortMode:"original";
     if(typeof syncSortUI==="function")syncSortUI();
     applyTheme(); updateVolIcon();
   }
