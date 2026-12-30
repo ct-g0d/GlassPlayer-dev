@@ -15,6 +15,31 @@
       ]
     },
     {
+      version:"8.1.1", date:"2026-12-30", kind:"patch",
+      summary:"LIVE INDEX：音乐库新增「添加时间」与「播放次数（高→低 / 低→高）」排序并记住排序偏好，同时修复长时间未重启应用或跨设备同步后音乐库播放次数不实时刷新的问题。",
+      sections:[
+        {title:"音乐库排序与持久化",items:[
+          "新增「添加时间」排序（最新添加优先）：桌面端优先读取文件创建时间（birthtimeMs），即使就地修改歌词或标签也不会打乱歌曲加入音乐库的顺序；浏览器导入回退至缓存/修改时间。",
+          "新增「播放次数（高→低）」与「播放次数（低→高）」排序，同次数曲目保持原有顺序。",
+          "记住当前选中的音乐库排序方式，重启 Glass Player 后自动恢复。"
+        ]},
+        {title:"播放次数实时刷新",items:[
+          "修复应用长时间未重启时，本地完播或 CT Node 跨设备同步后音乐库列表仍显示旧播放次数的问题。",
+          "本地完播、磁盘历史同步合并（含跨设备曲目键自动归并）或切回音乐库视图时自动刷新播放次数；非播放次数排序下就地更新数字且不重置滚动位置，播放次数排序下自动重排。"
+        ]}
+      ],english:{summary:"LIVE INDEX adds Date Added and Play Count (High–Low / Low–High) Library sorting with persistent selection, and fixes stale Library play counts while Glass Player stays open across local plays or cross-device syncs.",sections:[
+        {title:"Library Sorting & Persistence",items:[
+          "Added Date Added sorting (newest first): Electron folder scans use file creation time (birthtimeMs, falling back to mtimeMs) so in-place lyric or tag edits never scramble when songs were added; browser imports fall back to cachedAt/lastModified.",
+          "Added Plays: High–Low and Plays: Low–High sorting with original-order tie-breaking.",
+          "Persisted the active Library sort mode across restarts."
+        ]},
+        {title:"Live Play-Count Refresh",items:[
+          "Fixed Library rows showing stale play counts when Glass Player stayed open across local plays or remote CT Node syncs.",
+          "Library play counts now refresh automatically on play completion, external disk-history merges (with playlist metadata key reconciliation), and returning to the Library tab—patching counts in place without scroll jumps, or re-sorting when ordered by plays."
+        ]}
+      ]}
+    },
+    {
       version:"8.1.0", date:"2026-12-28", kind:"minor",
       summary:"QUIET HOURS：新增独立学习模式（Study Mode）、多设备 30 分钟增量自动同步与离线队列、默认 Inter 字体，优化暗色封面上的历史页对比度，修复暂停中途加队列跳歌，并将搜索与学习模式快捷键拆分为 Ctrl+S / Ctrl+Shift+S。",
       sections:[
@@ -2759,6 +2784,7 @@
 
   const RELEASE_EN={
     "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "8.1.1":"LIVE INDEX adds Date Added and Play Count (High–Low / Low–High) Library sorting with persistence, and keeps Library play counts updated live across local plays and cross-device syncs without restarting.",
     "8.1.0":"QUIET HOURS adds an isolated Study Mode with lazy cover art, Inter as the default font, dark-cover History contrast fixes, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",
     "8.0.4":"CLEAR GLASS switches song imports to silent background processing, replaces SimSun CJK serif fallbacks with vector fonts, and enforces tray-hide behavior in Glass-Player-only mode.",
     "8.0.3":"KEYSTROKE adds view, search, and quick-queue keyboard shortcuts (including Ctrl+Shift+A), unifies renamed tracks in History, and syncs comparison labels to the selected range.",
@@ -4222,7 +4248,7 @@
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.0 — QUIET HOURS`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.1 — LIVE INDEX`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -4237,7 +4263,7 @@
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.1.0 QUIET HOURS.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.1.1 LIVE INDEX.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
