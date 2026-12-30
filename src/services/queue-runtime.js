@@ -1,5 +1,5 @@
   /* ================= rendering track lists ================= */
-  let libraryRenderCommits=0;
+  let libraryRenderCommits=0,libraryRenderedHistoryRevision=-1;
   let libraryGridView=false;
   function trackRowHTML(t, idx,options={}){
     const rowClass=options.rowClass?` ${options.rowClass}`:"";
@@ -460,11 +460,41 @@
     const modified=Number(track?.fileLastModified)||Number(track?.file?.lastModified);
     return Number.isFinite(modified)&&modified>0?modified:0;
   }
-  function sortVisibleTrackIndices(visibleIndices){
+  function sortVisibleTrackIndices(visibleIndices,playCounts=null){
     if(librarySortMode==="artist")visibleIndices.sort((a,b)=>playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN",{sensitivity:"base"})||playlist[a].title.localeCompare(playlist[b].title,"zh-CN"));
     else if(librarySortMode==="title")visibleIndices.sort((a,b)=>playlist[a].title.localeCompare(playlist[b].title,"zh-CN",{sensitivity:"base"})||playlist[a].artist.localeCompare(playlist[b].artist,"zh-CN"));
     else if(librarySortMode==="added")visibleIndices.sort((a,b)=>(trackAddedTimestamp(playlist[b])-trackAddedTimestamp(playlist[a]))||(a-b));
+    else if(librarySortMode==="plays-desc"||librarySortMode==="plays-asc"){
+      const counts=playCounts instanceof Map?playCounts:(typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map());
+      const dir=librarySortMode==="plays-asc"?1:-1;
+      visibleIndices.sort((a,b)=>dir*((counts.get(playlist[a].id)||0)-(counts.get(playlist[b].id)||0))||(a-b));
+    }
     return visibleIndices;
+  }
+  function syncLibraryPlayCountsUI(force=false){
+    if(!playlist.length)return false;
+    const currentRev=typeof historyStoreRevision==="number"?historyStoreRevision:0;
+    if(!force&&libraryRenderedHistoryRevision===currentRev)return false;
+    const listEl=$("#trackList");
+    if(!listEl)return false;
+    if(librarySortMode==="plays-desc"||librarySortMode==="plays-asc"){
+      render(searchInputSafe());
+      return true;
+    }
+    const rows=listEl.querySelectorAll(".library-row[data-idx]");
+    if(!rows.length){
+      render(searchInputSafe());
+      return true;
+    }
+    const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
+    rows.forEach(row=>{
+      const track=playlist[+row.dataset.idx];
+      if(!track)return;
+      const cell=row.querySelector(".track-plays");
+      if(cell)cell.textContent=String(playCounts.get(track.id)||0);
+    });
+    libraryRenderedHistoryRevision=currentRev;
+    return true;
   }
   function render(filterText){
     libraryRenderCommits++;
@@ -473,13 +503,14 @@
     const listEl = $("#trackList"), emptyState = $("#emptyState"), panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
     listEl.querySelectorAll(".track-item").forEach(n => n.remove());
-    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices());
-    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
+    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices(),playCounts);
+    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
     const result=rankedLibrarySearch(visibleIndices,q),rows=result.indices.map((idx,rank)=>trackRowHTML(playlist[idx],idx,{rank:rank+1,playCount:playCounts.get(playlist[idx].id)||0,playlistRemove:activePlaylistId()!==null}));
     updateSearchFeedback(result.similar,q,result.empty);
     if(rows.length)listEl.insertAdjacentHTML("beforeend",rows.join(""));
     wireRows(listEl);
+    libraryRenderedHistoryRevision=typeof historyStoreRevision==="number"?historyStoreRevision:0;
     syncPlaylistUI(true);
     renderMiniQueue();
   }
@@ -488,9 +519,10 @@
     const q=(filterText||"").trim(),listEl=$("#trackList"),emptyState=$("#emptyState"),panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
     listEl.querySelectorAll(".track-item").forEach(node=>node.remove());
-    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices());
-    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
+    const renderHistoryRev=typeof historyStoreRevision==="number"?historyStoreRevision:0;
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
+    const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices(),playCounts);
+    syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
     const result=rankedLibrarySearch(visibleIndices,q),filtered=result.indices;updateSearchFeedback(result.similar,q,result.empty);
     for(let offset=0;offset<filtered.length;offset+=chunkSize){
       const rows=filtered.slice(offset,offset+chunkSize).map((idx,rank)=>trackRowHTML(playlist[idx],idx,{rank:offset+rank+1,playCount:playCounts.get(playlist[idx].id)||0,playlistRemove:activePlaylistId()!==null}));
@@ -498,6 +530,7 @@
       await new Promise(resolve=>requestAnimationFrame(resolve));
     }
     wireRows(listEl);
+    libraryRenderedHistoryRevision=renderHistoryRev;
     syncPlaylistUI(true);
   }
   let lastPlaybackIndicatorIndex=-1;
@@ -511,7 +544,7 @@
     });
     lastPlaybackIndicatorIndex=currentIndex;
   }
-  const SORT_LABELS={original:["排序：原始顺序","Sort: Original"],artist:["排序：歌手 A–Z","Sort: Artist A–Z"],title:["排序：歌名 A–Z","Sort: Title A–Z"],added:["排序：添加时间","Sort: Date Added"]};
+  const SORT_LABELS={original:["排序：原始顺序","Sort: Original"],artist:["排序：歌手 A–Z","Sort: Artist A–Z"],title:["排序：歌名 A–Z","Sort: Title A–Z"],added:["排序：添加时间","Sort: Date Added"],"plays-desc":["排序：播放 高→低","Sort: Plays High–Low"],"plays-asc":["排序：播放 低→高","Sort: Plays Low–High"]};
   function syncSortUI(){ const labels=SORT_LABELS[librarySortMode]||SORT_LABELS.original;$("#sortBtnText").textContent=tr(labels[0],labels[1]); $$("#sortPop button").forEach(button=>button.classList.toggle("active",button.dataset.sort===librarySortMode)); }
   $("#sortBtn").addEventListener("click",e=>{e.stopPropagation();setMotionPopover($("#sortPop"),!$("#sortPop").classList.contains("show"));});
   $("#sortPop").addEventListener("click",e=>{const button=e.target.closest("button");if(!button)return;librarySortMode=button.dataset.sort;syncSortUI();savePrefs();render(searchInputSafe());setMotionPopover($("#sortPop"),false);});
