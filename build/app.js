@@ -934,7 +934,7 @@ window.GPModules.register = function register(name,factory){
   GPDatabase.use(gpIndexedDB);
   const GP=window.GP={
     generation:8,
-    version:"8.1.1",
+    version:"8.1.2",
     architecture:"Peregrine Lake",
     engines:{core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,recognition:"GP Bionic ID 1.0",neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`},
     paths:{core:["audio.js","database.js","analyzer.js","recognition.js"],ui:["timeline.js"],storage:["indexeddb.js"]},
@@ -1118,6 +1118,7 @@ window.GPModules.register = function register(name,factory){
   
 
 
+  Object.assign(UI_EN,{"版本 8.1.2":"Ver. 8.1.2","当前版本 8.1.2 — CLEAN HISTORY":"Current Version 8.1.2 — CLEAN HISTORY","版本 8.1.2 — CLEAN HISTORY":"Ver. 8.1.2 — CLEAN HISTORY","CLEAN HISTORY":"CLEAN HISTORY"});
   Object.assign(UI_EN,{"版本 8.1.1":"Ver. 8.1.1","当前版本 8.1.1 — LIVE INDEX":"Current Version 8.1.1 — LIVE INDEX","版本 8.1.1 — LIVE INDEX":"Ver. 8.1.1 — LIVE INDEX","LIVE INDEX":"LIVE INDEX"});
   Object.assign(UI_EN,{"版本 8.1.0":"Ver. 8.1.0","当前版本 8.1.0 — QUIET HOURS":"Current Version 8.1.0 — QUIET HOURS","版本 8.1.0 — QUIET HOURS":"Ver. 8.1.0 — QUIET HOURS","QUIET HOURS":"QUIET HOURS","SIGNAL LOCK":"SIGNAL LOCK","KEYSTROKE":"KEYSTROKE","CLEAR GLASS":"CLEAR GLASS"});
   Object.assign(UI_EN,{"版本 8.0.1":"Ver. 8.0.1","当前版本 8.0.1 — VELVET DRIFT":"Current Version 8.0.1 — VELVET DRIFT","版本 8.0.1 — VELVET DRIFT":"Ver. 8.0.1 — VELVET DRIFT","VELVET DRIFT":"VELVET DRIFT"});
@@ -1192,6 +1193,21 @@ window.GPModules.register = function register(name,factory){
           "届时仍保持 Core / UI / Storage 边界，以 storage/sqlite.js 替换 storage/indexeddb.js，避免重写播放器界面、Neural模型和上层业务。"
         ]}
       ]
+    },
+    {
+      version:"8.1.2", date:"2026-12-31", kind:"patch",
+      summary:"CLEAN HISTORY：移除听歌记录页中的「多设备听歌来源 / 最近同步记录」卡片，恢复原有简洁布局，同时保留后台 30 分钟增量同步与离线队列。",
+      sections:[
+        {title:"听歌记录界面",items:[
+          "移除插入在听歌记录统计卡片与 Top 50 榜单之间的「多设备听歌来源 / 最近同步记录」面板。",
+          "后台 30 分钟 CT Node 增量同步、离线队列与磁盘历史合并保持照常运行。"
+        ]}
+      ],english:{summary:"CLEAN HISTORY removes the injected Listening by Device / Recent Synced Plays card from Listening History while keeping background 30-minute additive sync and offline outbox intact.",sections:[
+        {title:"Listening History UI",items:[
+          "Removed the Listening by Device and Recent Synced Plays panel between the summary cards and Top 50 ranking.",
+          "Kept background 30-minute CT Node additive sync, offline outbox flushing, and live disk-history merging active."
+        ]}
+      ]}
     },
     {
       version:"8.1.1", date:"2026-12-30", kind:"patch",
@@ -3963,6 +3979,7 @@ window.GPModules.register = function register(name,factory){
 
   const RELEASE_EN={
     "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "8.1.2":"CLEAN HISTORY removes the Listening by Device / Recent Synced Plays card from Listening History while keeping silent 30-minute background multi-device sync intact.",
     "8.1.1":"LIVE INDEX adds Date Added and Play Count (High–Low / Low–High) Library sorting with persistence, and keeps Library play counts updated live across local plays and cross-device syncs without restarting.",
     "8.1.0":"QUIET HOURS adds an isolated Study Mode with lazy cover art, Inter as the default font, dark-cover History contrast fixes, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",
     "8.0.4":"CLEAR GLASS switches song imports to silent background processing, replaces SimSun CJK serif fallbacks with vector fonts, and enforces tray-hide behavior in Glass-Player-only mode.",
@@ -5427,7 +5444,7 @@ window.GPModules.register = function register(name,factory){
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.1 — LIVE INDEX`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.2 — CLEAN HISTORY`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -5442,7 +5459,7 @@ window.GPModules.register = function register(name,factory){
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.1.1 LIVE INDEX.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.1.2 CLEAN HISTORY.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
@@ -10979,7 +10996,7 @@ window.GPModules.register = function register(name,factory){
   const CTNODE_SYNC_META_KEY="glassPlayerCtNodeSyncMeta";
   const CTNODE_MAX_OUTBOX=500;
   const CTNODE_BATCH_SIZE=100;
-  let ctNodePending=null,ctNodeSyncing=null,ctNodeLastDevicesRange="",ctNodeLastDevicesAt=0,ctNodeDeviceReqId=0,ctNodeLastPayload=null,ctNodeLastLocalTotal=0,ctNodeLastError="";
+  let ctNodePending=null,ctNodeSyncing=null;
 
   function ctNodeReadOutbox(){
     try{
@@ -11100,21 +11117,14 @@ window.GPModules.register = function register(name,factory){
           ctNodeWriteOutbox(ctNodeReadOutbox().filter(ev=>!ackKeys.has(ev.eventKey)));
           pushed+=chunk.length;
         }
-        ctNodeLastError="";
         if(pushed>0||reason==="manual"||reason==="timer"||reason==="online"){
           ctNodeWriteSyncMeta({lastSyncedAt:Date.now()});
         }
       }catch(err){
         ok=false;
-        ctNodeLastError=String(err?.message||"Offline");
       }
       if(pullDisk&&typeof GPDataVault!=="undefined"&&typeof GPDataVault.checkDiskLocalSync==="function"){
         try{await GPDataVault.checkDiskLocalSync(true);}catch(e){}
-      }
-      if($(".view[data-view=\"history\"]")?.classList.contains("active")){
-        const activeRange=$("#rangeSeg button.active")?.dataset.r||"month";
-        ctNodeLastDevicesAt=0;
-        refreshCtNodeDevices(activeRange,ctNodeLastLocalTotal);
       }
       return ok;
     })().finally(()=>{ctNodeSyncing=null;});
@@ -11134,119 +11144,6 @@ window.GPModules.register = function register(name,factory){
     window.addEventListener("beforeunload",()=>{void ctNodeFlushOutbox({reason:"unload",keepalive:true});});
     if(typeof setTimeout==="function")setTimeout(()=>{void ctNodeFlushOutbox({reason:"startup",pullDisk:true});},4500);
     if(typeof setInterval==="function")setInterval(()=>{void ctNodeFlushOutbox({reason:"timer",pullDisk:true});},CTNODE_AUTO_SYNC_MS);
-  }
-  function ctNodePlatformLabel(plat){
-    switch(String(plat||"").toLowerCase()){
-      case "nexus-desktop":return tr("桌面端","Nexus Desktop");
-      case "ios-pwa":return tr("iPhone 应用","iPhone App");
-      case "ios-web":return tr("iPhone 浏览器","iPhone Web");
-      case "android-pwa":return tr("Android 应用","Android App");
-      case "android-web":
-      case "android":return "Android";
-      case "desktop-web":return tr("网页端","Desktop Web");
-      case "legacy":return tr("历史记录","Earlier");
-      default:return tr("设备","Device");
-    }
-  }
-  function ctNodeFormatSyncStatus(){
-    const queued=ctNodeReadOutbox().length;
-    const meta=ctNodeReadSyncMeta();
-    if(ctNodeSyncing)return tr("同步中…","Syncing…");
-    if(queued>0&&ctNodeLastError)return tr(`离线 · 待同步 ${queued} 条`,`Offline · ${queued} queued`);
-    if(queued>0)return tr(`待同步 ${queued} 条 · 30m 自动`,`${queued} queued · 30m auto`);
-    if(meta.lastSyncedAt){
-      const d=new Date(meta.lastSyncedAt);
-      const hh=String(d.getHours()).padStart(2,"0"),mm=String(d.getMinutes()).padStart(2,"0");
-      return tr(`30m 自动 · ${hh}:${mm} 已同步`,`30m auto · Synced ${hh}:${mm}`);
-    }
-    return tr("30m 自动增量同步","30m Additive Sync");
-  }
-  function ensureCtNodeDeviceCardHost(){
-    const pane=$("#historyTimePane");
-    if(!pane)return null;
-    let host=$("#ctNodeDeviceCard");
-    if(!host){
-      host=document.createElement("section");
-      host.id="ctNodeDeviceCard";
-      host.className="history-stat-card glass ct-sync-devices";
-      host.style.cssText="margin:12px 0 6px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;";
-      const grid=pane.querySelector(".history-summary-grid");
-      if(grid&&grid.nextSibling)pane.insertBefore(host,grid.nextSibling);
-      else pane.appendChild(host);
-    }
-    return host;
-  }
-  function renderCtNodeDevicesCard(payload,localTotalSec){
-    const host=ensureCtNodeDeviceCardHost();
-    if(!host)return;
-    ctNodeLastPayload=payload;
-    ctNodeLastLocalTotal=Number(localTotalSec)||0;
-    const devices=Array.isArray(payload?.devices)?payload.devices:[];
-    const events=Array.isArray(payload?.recentEvents)?payload.recentEvents.slice(0,6):[];
-    const queued=ctNodeReadOutbox().length;
-    if(!devices.length&&!events.length&&!queued){host.style.display="none";return;}
-    host.style.display="flex";
-    const remoteTotal=Number(payload?.summary?.totalSeconds)||0;
-    if(remoteTotal>localTotalSec+1){
-      const statEl=$("#statNumber");
-      if(statEl)statEl.textContent=fmtDuration(remoteTotal);
-    }
-    const rowsHtml=devices.map((d,idx)=>{
-      const pct=Math.max(0,Math.min(100,Number(d.sharePct)||0));
-      const barColor=idx===0?"var(--accent,#5ca8ff)":"rgba(255,255,255,0.28)";
-      const meta=[fmtDuration(Number(d.totalSeconds)||0),d.playCount?`${d.playCount} ${tr("次","plays")}`:"",`${pct.toFixed(1)}%`].filter(Boolean).join(" · ");
-      return `<div style="display:flex;flex-direction:column;gap:4px;">`
-        +`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;">`
-        +`<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(d.deviceName||ctNodePlatformLabel(d.platform))}<span style="font-size:10.5px;font-weight:500;opacity:0.68;padding:1px 6px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);">${escapeHtml(ctNodePlatformLabel(d.platform))}</span></span>`
-        +`<span style="font-variant-numeric:tabular-nums;opacity:0.82;white-space:nowrap;">${escapeHtml(meta)}</span>`
-        +`</div>`
-        +`<div style="height:5px;border-radius:999px;background:rgba(255,255,255,0.10);overflow:hidden;"><div style="height:100%;width:${pct.toFixed(1)}%;background:${barColor};border-radius:999px;"></div></div>`
-        +`</div>`;
-    }).join("");
-    const evHtml=events.length
-      ? `<div style="border-top:1px solid rgba(255,255,255,0.10);padding-top:8px;display:flex;flex-direction:column;gap:4px;">`
-        +`<div style="font-size:11px;font-weight:600;opacity:0.62;letter-spacing:0.04em;text-transform:uppercase;">${escapeHtml(tr("最近同步记录","Recent Synced Plays"))}</div>`
-        +events.map(ev=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;opacity:0.86;">`
-          +`<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(ev.title||"Unknown")} <span style="opacity:0.62;">— ${escapeHtml(ev.artist||"")}</span></span>`
-          +`<span style="flex:none;font-size:11px;font-variant-numeric:tabular-nums;opacity:0.75;">${escapeHtml(ev.deviceName||ctNodePlatformLabel(ev.platform))} · ${escapeHtml(fmtDuration(Number(ev.seconds)||0))}</span>`
-          +`</div>`).join("")
-        +`</div>`
-      : "";
-    host.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">`
-      +`<span class="history-stat-label" style="margin:0;">${escapeHtml(tr("多设备听歌来源","Listening by Device"))}</span>`
-      +`<span style="display:inline-flex;align-items:center;gap:8px;font-size:11.5px;opacity:0.82;font-variant-numeric:tabular-nums;">`
-      +`<span>${escapeHtml(ctNodeFormatSyncStatus())}</span>`
-      +`<button type="button" id="ctNodeSyncNowBtn" style="font:inherit;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:inherit;cursor:pointer;">${escapeHtml(tr("立即同步","Sync Now"))}</button>`
-      +`</span>`
-      +`</div>`
-      +(rowsHtml?`<div style="display:flex;flex-direction:column;gap:8px;">${rowsHtml}</div>`:"")
-      +evHtml;
-    const syncBtn=host.querySelector("#ctNodeSyncNowBtn");
-    if(syncBtn){
-      syncBtn.addEventListener("click",()=>{
-        syncBtn.disabled=true;
-        syncBtn.textContent=tr("同步中…","Syncing…");
-        void ctNodeFlushOutbox({reason:"manual",pullDisk:true});
-      });
-    }
-  }
-  function refreshCtNodeDevices(rangeKey,localTotalSec){
-    ctNodeLastLocalTotal=Number(localTotalSec)||0;
-    const r=({day:"day",week:"week",month:"month",year:"year",all:"all"})[rangeKey]||"month";
-    const now=Date.now();
-    if(r===ctNodeLastDevicesRange&&now-ctNodeLastDevicesAt<4000)return;
-    ctNodeLastDevicesRange=r;ctNodeLastDevicesAt=now;
-    const reqId=++ctNodeDeviceReqId;
-    fetch(`${CTNODE_SYNC_BASE}/api/music/history?range=${encodeURIComponent(r)}`,{cache:"no-store"})
-      .then(res=>res.ok?res.json():null)
-      .then(payload=>{
-        if(reqId!==ctNodeDeviceReqId||!payload||payload.ok===false)return;
-        renderCtNodeDevicesCard(payload,localTotalSec);
-      })
-      .catch(()=>{
-        if(reqId!==ctNodeDeviceReqId)return;
-        if(ctNodeReadOutbox().length>0)renderCtNodeDevicesCard(ctNodeLastPayload||{devices:[],recentEvents:[]},localTotalSec);
-      });
   }
   function sumSongInRange(entry, days, now){
     if(!entry.daily) return days===Infinity?(entry.totalSeconds||0):0;
@@ -11536,8 +11433,8 @@ window.GPModules.register = function register(name,factory){
     $("#statNumber").textContent=fmtDuration(total);
     $("#historyStatTopSong").textContent="—";
     $("#historyStatTopArtist").textContent="—";
-    if(total<=0){const compare=$("#historyCompare"),topList=$("#topList");compare.textContent=tr("当前无听歌数据","No listening data for this period");compare.className="history-compare flat";setBatchedScrollHTML(topList,`<div class="empty-state"><p>${tr("当前无听歌数据","No listening data for this period")}</p></div>`);if(typeof refreshCtNodeDevices==="function")refreshCtNodeDevices(range,total);return;}
-    renderHistoryComparison(store,range,dateRange,total);renderHistoryRanking(store,dateRange);if(typeof refreshCtNodeDevices==="function")refreshCtNodeDevices(range,total);
+    if(total<=0){const compare=$("#historyCompare"),topList=$("#topList");compare.textContent=tr("当前无听歌数据","No listening data for this period");compare.className="history-compare flat";setBatchedScrollHTML(topList,`<div class="empty-state"><p>${tr("当前无听歌数据","No listening data for this period")}</p></div>`);return;}
+    renderHistoryComparison(store,range,dateRange,total);renderHistoryRanking(store,dateRange);
   }
   let historyModeRenderFrame=0,historyIdleRender=0,historyFallbackTimer=0;
   function cancelScheduledHistoryRender(){
@@ -13639,7 +13536,7 @@ window.GPModules.register = function register(name,factory){
   });
   const engines=Object.freeze({audio:audioEngine,bionic:bionicEngine,recognition:recognitionEngine,spectrum:spectrumAnalyzer,spatial:spatialRuntime,motion:motionEngine});
   const context=GPModules.createAppContext({store,bus,actions,selectors,contracts,adapters,engines,services});
-  const publicFacade=Object.freeze({generation:8,version:"8.1.1",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
+  const publicFacade=Object.freeze({generation:8,version:"8.1.2",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
   window.GP=publicFacade;
   /* Resume where you left off, paused (as CinemaX does): the song and the place in it, the manual queue, the page and the side
      panel. Saved as you go under glassPlayerSession; songs are found again by their audio identity (contentKey), as track ids

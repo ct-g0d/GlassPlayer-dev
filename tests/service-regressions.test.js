@@ -920,6 +920,9 @@ function testLibraryPlayCountSortAndLiveSyncRefresh() {
   assert.equal(sandbox.syncCounts(), true);
   assert.equal(renders, 1, "non-play-count sort mode must patch .track-plays in place without re-rendering");
   assert.deepEqual(cells.map(c => c.textContent), ["1", "12", "3", "3"], "in-place sync must update all Library row play count cells");
+
+  assert.doesNotMatch(historySrc, /ctNodeDeviceCard|renderCtNodeDevicesCard|refreshCtNodeDevices/, "Listening by Device card must stay removed from Listening History");
+  assert.match(historySrc, /async function ctNodeFlushOutbox/, "background 30m CT Node sync outbox must remain intact");
 }
 
 (async () => {
