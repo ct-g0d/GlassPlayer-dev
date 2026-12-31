@@ -15,6 +15,21 @@
       ]
     },
     {
+      version:"8.1.2", date:"2026-12-31", kind:"patch",
+      summary:"CLEAN HISTORY：移除听歌记录页中的「多设备听歌来源 / 最近同步记录」卡片，恢复原有简洁布局，同时保留后台 30 分钟增量同步与离线队列。",
+      sections:[
+        {title:"听歌记录界面",items:[
+          "移除插入在听歌记录统计卡片与 Top 50 榜单之间的「多设备听歌来源 / 最近同步记录」面板。",
+          "后台 30 分钟 CT Node 增量同步、离线队列与磁盘历史合并保持照常运行。"
+        ]}
+      ],english:{summary:"CLEAN HISTORY removes the injected Listening by Device / Recent Synced Plays card from Listening History while keeping background 30-minute additive sync and offline outbox intact.",sections:[
+        {title:"Listening History UI",items:[
+          "Removed the Listening by Device and Recent Synced Plays panel between the summary cards and Top 50 ranking.",
+          "Kept background 30-minute CT Node additive sync, offline outbox flushing, and live disk-history merging active."
+        ]}
+      ]}
+    },
+    {
       version:"8.1.1", date:"2026-12-30", kind:"patch",
       summary:"LIVE INDEX：音乐库新增「添加时间」与「播放次数（高→低 / 低→高）」排序并记住排序偏好，同时修复长时间未重启应用或跨设备同步后音乐库播放次数不实时刷新的问题。",
       sections:[
@@ -2784,6 +2799,7 @@
 
   const RELEASE_EN={
     "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "8.1.2":"CLEAN HISTORY removes the Listening by Device / Recent Synced Plays card from Listening History while keeping silent 30-minute background multi-device sync intact.",
     "8.1.1":"LIVE INDEX adds Date Added and Play Count (High–Low / Low–High) Library sorting with persistence, and keeps Library play counts updated live across local plays and cross-device syncs without restarting.",
     "8.1.0":"QUIET HOURS adds an isolated Study Mode with lazy cover art, Inter as the default font, dark-cover History contrast fixes, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",
     "8.0.4":"CLEAR GLASS switches song imports to silent background processing, replaces SimSun CJK serif fallbacks with vector fonts, and enforces tray-hide behavior in Glass-Player-only mode.",
@@ -4248,7 +4264,7 @@
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.1 — LIVE INDEX`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.2 — CLEAN HISTORY`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -4263,7 +4279,7 @@
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.1.1 LIVE INDEX.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.1.2 CLEAN HISTORY.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
