@@ -446,6 +446,92 @@ function testHistoryNameSyncUnifiesAndPreservesDistinctTracks() {
   assert.ok(synced.songs["Unknown||Happier"], "ambiguous legacy entry must not be merged into an unrelated artist");
   assert.equal(synced.songs["gpsid:v1:happier-m"].playCount, 2);
   assert.equal(synced.songs["gpsid:v1:happier-e"].playCount, 2);
+
+  // Case 6: Future rename workflow — Traditional file played under old gpsid, then renamed/re-tagged to Simplified with new gpsid
+  const renameStore = {
+    songs: {
+      "gpsid:v1:old-bike": {
+        artist: "陳奕迅",
+        title: "單車",
+        duration: 212,
+        playCount: 5,
+        totalSeconds: 1200,
+        daily: {"2026-12-30": 1200},
+        dailyPlays: {"2026-12-30": 5}
+      },
+      "gpsid:v1:new-bike": {
+        artist: "陈奕迅",
+        title: "单车",
+        duration: 212,
+        playCount: 2,
+        totalSeconds: 600,
+        daily: {"2026-12-31": 600},
+        dailyPlays: {"2026-12-31": 2}
+      },
+      "gpsid:v1:old-tao": {
+        artist: "David Tao",
+        title: "普通朋友 - Regular friends",
+        duration: 255,
+        playCount: 3,
+        totalSeconds: 765,
+        daily: {"2026-12-30": 765},
+        dailyPlays: {"2026-12-30": 3}
+      },
+      "gpsid:v1:lxl-gem": {
+        artist: "G.E.M. 鄧紫棋",
+        title: "李香蘭",
+        duration: 280,
+        playCount: 1,
+        totalSeconds: 280,
+        daily: {"2026-12-30": 280},
+        dailyPlays: {"2026-12-30": 1}
+      },
+      "gpsid:v1:lxl-jacky": {
+        artist: "Jacky Cheung",
+        title: "李香蘭",
+        duration: 396,
+        playCount: 2,
+        totalSeconds: 792,
+        daily: {"2026-12-30": 792},
+        dailyPlays: {"2026-12-30": 2}
+      }
+    },
+    daily: {}
+  };
+  let renamePersisted = JSON.stringify(renameStore);
+  const renameSandbox = {
+    Array, Date, Map, Math, Number, Object, Set, String, JSON,
+    window: {},
+    clearTimeout() {}, setTimeout: () => 1,
+    GPBrowserStorage: {
+      getLocal: () => renamePersisted,
+      setLocal: (_k, v) => { renamePersisted = v; }
+    },
+    historyRenderedSignatures: new Map(),
+    scheduleVisibleHistoryRefresh() {},
+    invalidateHistoryTrackIndex() {},
+    scheduleHistoryRender() {},
+    $: () => null,
+    playlist: [
+      {spectrumId: "gpsid:v1:new-bike", artist: "陈奕迅", title: "单车", duration: 212, name: "陈奕迅 - 单车.flac"},
+      {spectrumId: "gpsid:v1:new-tao", artist: "陶喆", title: "普通朋友", duration: 255, name: "陶喆 - 普通朋友.flac"},
+      {spectrumId: "gpsid:v1:lxl-gem-new", artist: "邓紫棋", title: "李香兰", duration: 280, name: "邓紫棋 - 李香兰.flac"},
+      {spectrumId: "gpsid:v1:lxl-jacky-new", artist: "张学友", title: "李香兰", duration: 396, name: "张学友 - 李香兰.flac"}
+    ]
+  };
+  vm.runInNewContext(`${code}\nglobalThis.sync=syncHistoryMetadataForPlaylist;`, renameSandbox, {filename: "history-rename-sync.js"});
+  renameSandbox.sync();
+  const unified = JSON.parse(renamePersisted);
+  assert.equal(unified.songs["gpsid:v1:old-bike"], undefined, "orphaned Traditional gpsid must merge into renamed Simplified gpsid");
+  assert.equal(unified.songs["gpsid:v1:new-bike"].artist, "陈奕迅");
+  assert.equal(unified.songs["gpsid:v1:new-bike"].title, "单车");
+  assert.equal(unified.songs["gpsid:v1:new-bike"].totalSeconds, 1800);
+  assert.equal(unified.songs["gpsid:v1:new-bike"].playCount, 7);
+  assert.equal(unified.songs["gpsid:v1:old-tao"], undefined, "English artist + subtitle gpsid must merge into Simplified track");
+  assert.equal(unified.songs["gpsid:v1:new-tao"].artist, "陶喆");
+  assert.equal(unified.songs["gpsid:v1:new-tao"].totalSeconds, 765);
+  assert.equal(unified.songs["gpsid:v1:lxl-gem-new"].totalSeconds, 280, "G.E.M. cover of 李香兰 merges only into 邓紫棋");
+  assert.equal(unified.songs["gpsid:v1:lxl-jacky-new"].totalSeconds, 792, "Jacky Cheung cover of 李香兰 merges only into 张学友");
 }
 
 function testHistoryCompareLabelFollowsSelectedRange() {

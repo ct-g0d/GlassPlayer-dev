@@ -15,6 +15,23 @@
       ]
     },
     {
+      version:"8.1.3", date:"2026-12-31", kind:"patch",
+      summary:"ONE NAME：新增繁简转换与中英文艺人别名自动归并，重命名或更换标签后历史记录自动合并为同一曲目，不再将同一位艺人或同一首歌拆成多个版本。",
+      sections:[
+        {title:"听歌记录自动统一",items:[
+          "内置繁简中文转换与常见中英文艺人别名映射（如 Eason Chan / 陳奕迅 → 陈奕迅、G.E.M. 鄧紫棋 → 邓紫棋、David Tao → 陶喆等），自动识别并剥离中文歌名后的英文副标题。",
+          "歌曲被重命名、繁转简或重新打标签后（即使生成新的曲目指纹），自动将孤立的旧听歌记录合并至新曲目，保留全部累计时长与播放次数，同时保持不同版本/翻唱彼此独立。",
+          "听歌榜单、最爱艺人及周/月趋势统计统一按规范艺人名归并，避免历史残留条目拆分同一位艺人的时长。"
+        ]}
+      ],english:{summary:"ONE NAME adds Traditional-to-Simplified CJK normalization and English/Chinese artist-alias unification so renamed or re-tagged songs automatically merge their listening history instead of splitting across versions.",sections:[
+        {title:"Automatic History Unification",items:[
+          "Built-in Traditional-to-Simplified CJK normalization, English/Chinese artist alias mapping (e.g., Eason Chan / 陳奕迅 → 陈奕迅, G.E.M. 鄧紫棋 → 邓紫棋, David Tao → 陶喆), and CJK English-subtitle stripping.",
+          "Renaming or re-tagging a track—even when its audio/content key changes—now automatically merges orphaned prior listening history into the renamed track without losing time or play counts, while keeping distinct remixes and covers separate.",
+          "Top rankings, Favorite Artist cards, and weekly/monthly artist charts now aggregate by canonical artist name so historical entries never split an artist."
+        ]}
+      ]}
+    },
+    {
       version:"8.1.2", date:"2026-12-31", kind:"patch",
       summary:"CLEAN HISTORY：移除听歌记录页中的「多设备听歌来源 / 最近同步记录」卡片，恢复原有简洁布局，同时保留后台 30 分钟增量同步与离线队列。",
       sections:[
