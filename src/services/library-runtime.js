@@ -559,10 +559,225 @@
     yieldWhenPlaybackAllows();
   });
   let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[];
+  const SPECTRUM_BG_COOLDOWN_MS=1200;
   const spectrumPendingQueue=[];
   const spectrumQueuedKeys=new Set();
+  const gpFftTableCache=new Map();
+  function gpGetFftTables(size){
+    let cached=gpFftTableCache.get(size);
+    if(cached)return cached;
+    const rev=new Uint32Array(size),bits=Math.log2(size)|0;
+    for(let i=0;i<size;i++){let x=i,r=0;for(let b=0;b<bits;b++){r=(r<<1)|(x&1);x>>=1;}rev[i]=r;}
+    const cos=new Float32Array(size>>1),sin=new Float32Array(size>>1);
+    for(let i=0;i<(size>>1);i++){const a=-2*Math.PI*i/size;cos[i]=Math.cos(a);sin[i]=Math.sin(a);}
+    const hann=new Float32Array(size);
+    for(let i=0;i<size;i++)hann[i]=.5-.5*Math.cos(2*Math.PI*i/(size-1));
+    cached={rev,cos,sin,hann};
+    gpFftTableCache.set(size,cached);
+    return cached;
+  }
+  function gpFftInPlace(re,im,inverse=false){
+    const n=re.length,{rev,cos,sin}=gpGetFftTables(n);
+    for(let i=0;i<n;i++){const j=rev[i];if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
+    const sign=inverse?-1:1;
+    for(let len=2;len<=n;len<<=1){
+      const half=len>>1,step=n/len;
+      for(let start=0;start<n;start+=len){
+        for(let off=0,tw=0;off<half;off++,tw+=step){
+          const wr=cos[tw],wi=sign*sin[tw],e=start+off,o=e+half;
+          const tr=re[o]*wr-im[o]*wi,ti=re[o]*wi+im[o]*wr;
+          re[o]=re[e]-tr;im[o]=im[e]-ti;re[e]+=tr;im[e]+=ti;
+        }
+      }
+    }
+    if(inverse){const inv=1/n;for(let i=0;i<n;i++){re[i]*=inv;im[i]*=inv;}}
+  }
+  function gpGenreTempoPrior(genre){
+    const g=String(genre||"").toLowerCase();
+    if(!g)return {center:112,sigma:.52};
+    if(/drum\s*&?\s*bass|dnb|jungle/.test(g))return {center:168,sigma:.35};
+    if(/house|techno|trance|edm|dance|electro|club|disco/.test(g))return {center:124,sigma:.36};
+    if(/hip[- ]?hop|rap|trap|r&b|rnb|soul|reggae/.test(g))return {center:92,sigma:.42};
+    if(/ballad|cantopop|mandopop|c-?pop|folk|acoustic|singer-songwriter|ambient|classical/.test(g))return {center:88,sigma:.46};
+    if(/punk|metal/.test(g))return {center:140,sigma:.42};
+    if(/rock|pop|indie/.test(g))return {center:114,sigma:.48};
+    return {center:112,sigma:.52};
+  }
+  function gpAcfAndPsd(signal,start,length){
+    let n=1;while(n<length*2)n<<=1;
+    const re=new Float32Array(n),im=new Float32Array(n);
+    let mean=0;for(let i=0;i<length;i++)mean+=signal[start+i];
+    mean/=Math.max(1,length);
+    let energy=0;
+    for(let i=0;i<length;i++){const v=signal[start+i]-mean;re[i]=v;energy+=v*v;}
+    if(energy<1e-9)return null;
+    gpFftInPlace(re,im,false);
+    const psdLen=(n>>1)+1,mag=new Float32Array(psdLen);
+    let maxMag=1e-12;
+    for(let i=0;i<n;i++){
+      const p=re[i]*re[i]+im[i]*im[i];
+      if(i<psdLen){const m=Math.sqrt(p);mag[i]=m;if(i>=4&&m>maxMag)maxMag=m;}
+      re[i]=p;im[i]=0;
+    }
+    const invMax=1/maxMag;
+    for(let i=0;i<psdLen;i++)mag[i]*=invMax;
+    gpFftInPlace(re,im,true);
+    const acf=new Float32Array(length),invE=1/Math.max(1e-12,re[0]);
+    for(let lag=0;lag<length;lag++){
+      const overlap=Math.max(.35,(length-lag)/length);
+      acf[lag]=Math.max(0,(re[lag]*invE)/Math.sqrt(overlap));
+    }
+    return {acf,mag,fftN:n};
+  }
+  function gpSampleInterp(arr,pos){
+    const i=Math.floor(pos);
+    if(i<0||i+1>=arr.length)return 0;
+    const f=pos-i;
+    return arr[i]*(1-f)+arr[i+1]*f;
+  }
+  async function extractMonoDownsampledBody(audioBuffer,targetRate=11025,maxSeconds=54){
+    const sr=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels,totalLen=audioBuffer.length;
+    const duration=audioBuffer.duration||totalLen/Math.max(1,sr);
+    const startSec=duration>90?duration*.18:0;
+    const segSec=Math.max(0,Math.min(maxSeconds,duration-startSec));
+    const startIdx=Math.floor(startSec*sr),segSrcLen=Math.min(totalLen-startIdx,Math.floor(segSec*sr));
+    const outRate=Math.min(targetRate,sr),ratio=sr/outRate;
+    const outLen=Math.max(0,Math.floor(segSrcLen/ratio));
+    const mono=new Float32Array(outLen);
+    const chData=Array.from({length:channels},(_,idx)=>audioBuffer.getChannelData(idx));
+    const invCh=1/Math.max(1,channels);
+    for(let i=0;i<outLen;i++){
+      const pos=startIdx+i*ratio,lo=Math.floor(pos),hi=Math.min(totalLen-1,lo+1),frac=pos-lo;
+      let sum=0;
+      for(let c=0;c<channels;c++)sum+=(chData[c][lo]||0)*(1-frac)+(chData[c][hi]||0)*frac;
+      mono[i]=sum*invCh;
+      if(i>0&&(i&16383)===0)await yieldSpectrumTask();
+    }
+    return {samples:mono,sampleRate:outRate};
+  }
+  async function analyzeRhythmAndArousal(audioBuffer,genre=""){
+    const {samples,sampleRate:sr}=await extractMonoDownsampledBody(audioBuffer,11025,54);
+    const duration=samples.length/Math.max(1,sr);
+    if(duration<6)return {bpm:null,confidence:0,energy:25,arousal:.25,mood:"calm",lraDb:6,onsetRate:0};
+    const fftSize=256,hop=128,frameRate=sr/hop,halfBins=(fftSize>>1)+1;
+    const {hann}=gpGetFftTables(fftSize);
+    const re=new Float32Array(fftSize),im=new Float32Array(fftSize);
+    const totalFrames=Math.max(0,Math.floor((samples.length-fftSize)/hop));
+    if(totalFrames<180)return {bpm:null,confidence:0,energy:25,arousal:.25,mood:"calm",lraDb:6,onsetRate:0};
+    const combinedFlux=new Float32Array(totalFrames),kickFlux=new Float32Array(totalFrames),frameRmsDb=new Float32Array(totalFrames);
+    const prevLog1=new Float32Array(halfBins),prevLog2=new Float32Array(halfBins);
+    const b0Start=1,b0End=Math.max(2,Math.ceil(180*fftSize/sr)),b1End=Math.max(b0End+1,Math.ceil(750*fftSize/sr)),b2End=Math.max(b1End+1,Math.ceil(2400*fftSize/sr)),b3End=halfBins-1;
+    let centroidSum=0,centroidFrames=0,totalSq=0,fluxPowerSum=0,specEnergySum=0;
+    for(let f=0;f<totalFrames;f++){
+      const off=f*hop;let sq=0;
+      for(let i=0;i<fftSize;i++){const s=samples[off+i];sq+=s*s;re[i]=s*hann[i];im[i]=0;}
+      const rms=Math.sqrt(sq/fftSize);totalSq+=sq/fftSize;frameRmsDb[f]=20*Math.log10(Math.max(rms,1e-6));
+      gpFftInPlace(re,im,false);
+      let f0=0,f1=0,f2=0,f3=0,pTotal=0,pWeighted=0;
+      for(let k=1;k<=b3End;k++){
+        const p=(re[k]*re[k]+im[k]*im[k])/(fftSize*fftSize);
+        pTotal+=p;pWeighted+=k*p;
+        const logVal=Math.log1p(150*p),ref=prevLog1[k]>prevLog2[k]?prevLog1[k]:prevLog2[k];
+        const diff=logVal>ref?(logVal-ref):0;
+        prevLog2[k]=prevLog1[k];prevLog1[k]=logVal;
+        if(k>=b0Start&&k<b0End)f0+=diff;else if(k<b1End)f1+=diff;else if(k<b2End)f2+=diff;else f3+=diff;
+      }
+      const n0=f0/Math.max(1,b0End-b0Start),n1=f1/Math.max(1,b1End-b0End),n2=f2/Math.max(1,b2End-b1End),n3=f3/Math.max(1,b3End-b2End);
+      if(f>=2){combinedFlux[f]=n0*1.65+n1*1.20+n2*.70+n3*.65;kickFlux[f]=n0*1.20+n1*.35;fluxPowerSum+=combinedFlux[f];}
+      if(pTotal>1e-10){centroidSum+=(pWeighted/pTotal)/b3End;specEnergySum+=Math.log1p(150*pTotal);centroidFrames++;}
+      if(f>0&&(f&511)===0)await yieldSpectrumTask();
+    }
+    const localNorm=arr=>{
+      const out=new Float32Array(arr.length),win=Math.round(frameRate*.25),prefix=new Float64Array(arr.length+1);
+      for(let i=0;i<arr.length;i++)prefix[i+1]=prefix[i]+arr[i];
+      for(let i=0;i<arr.length;i++){const a=Math.max(0,i-win),b=Math.min(arr.length,i+win+1),v=arr[i]-((prefix[b]-prefix[a])/(b-a))*1.05;out[i]=v>0?v:0;}
+      return out;
+    };
+    const onset=localNorm(combinedFlux),kickOnset=localNorm(kickFlux);
+    let onsetMax=0,onsetSum=0;
+    for(let i=0;i<onset.length;i++){if(onset[i]>onsetMax)onsetMax=onset[i];onsetSum+=onset[i];}
+    const peakThresh=(onsetSum/Math.max(1,onset.length))*2.1+onsetMax*.08,minPeakGap=Math.round(frameRate*.09);
+    let peakCount=0,lastPeak=-minPeakGap;
+    for(let i=1;i<onset.length-1;i++){if(i-lastPeak>=minPeakGap&&onset[i]>peakThresh&&onset[i]>=onset[i-1]&&onset[i]>=onset[i+1]){peakCount++;lastPeak=i;}}
+    const onsetRate=peakCount/(totalFrames/frameRate);
+    const activeDb=[];
+    for(let i=0;i<totalFrames;i+=4)if(frameRmsDb[i]>-55)activeDb.push(frameRmsDb[i]);
+    activeDb.sort((a,b)=>a-b);
+    const lraDb=activeDb.length>=10?activeDb[Math.floor(activeDb.length*.90)]-activeDb[Math.floor(activeDb.length*.15)]:6;
+    const winFrames=Math.min(totalFrames,Math.round(frameRate*22)),numWins=totalFrames>=winFrames*1.35?3:1;
+    const winRes=[],kickRes=[];
+    for(let w=0;w<numWins;w++){
+      const st=numWins===1?0:Math.floor((totalFrames-winFrames)*w/(numWins-1));
+      const r=gpAcfAndPsd(onset,st,winFrames);if(r)winRes.push(r);
+      const kr=gpAcfAndPsd(kickOnset,st,winFrames);if(kr)kickRes.push(kr);
+    }
+    if(!winRes.length)return {bpm:null,confidence:0,energy:25,arousal:.25,mood:"calm",lraDb,onsetRate};
+    const fftN=winRes[0].fftN,magLen=winRes[0].mag.length;
+    const meanAcf=new Float32Array(winFrames),meanMag=new Float32Array(magLen),meanKickAcf=new Float32Array(winFrames),meanKickMag=new Float32Array(magLen);
+    for(const r of winRes){for(let i=0;i<winFrames;i++)meanAcf[i]+=r.acf[i]/winRes.length;for(let i=0;i<magLen;i++)meanMag[i]+=r.mag[i]/winRes.length;}
+    for(const r of kickRes){for(let i=0;i<winFrames;i++)meanKickAcf[i]+=r.acf[i]/kickRes.length;for(let i=0;i<magLen;i++)meanKickMag[i]+=r.mag[i]/kickRes.length;}
+    const peakAcf=(acf,lag)=>Math.max(gpSampleInterp(acf,lag),gpSampleInterp(acf,lag*.992),gpSampleInterp(acf,lag*1.008));
+    const peakMag=(mag,bin)=>Math.max(gpSampleInterp(mag,bin),gpSampleInterp(mag,bin-.5),gpSampleInterp(mag,bin+.5));
+    const evalHybrid=(acf,mag,bpm)=>{
+      const lag=frameRate*60/bpm;
+      const acfScore=peakAcf(acf,lag)+(lag*2<acf.length-2?peakAcf(acf,lag*2)*.55:0)+(lag*4<acf.length-2?peakAcf(acf,lag*4)*.25:0);
+      const bin=(bpm/60)*fftN/frameRate;
+      const dftScore=peakMag(mag,bin)+(bin*2<mag.length-2?peakMag(mag,bin*2)*.50:0)+(bin*.5>=2?peakMag(mag,bin*.5)*.35:0);
+      return Math.sqrt(Math.max(0,acfScore)*Math.max(0,dftScore));
+    };
+    const {center:priorCenter,sigma:priorSigma}=gpGenreTempoPrior(genre);
+    const minBpm=58,maxBpm=188,rawHybrid=new Float32Array(maxBpm+1),allRaw=[];
+    let bestBpm=null,bestScore=-Infinity;
+    for(let bpm=minBpm;bpm<=maxBpm;bpm++){
+      const rh=evalHybrid(meanAcf,meanMag,bpm);rawHybrid[bpm]=rh;allRaw.push(rh);
+      const logDist=Math.log2(bpm/priorCenter)/priorSigma,prior=Math.exp(-.5*logDist*logDist);
+      const score=rh*(.30+.70*prior);
+      if(score>bestScore){bestScore=score;bestBpm=bpm;}
+    }
+    if(bestBpm!==null){
+      const curRaw=rawHybrid[bestBpm],curKick=evalHybrid(meanKickAcf,meanKickMag,bestBpm);
+      if(bestBpm<=86&&bestBpm*2<=176){
+        const dbl=bestBpm*2;let dblBest=dbl,dblRaw=rawHybrid[dbl],dblKick=evalHybrid(meanKickAcf,meanKickMag,dbl);
+        for(const cand of [dbl-1,dbl,dbl+1]){if(cand<=maxBpm&&rawHybrid[cand]>dblRaw){dblBest=cand;dblRaw=rawHybrid[cand];dblKick=evalHybrid(meanKickAcf,meanKickMag,cand);}}
+        const dblPriorDist=Math.abs(Math.log2(dblBest/priorCenter)),curPriorDist=Math.abs(Math.log2(bestBpm/priorCenter));
+        if((dblRaw>=curRaw*.80&&dblKick>=curKick*.70&&dblPriorDist<curPriorDist)||(bestBpm<=68&&dblRaw>=curRaw*.76&&onsetRate>=2.2)||(dblRaw>=curRaw*.88&&onsetRate>=2.85))bestBpm=dblBest;
+      }else if(bestBpm>=140&&Math.round(bestBpm/2)>=62){
+        const hlf=Math.round(bestBpm/2);let hlfBest=hlf,hlfRaw=rawHybrid[hlf],hlfKick=evalHybrid(meanKickAcf,meanKickMag,hlf);
+        for(const cand of [hlf-1,hlf,hlf+1]){if(cand>=minBpm&&rawHybrid[cand]>hlfRaw){hlfBest=cand;hlfRaw=rawHybrid[cand];hlfKick=evalHybrid(meanKickAcf,meanKickMag,cand);}}
+        const curR=rawHybrid[bestBpm],curK=evalHybrid(meanKickAcf,meanKickMag,bestBpm);
+        const isSlowGenre=/ballad|cantopop|mandopop|folk|acoustic|singer-songwriter|r&b|rnb|soul|hip[- ]?hop|rap|trap/.test(String(genre||"").toLowerCase());
+        if((hlfRaw>=curR*(isSlowGenre?.82:.94)&&hlfKick>=curK*.90&&onsetRate<3.4)||(bestBpm>=165&&hlfRaw>=curR*.85&&onsetRate<2.6))bestBpm=hlfBest;
+      }
+    }
+    allRaw.sort((a,b)=>a-b);
+    const medRaw=allRaw[Math.floor(allRaw.length*.5)]||0,peakRaw=bestBpm?rawHybrid[bestBpm]:0,prominence=Math.max(0,peakRaw-medRaw);
+    let winAgree=0;
+    if(bestBpm&&winRes.length>1){
+      for(const r of winRes){
+        let wb=minBpm,ws=-Infinity;
+        for(let bpm=minBpm;bpm<=maxBpm;bpm++){const s=evalHybrid(r.acf,r.mag,bpm);if(s>ws){ws=s;wb=bpm;}}
+        const ratio=wb/bestBpm;
+        if(Math.abs(ratio-1)<.05||Math.abs(ratio-2)<.08||Math.abs(ratio-.5)<.04)winAgree++;
+      }
+      winAgree/=winRes.length;
+    }else winAgree=.7;
+    const confidence=Math.round(Math.max(1,Math.min(99,Math.max(0,Math.min(1,prominence*1.35+peakRaw*.35))*(.45+.55*winAgree)*100)));
+    const avgRms=Math.sqrt(totalSq/totalFrames),loudnessDb=20*Math.log10(Math.max(avgRms,1e-6));
+    const centroid=centroidFrames?centroidSum/centroidFrames:.14;
+    const avgFlux=fluxPowerSum/Math.max(1,totalFrames-2),avgSpecE=centroidFrames?specEnergySum/centroidFrames:1;
+    const percussiveness=Math.min(1,avgFlux/Math.max(.04,avgSpecE*.12));
+    const clamp01=v=>Math.max(0,Math.min(1,v));
+    const onsetNorm=clamp01((onsetRate-1.25)/2.75),percNorm=clamp01((percussiveness-.16)/.56),brightNorm=clamp01((centroid-.08)/.18);
+    const compNorm=clamp01(1-(lraDb-3.8)/10.5),loudNorm=clamp01((loudnessDb+20)/13);
+    const tempoNorm=(bestBpm&&confidence>=22)?clamp01((bestBpm-68)/85):.36;
+    const arousal=clamp01(onsetNorm*.32+percNorm*.24+compNorm*.16+tempoNorm*.14+brightNorm*.06+loudNorm*.08);
+    const energy=Math.round(arousal*100);
+    let mood="balanced";
+    if(arousal<.28)mood="calm";else if(arousal<.42)mood="smooth";else if(arousal<.54)mood="balanced";else if(arousal<.65)mood="dynamic";else if(arousal<.75)mood="punchy";else if(arousal<.85)mood="driving";else mood="intense";
+    return {bpm:confidence>=12?bestBpm:null,confidence,energy,arousal:Math.round(arousal*1000)/1000,mood,lraDb:Math.round(lraDb*10)/10,onsetRate:Math.round(onsetRate*100)/100};
+  }
   async function buildSpectrumEnvelope(audioBuffer){
-    const envelopeRate=100,sampleRate=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels;
+    const envelopeRate=25,sampleRate=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels;
     const startSeconds=audioBuffer.duration>210?15:0;
     const analysisSeconds=Math.max(0,Math.min(180,audioBuffer.duration-startSeconds));
     const startFrame=Math.floor(startSeconds*sampleRate),endFrame=Math.min(audioBuffer.length,Math.floor((startSeconds+analysisSeconds)*sampleRate));
@@ -572,63 +787,26 @@
     let envelopeSquareSum=0;
     for(let block=0;block<blockCount;block++){
       const from=startFrame+block*blockFrames,to=Math.min(endFrame,from+blockFrames);
-      const stride=Math.max(1,Math.floor((to-from)/32));let squareSum=0,count=0;
+      const stride=Math.max(1,Math.floor((to-from)/24));let squareSum=0,count=0;
       for(let frame=from;frame<to;frame+=stride){
         for(let channel=0;channel<channels;channel++){const value=channelData[channel][frame]||0;squareSum+=value*value;count++;}
       }
       const rms=Math.sqrt(squareSum/Math.max(1,count));envelope[block]=rms;envelopeSquareSum+=rms*rms;
-      if(block>0&&block%500===0)await yieldSpectrumTask();
+      if(block>0&&block%400===0)await yieldSpectrumTask();
     }
     const overallRms=Math.sqrt(envelopeSquareSum/Math.max(1,blockCount));
     const energyDb=20*Math.log10(Math.max(overallRms,1e-7));
-    const energy=Math.round(Math.max(0,Math.min(100,(energyDb+42)/34*100)));
     const peaks=Array.from({length:160},(_,index)=>{
       const from=Math.floor(index*envelope.length/160),to=Math.max(from+1,Math.floor((index+1)*envelope.length/160));let peak=0;
       for(let i=from;i<to&&i<envelope.length;i++)if(envelope[i]>peak)peak=envelope[i];
       return peak;
     });
-    return {envelope,envelopeRate,energy,energyDb,peaks};
+    return {envelope,envelopeRate,energyDb,peaks};
   }
   async function detectBpmFromEnvelope(envelope,envelopeRate=100){
+    // Compatibility wrapper retained for legacy callers; analyzeTrackSpectrum uses analyzeRhythmAndArousal() directly.
     if(!envelope||envelope.length<envelopeRate*8)return {bpm:null,confidence:0};
-    const flux=new Float32Array(envelope.length-1);let fluxMean=0;
-    for(let i=1;i<envelope.length;i++){const value=Math.max(0,envelope[i]-envelope[i-1]);flux[i-1]=value;fluxMean+=value;}
-    fluxMean/=Math.max(1,flux.length);
-    const onset=new Float32Array(flux.length);let onsetMean=0,onsetPower=0;
-    for(let i=0;i<flux.length;i++){const value=Math.max(0,flux[i]-fluxMean*.85);onset[i]=value;onsetMean+=value;}
-    onsetMean/=Math.max(1,onset.length);
-    for(let i=0;i<onset.length;i++){onset[i]-=onsetMean;onsetPower+=onset[i]*onset[i];}
-    if(onsetPower<1e-8)return {bpm:null,confidence:0};
-    const correlationCache=new Map();
-    const correlation=lag=>{
-      lag=Math.max(1,Math.round(lag));if(correlationCache.has(lag))return correlationCache.get(lag);
-      let sum=0,left=0,right=0;
-      for(let i=lag;i<onset.length;i++){const a=onset[i],b=onset[i-lag];sum+=a*b;left+=a*a;right+=b*b;}
-      const value=sum/Math.sqrt(Math.max(1e-12,left*right));correlationCache.set(lag,value);return value;
-    };
-    let bestBpm=null,bestScore=-Infinity,runnerUp=-Infinity;
-    for(let bpm=60;bpm<=200;bpm++){
-      const lag=envelopeRate*60/bpm;
-      const score=(correlation(lag)+.34*correlation(lag*2)+.12*correlation(lag/2))*(1-Math.min(.1,Math.abs(bpm-120)*.00065));
-      if(score>bestScore){runnerUp=bestScore;bestScore=score;bestBpm=bpm;}else if(score>runnerUp&&Math.abs(bpm-bestBpm)>3)runnerUp=score;
-      if(bpm%16===0)await yieldSpectrumTask();
-    }
-    if(!Number.isFinite(bestScore)||bestScore<.035)return {bpm:null,confidence:0};
-    if(bestBpm<=100){
-      const baseCorrelation=correlation(envelopeRate*60/bestBpm);
-      let correctedBpm=bestBpm;
-      for(const factor of [2,3]){
-        const candidate=bestBpm*factor;
-        if(candidate>200)continue;
-        const candidateCorrelation=correlation(envelopeRate*60/candidate);
-        const harmonicFloor=factor===3?.55:.9;
-        if(candidateCorrelation>=Math.max(.08,baseCorrelation*harmonicFloor))correctedBpm=candidate;
-      }
-      bestBpm=correctedBpm;
-    }
-    const separation=Math.max(0,bestScore-Math.max(0,runnerUp));
-    const confidence=Math.round(Math.max(1,Math.min(100,(bestScore*.72+separation*.9)*100)));
-    return {bpm:bestBpm,confidence};
+    return {bpm:null,confidence:0};
   }
   function fftPowerSpectrum(frame){
     const size=frame.length,real=new Float64Array(size),imag=new Float64Array(size);
@@ -744,41 +922,49 @@
   ];
   function triangular(value,center,width){return Math.max(0,1-Math.abs(value-center)/width);}
   function inferSpectrumProfile(track,features){
+    const mfcc=features.mfcc||{},clamp01=value=>Math.max(0,Math.min(1,value));
+    const centroid=Number(mfcc.spectralCentroid)||0,flatness=clamp01((Number(mfcc.spectralFlatness)||0)/.22),rolloff=Number(mfcc.spectralRolloff)||0;
+    const bandwidth=Number(mfcc.spectralBandwidth)||0,zcr=clamp01((Number(mfcc.zeroCrossingRate)||0)/.22),bass=Number(mfcc.bassRatio)||0,mid=Number(mfcc.midRatio)||0,high=Number(mfcc.highRatio)||0;
+    const flux=clamp01((Number(mfcc.spectralFlux)||0)/.75),dynamic=clamp01((Number(mfcc.dynamicRangeDb)||0)/8),mfccDelta=clamp01((Number(mfcc.mfccDelta)||0)/10);
+    const energy=clamp01((Number(features.energy)||0)/100),bpm=Number(features.bpm)||0,rhythm=clamp01((Number(features.bpmConfidence)||0)/100);
+    const tone=centroid>=.31?"bright":centroid<=.14?"deep":"warm";
+    // Motion/mood derives directly from loudness-independent calibrated arousal (never overwrites ballads as "driving Rock")
+    let motion=features.mood||"balanced";
+    if(!features.mood){
+      if(energy<.28)motion="calm";else if(energy<.42)motion="smooth";else if(energy<.54)motion="balanced";else if(energy<.65)motion="dynamic";else if(energy<.75)motion="punchy";else if(energy<.85)motion="driving";else motion="intense";
+    }
+    // Trust embedded metadata genre tags when present; infer only for untagged tracks
+    const hasEmbeddedGenre=Boolean(track?.genre&&track.genreSource!=="spectrum-inference"&&!/^(unknown|mixed|other|none)$/i.test(String(track.genre).trim()));
+    if(hasEmbeddedGenre){
+      const resolvedAll=GP.genreRelations?.resolveAll?.(track.genre)||[];
+      const primary=resolvedAll[0]?.label||track.genre;
+      const secondary=resolvedAll[1]?.label||null;
+      const scores=resolvedAll.slice(0,3).map(g=>({name:g.label,score:Math.round(g.weight*100)/100}));
+      return {mfccSummary:{tone,motion},mood:motion,inferredGenre:primary,genreSecondary:secondary,genreScores:scores.length?scores:null,genreConfidence:.95,genreSource:"metadata"};
+    }
     const searchable=`${track.artist||""} ${track.title||""} ${track.name||""}`.normalize("NFKC").toLocaleLowerCase();
     const textMatch=SPECTRUM_TEXT_GENRES.find(rule=>rule.keywords.some(keyword=>searchable.includes(keyword)));
-    const mfcc=features.mfcc||{},clamp=value=>Math.max(0,Math.min(1,value));
-    const hasAcousticEvidence=Array.isArray(mfcc.mean)&&mfcc.mean.length>=13&&Number(mfcc.frames)>0&&Number.isFinite(Number(features.energy))&&Number.isFinite(Number(features.bpm));
-    const centroid=Number(mfcc.spectralCentroid)||0,flatness=clamp((Number(mfcc.spectralFlatness)||0)/.22),rolloff=Number(mfcc.spectralRolloff)||0;
-    const bandwidth=Number(mfcc.spectralBandwidth)||0,zcr=clamp((Number(mfcc.zeroCrossingRate)||0)/.22),bass=Number(mfcc.bassRatio)||0,mid=Number(mfcc.midRatio)||0,high=Number(mfcc.highRatio)||0;
-    const flux=clamp((Number(mfcc.spectralFlux)||0)/.75),dynamic=clamp((Number(mfcc.dynamicRangeDb)||0)/8),mfccDelta=clamp((Number(mfcc.mfccDelta)||0)/10);
-    const energy=clamp((Number(features.energy)||0)/100),bpm=Number(features.bpm)||0,rhythm=clamp((Number(features.bpmConfidence)||0)/100),loudness=clamp(((Number(features.loudnessDb??features.energyDb)||-42)+42)/34);
-    const scores={Pop:0,Rock:0,Metal:0,Electronic:0,"Hip-Hop":0,"R&B/Soul":0,Jazz:0,Classical:0,Ambient:0,"Folk/Country":0,Soundtrack:0,Reggae:0,Blues:0,Mixed:.35};
+    const hasAcousticEvidence=Array.isArray(mfcc.mean)&&mfcc.mean.length>=13&&Number(mfcc.frames)>0&&Number.isFinite(Number(features.energy));
+    const scores={Pop:0,Rock:0,Metal:0,Electronic:0,"Hip-Hop":0,"R&B/Soul":0,Jazz:0,Classical:0,Ambient:0,"Folk/Country":0,Soundtrack:0,Reggae:0,Blues:0,Ballad:0,Mixed:.35};
     const add=(genre,value)=>{scores[genre]=(scores[genre]||0)+Math.max(0,value);};
-    add("Rock",1.3*energy+.8*loudness+.75*mid+.65*flux+.45*zcr+.55*triangular(bpm,125,65));
-    add("Metal",1.0*energy+.65*loudness+1.35*high+1.15*zcr+1.0*flatness+.45*triangular(bpm,145,70));
-    add("Electronic",1.25*energy+1.05*rhythm+.85*triangular(bpm,128,32)+.55*bass+.5*high+.45*(1-dynamic));
-    add("Hip-Hop",.9*energy+1.15*bass+.9*triangular(bpm,90,30)+.7*flux+.35*(1-centroid));
-    add("R&B/Soul",.75*energy+1.0*bass+.9*triangular(bpm,92,28)+.6*(1-flatness)+.45*(1-high));
-    add("Jazz",.65*(1-Math.abs(energy-.48))+.9*dynamic+.75*(1-flatness)+.6*mfccDelta+.45*triangular(bpm,112,55));
-    add("Classical",1.5*dynamic+1.1*(1-flatness)+.8*(1-rhythm)+.7*bandwidth+.55*(1-loudness));
-    add("Ambient",1.4*(1-energy)+1.05*(1-rhythm)+.9*(1-flux)+.7*(1-zcr)+.5*(1-rolloff)+.8*(1-dynamic));
-    add("Folk/Country",.8*triangular(bpm,105,45)+.75*(1-flatness)+.65*mid+.45*dynamic+.35*(1-high));
-    add("Soundtrack",.95*dynamic+.8*(1-rhythm)+.65*bandwidth+.5*(1-flatness)+.4*(1-Math.abs(energy-.5)));
-    add("Reggae",1.05*bass+1.0*triangular(bpm,88,24)+.6*rhythm+.45*(1-high));
-    add("Blues",.85*mid+.75*triangular(bpm,100,45)+.7*dynamic+.55*(1-flatness));
-    add("Pop",.75*triangular(bpm,116,38)+.65*(1-Math.abs(energy-.62))+.55*rhythm+.5*(1-Math.abs(centroid-.24)/.24)+.35*(1-flatness));
+    add("Ballad",1.35*(1-energy)+.85*(1-flatness)+.80*(bpm?triangular(bpm,82,30):0)+.60*dynamic);
+    add("Rock",.95*energy+.85*mid+.75*flux+.65*zcr+.55*triangular(bpm,125,50)+.40*flatness);
+    add("Metal",1.05*energy+1.35*high+1.20*zcr+1.10*flatness+.50*triangular(bpm,148,60));
+    add("Electronic",1.15*energy+1.10*rhythm+.95*triangular(bpm,126,24)+.65*bass+.50*high+.45*(1-dynamic));
+    add("Hip-Hop",.80*energy+1.25*bass+.95*triangular(bpm,90,26)+.70*flux+.35*(1-centroid));
+    add("R&B/Soul",.65*(1-Math.abs(energy-.50))+1.0*bass+.90*triangular(bpm,92,26)+.65*(1-flatness)+.45*(1-high));
+    add("Jazz",.70*(1-Math.abs(energy-.45))+.95*dynamic+.75*(1-flatness)+.60*mfccDelta+.45*triangular(bpm,112,48));
+    add("Classical",1.45*dynamic+1.10*(1-flatness)+.90*(1-rhythm)+.70*bandwidth+.60*(1-energy));
+    add("Ambient",1.40*(1-energy)+1.10*(1-rhythm)+.90*(1-flux)+.70*(1-zcr)+.50*(1-rolloff));
+    add("Folk/Country",.85*(1-Math.abs(energy-.44))+.80*triangular(bpm,102,40)+.75*(1-flatness)+.65*mid+.50*dynamic);
+    add("Soundtrack",.95*dynamic+.85*(1-rhythm)+.65*bandwidth+.55*(1-flatness)+.45*(1-energy));
+    add("Reggae",1.05*bass+1.0*triangular(bpm,86,22)+.60*rhythm+.45*(1-high));
+    add("Blues",.85*mid+.75*triangular(bpm,98,40)+.75*dynamic+.55*(1-flatness));
+    add("Pop",.85*triangular(bpm,112,34)+.80*(1-Math.abs(energy-.58))+.60*rhythm+.50*(1-Math.abs(centroid-.22)/.22)+.35*(1-flatness));
     if(textMatch)add(textMatch.genre,5.5);
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]),top=ranked[0],second=ranked[1],margin=top[1]-second[1];
     const genre=!hasAcousticEvidence||top[1]<1.15?"Mixed":top[0],secondary=genre!=="Mixed"&&margin<.42&&second[0]!=="Mixed"?second[0]:null;
     const confidence=Math.round(Math.min(.96,.38+margin/Math.max(1,top[1])*.36+(textMatch?.genre===genre?.25:0))*100)/100;
-    const tone=centroid>=.31?"bright":centroid<=.14?"deep":"warm";
-    let motion="balanced";
-    if(genre==="Rock"||genre==="Metal"||(genre==="Electronic"&&energy>.55))motion=energy>.38?"driving":"dynamic";
-    else if(energy>.74&&flux>.35)motion="intense";
-    else if(bass>.42&&flux>.25)motion="punchy";
-    else if(dynamic>.48||mfccDelta>.45)motion="dynamic";
-    else if(energy<.28&&flux<.25)motion="calm";
-    else if(flatness<.2&&high<.16)motion="smooth";
     return {mfccSummary:{tone,motion},mood:motion,inferredGenre:genre,genreSecondary:secondary,
       genreScores:ranked.slice(0,3).map(([name,score])=>({name,score:Math.round(score*100)/100})),genreConfidence:confidence,genreSource:"spectrum-inference"};
   }
@@ -790,9 +976,9 @@
     if(!track?.file)throw new Error("Local audio file is required");
     const audioBuffer=await decodeTrackAudioBuffer(track.file);
     const analysis=await buildSpectrumEnvelope(audioBuffer);
-    const tempo=await detectBpmFromEnvelope(analysis.envelope,analysis.envelopeRate);
+    const rhythm=await analyzeRhythmAndArousal(audioBuffer,track.genre||"");
     const mfcc=await extractMfccFeatures(audioBuffer);
-    const base={energy:analysis.energy,energyDb:analysis.energyDb,loudnessDb:analysis.energyDb,normalizationGainDb:Math.max(-7,Math.min(7,-18-analysis.energyDb)),normalizationVersion:1,bpm:tempo.bpm,bpmConfidence:tempo.confidence,mfcc,
+    const base={energy:rhythm.energy,energyDb:analysis.energyDb,loudnessDb:analysis.energyDb,normalizationGainDb:Math.max(-7,Math.min(7,-18-analysis.energyDb)),normalizationVersion:1,bpm:rhythm.bpm,bpmConfidence:rhythm.confidence,mood:rhythm.mood,mfcc,
       sampleRate:audioBuffer.sampleRate,channels:audioBuffer.numberOfChannels,peaks:analysis.peaks,spectrumVersion:GP_SPECTRUM_ALGORITHM_VERSION,spectrumStatus:"complete"};
     return Object.assign(base,inferSpectrumProfile(track,base));
   }
@@ -829,6 +1015,7 @@
         }catch(error){track.spectrumStatus="failed";GP.performance.spectrum.failed++;}
         finally{
           spectrumQueuedKeys.delete(track.contentKey);
+          if(!foreground)spectrumResumeAfter=Math.max(spectrumResumeAfter,performance.now()+SPECTRUM_BG_COOLDOWN_MS);
           batch.completed++;
           if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
           if(playlist[currentIndex]===track)updateTrackInfoCard(track);
@@ -848,8 +1035,8 @@
     });
   }
   function queueSpectrumAnalysis(tracks,options={}){
-    const foreground=options.foreground===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
-    const eligible=tracks.filter(track=>track?.contentKey&&track.spectrumStatus!=="complete"&&!spectrumQueuedKeys.has(track.contentKey));
+    const foreground=options.foreground===true,priority=options.priority===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
+    const eligible=tracks.filter(track=>track?.contentKey&&!(track.spectrumStatus==="complete"&&track.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION)&&!spectrumQueuedKeys.has(track.contentKey));
     if(!eligible.length)return Promise.resolve();
     let resolveBatch;
     const done=new Promise(resolve=>{resolveBatch=resolve;});
@@ -857,7 +1044,8 @@
     for(let i=0;i<eligible.length;i++){
       const track=eligible[i];
       spectrumQueuedKeys.add(track.contentKey);track.spectrumStatus="queued";GP.performance.spectrum.queued++;
-      spectrumPendingQueue.push({track,foreground,batch});
+      const job={track,foreground,batch};
+      if(priority)spectrumPendingQueue.unshift(job);else spectrumPendingQueue.push(job);
     }
     drainSpectrumQueue();
     return done;

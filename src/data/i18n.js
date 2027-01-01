@@ -47,6 +47,7 @@
   
 
 
+  Object.assign(UI_EN,{"版本 8.2.1":"Ver. 8.2.1","当前版本 8.2.1 — PULSE ENGINE":"Current Version 8.2.1 — PULSE ENGINE","版本 8.2.1 — PULSE ENGINE":"Ver. 8.2.1 — PULSE ENGINE","PULSE ENGINE":"PULSE ENGINE"});
   Object.assign(UI_EN,{"版本 8.2.0":"Ver. 8.2.0","当前版本 8.2.0 — LIGHTWEIGHT":"Current Version 8.2.0 — LIGHTWEIGHT","版本 8.2.0 — LIGHTWEIGHT":"Ver. 8.2.0 — LIGHTWEIGHT","LIGHTWEIGHT":"LIGHTWEIGHT"});
   Object.assign(UI_EN,{"版本 8.1.3":"Ver. 8.1.3","当前版本 8.1.3 — ONE NAME":"Current Version 8.1.3 — ONE NAME","版本 8.1.3 — ONE NAME":"Ver. 8.1.3 — ONE NAME","ONE NAME":"ONE NAME"});
   Object.assign(UI_EN,{"版本 8.1.1":"Ver. 8.1.1","当前版本 8.1.1 — LIVE INDEX":"Current Version 8.1.1 — LIVE INDEX","版本 8.1.1 — LIVE INDEX":"Ver. 8.1.1 — LIVE INDEX","LIVE INDEX":"LIVE INDEX"});
