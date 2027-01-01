@@ -130,6 +130,7 @@
     if(autoplay===false)queueAlignOnNextPlayback=true;
     const t = playlist[idx];
     if(t?.isStudyTrack&&!t.coverUrl&&typeof ensureStudyTrackCover==="function")ensureStudyTrackCover(t);
+    else if(typeof hydrateActiveTrackArtwork==="function")hydrateActiveTrackArtwork(t);
     audio.src = ensureTrackMediaURL(t);
     if(audioCtx)applyDeckNormalization(activeIdx,t);
     lastTimeMark = 0;
@@ -151,6 +152,7 @@
     const standby = decks[toIdx];
     const t = playlist[idx];
     if(t?.isStudyTrack&&!t.coverUrl&&typeof ensureStudyTrackCover==="function")ensureStudyTrackCover(t);
+    else if(typeof hydrateActiveTrackArtwork==="function")hydrateActiveTrackArtwork(t);
     ensureTrackMediaURL(t);
     const now = audioCtx.currentTime, dur = Number.isFinite(durationOverride)?Math.max(.018,durationOverride):crossfadeSeconds;
     const gFrom = deckGains[fromIdx], gTo = deckGains[toIdx];

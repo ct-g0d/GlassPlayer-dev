@@ -342,8 +342,13 @@
     return clamp(evidence*.52+days*.28+features*.20,0,1);
   }
   async function buildUserPreferenceModel(){
-    let events=[];try{events=await GPDatabase.getBehaviorEvents()||[];}catch(error){return neuralModel;}
-    events=events.filter(event=>Date.now()-finiteNumber(event.timestamp,Date.now())<=270*86400000).sort((a,b)=>a.timestamp-b.timestamp).slice(-12000);
+    const cutoff=Date.now()-270*86400000;
+    let events=[];
+    try{
+      events=typeof GPDatabase.getRecentBehaviorEvents==="function"
+        ? (await GPDatabase.getRecentBehaviorEvents(cutoff,12000)||[])
+        : (await GPDatabase.getBehaviorEvents()||[]).filter(event=>Date.now()-finiteNumber(event.timestamp,Date.now())<=270*86400000).sort((a,b)=>a.timestamp-b.timestamp).slice(-12000);
+    }catch(error){return neuralModel;}
     const now=Date.now(),artist={},album={},genre={},timeGenre={},lastPlayed={},trackEvidence={};
     const bpm={sum:0,weight:0},energy={sum:0,weight:0},mfcc={sum:Array(13).fill(0),weight:0};
     const days=new Set(),explorationFeedback={};let effectiveEvents=0,featureEvents=0,acousticEvents=0;
