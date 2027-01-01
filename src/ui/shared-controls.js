@@ -889,21 +889,29 @@
     return result;
   }
   async function extractFLACMetadata(file){
-    const result={title:null,artist:null,album:null,date:null,genre:null};
+    const result={title:null,artist:null,album:null,date:null,genre:null,duration:null};
     try{
       const signature=new Uint8Array(await readFileBuffer(file,0,4));
       if(signature.length<4||String.fromCharCode(...signature)!=="fLaC")return result;
-      let offset=4;
+      let offset=4,gotVorbis=false;
       while(offset+4<=file.size){
         const header=new Uint8Array(await readFileBuffer(file,offset,4));if(header.length<4)break;
         const isLast=Boolean(header[0]&0x80),type=header[0]&0x7f,size=(header[1]<<16)|(header[2]<<8)|header[3],start=offset+4,end=start+size;
-        if(type===4){
+        if(type===0&&size>=18){
+          const info=new Uint8Array(await readFileBuffer(file,start,18));
+          if(info.length>=18){
+            const sampleRate=(info[10]<<12)|(info[11]<<4)|(info[12]>>4);
+            const totalSamples=((info[13]&0x0f)*0x100000000)+(((info[14]<<24)|(info[15]<<16)|(info[16]<<8)|info[17])>>>0);
+            if(sampleRate>0&&totalSamples>0)result.duration=totalSamples/sampleRate;
+          }
+        }else if(type===4){
           const block=await readFileBuffer(file,start,Math.min(file.size,end)-start),view=new DataView(block);if(block.byteLength<8)return result;
           let cursor=0;const vendorLength=view.getUint32(cursor,true);cursor+=4+vendorLength;if(cursor+4>block.byteLength)return result;const count=view.getUint32(cursor,true);cursor+=4;const values={TITLE:[],ARTIST:[],ALBUM:[],DATE:[],YEAR:[],GENRE:[]};
           for(let i=0;i<count&&cursor+4<=block.byteLength;i++){const length=view.getUint32(cursor,true);cursor+=4;if(cursor+length>block.byteLength)break;const text=new TextDecoder("utf-8").decode(new Uint8Array(block,cursor,length));cursor+=length;const eq=text.indexOf("=");if(eq>0){const key=text.slice(0,eq).toUpperCase(),value=cleanMetadataText(text.slice(eq+1));if(value&&values[key])values[key].push(value);}}
-          result.title=values.TITLE[0]||null;result.artist=cleanMetadataText(values.ARTIST.join(" / "))||null;result.album=values.ALBUM[0]||null;result.date=values.DATE[0]||values.YEAR[0]||null;result.genre=Array.from(new Set(values.GENRE)).join(" / ")||null;return result;
+          result.title=values.TITLE[0]||null;result.artist=cleanMetadataText(values.ARTIST.join(" / "))||null;result.album=values.ALBUM[0]||null;result.date=values.DATE[0]||values.YEAR[0]||null;result.genre=Array.from(new Set(values.GENRE)).join(" / ")||null;gotVorbis=true;
+          if(result.duration!==null)return result;
         }
-        offset=end;if(isLast)break;
+        offset=end;if(isLast||(gotVorbis&&result.duration!==null))break;
       }
     }catch(error){}
     return result;

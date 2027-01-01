@@ -181,11 +181,17 @@ const ownData = macxData ? path.join(macxData, 'glassplayer') : path.join(__dirn
 const folderMetaFile = (kind = 'music') => path.join(ownData, kind === 'study' ? 'study-folder.json' : 'music-folder.json');
 const musicFolderFile = () => folderMetaFile('music');
 const musicManifestFile = () => path.join(ownData, 'music-manifest.json');
+const rememberedFolderCache = { music: undefined, study: undefined };
 function rememberedFolder(kind = 'music') {
+  const key = kind === 'study' ? 'study' : 'music';
+  if (rememberedFolderCache[key] !== undefined) return rememberedFolderCache[key];
   try {
-    const dir = JSON.parse(fs.readFileSync(folderMetaFile(kind), 'utf8')).path;
-    return dir && fs.statSync(dir).isDirectory() ? dir : null;
-  } catch { return null; }
+    const dir = JSON.parse(fs.readFileSync(folderMetaFile(key), 'utf8')).path;
+    rememberedFolderCache[key] = dir && fs.statSync(dir).isDirectory() ? dir : null;
+  } catch {
+    rememberedFolderCache[key] = null;
+  }
+  return rememberedFolderCache[key];
 }
 const musicFolder = () => rememberedFolder('music');
 async function readMusicManifest() {
@@ -210,11 +216,13 @@ async function writeMusicManifest(payload) {
   return true;
 }
 async function rememberFolder(kind, dir) {
-  const file = folderMetaFile(kind);
+  const key = kind === 'study' ? 'study' : 'music';
+  const file = folderMetaFile(key);
   await fsp.mkdir(path.dirname(file), { recursive: true });
   const tmp = file + '.' + Date.now() + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify({ path: dir, savedAt: Date.now() }, null, 2), 'utf8');
   await fsp.rename(tmp, file);
+  rememberedFolderCache[key] = dir || null;
 }
 const rememberMusicFolder = (dir) => rememberFolder('music', dir);
 async function scanMusicFolder(root) {

@@ -12,15 +12,19 @@
       }
     },1500);
   }
-  let nativeEndPauseTimer=0,nativeEndPauseToken=0,nativeEndPausePending=false;
-  function clearNativeEndPause(){nativeEndPauseToken++;nativeEndPausePending=false;if(nativeEndPauseTimer){clearTimeout(nativeEndPauseTimer);nativeEndPauseTimer=0;}}
+  let nativeEndPauseTimer=0,nativeEndPauseToken=0,nativeEndPausePending=false,naturalEndDeck=null,naturalEndAt=0;
+  function clearNativeEndPause(){nativeEndPauseToken++;nativeEndPausePending=false;naturalEndDeck=null;naturalEndAt=0;if(nativeEndPauseTimer){clearTimeout(nativeEndPauseTimer);nativeEndPauseTimer=0;}}
   function deferNativeEndPause(deck){
-    clearNativeEndPause();nativeEndPausePending=true;const token=nativeEndPauseToken;
+    clearNativeEndPause();nativeEndPausePending=true;naturalEndDeck=deck;naturalEndAt=performance.now();const token=nativeEndPauseToken;
     nativeEndPauseTimer=setTimeout(()=>{
       if(token!==nativeEndPauseToken||deck!==audio)return;
-      nativeEndPauseTimer=0;nativeEndPausePending=false;emitListeningCheckpoint("pause");
+      nativeEndPauseTimer=0;
+      // If Chromium already marked the deck ended while main-thread/disk I/O delayed the ended callback,
+      // advance directly instead of clearing playback intent and stalling the queue.
+      if(deck.ended&&wantsPlayback){onEnded();return;}
+      nativeEndPausePending=false;emitListeningCheckpoint("pause");
       if(!pendingPlayToken)wantsPlayback=false;setPlaybackVisualState(false);
-    },32);
+    },2500);
   }
   let trackDetailRevision=0,trackDetailHoldUntil=0;
   let firstPlaybackQueueAlignment=true;
@@ -111,6 +115,7 @@
 
   function loadTrack(idx, autoplay){
     if(!Number.isInteger(idx)||idx<0 || idx>=playlist.length) return;
+    if(autoplay!==false&&typeof abortBackgroundSpectrumRead==="function")abortBackgroundSpectrumRead();
     clearNativeEndPause();
     // Keep the MediaSession continuous across natural track-end handoffs too (when isPlaying
     // briefly dipped on terminal pause while wantsPlayback remained true) by swapping decks
@@ -142,6 +147,7 @@
 
   function crossfadeTo(idx,durationOverride=null){
     if(!Number.isInteger(idx)||idx<0||idx>=playlist.length)return;
+    if(typeof abortBackgroundSpectrumRead==="function")abortBackgroundSpectrumRead();
     clearNativeEndPause();
     cancelAudioCtxIdleSuspend();
     if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
@@ -161,22 +167,36 @@
     applyDeckNormalization(toIdx,t);
     standby.currentTime = 0;
     const transitionToken=++playbackIntentToken;wantsPlayback=true;pendingPlayToken=transitionToken;
-    standby.play().then(()=>{
-      if(pendingPlayToken===transitionToken)pendingPlayToken=0;
-      if(transitionToken!==playbackIntentToken||!wantsPlayback){standby.pause();return;}
-      /* The fade starts only after Edge has actually started the new decoder.
-         Starting it at play() request time could finish a 24 ms ramp before
-         the first FLAC PCM frame arrived, exposing that frame at full gain. */
-      const fadeNow=audioCtx.currentTime;
-      gFrom.gain.cancelScheduledValues(fadeNow);gFrom.gain.setValueAtTime(gFrom.gain.value,fadeNow);
-      gTo.gain.cancelScheduledValues(fadeNow);gTo.gain.setValueAtTime(0,fadeNow);
-      gFrom.gain.linearRampToValueAtTime(0,fadeNow+dur);gTo.gain.linearRampToValueAtTime(1,fadeNow+dur);
-      crossfadeSwapTimer=setTimeout(()=>{
-        oldDeck.pause();
-        const settleNow=audioCtx.currentTime;gFrom.gain.cancelScheduledValues(settleNow);gFrom.gain.setValueAtTime(1,settleNow);
-        crossfading=false;crossfadeSwapTimer=null;
-      },dur*1000+60);
-    }).catch(()=>{if(transitionToken===playbackIntentToken){pendingPlayToken=0;pauseAudio();}});
+    const startStandby=(allowRetry=true)=>{
+      standby.play().then(()=>{
+        if(pendingPlayToken===transitionToken)pendingPlayToken=0;
+        if(transitionToken!==playbackIntentToken||!wantsPlayback){standby.pause();return;}
+        /* The fade starts only after Edge has actually started the new decoder.
+           Starting it at play() request time could finish a 24 ms ramp before
+           the first FLAC PCM frame arrived, exposing that frame at full gain. */
+        const fadeNow=audioCtx.currentTime;
+        gFrom.gain.cancelScheduledValues(fadeNow);gFrom.gain.setValueAtTime(gFrom.gain.value,fadeNow);
+        gTo.gain.cancelScheduledValues(fadeNow);gTo.gain.setValueAtTime(0,fadeNow);
+        gFrom.gain.linearRampToValueAtTime(0,fadeNow+dur);gTo.gain.linearRampToValueAtTime(1,fadeNow+dur);
+        crossfadeSwapTimer=setTimeout(()=>{
+          oldDeck.pause();
+          const settleNow=audioCtx.currentTime;gFrom.gain.cancelScheduledValues(settleNow);gFrom.gain.setValueAtTime(1,settleNow);
+          crossfading=false;crossfadeSwapTimer=null;
+        },dur*1000+60);
+      }).catch(()=>{
+        if(transitionToken!==playbackIntentToken||!wantsPlayback)return;
+        if(allowRetry){
+          setTimeout(()=>{
+            if(transitionToken!==playbackIntentToken||!wantsPlayback)return;
+            try{standby.load();}catch{}
+            startStandby(false);
+          },250);
+          return;
+        }
+        pendingPlayToken=0;pauseAudio();
+      });
+    };
+    startStandby(true);
 
     crossfading = true;
     const oldDeck = decks[fromIdx];
@@ -272,6 +292,7 @@
   }
   document.addEventListener("visibilitychange",syncPlaybackMotion120);
   function playAudio(){
+    if(typeof abortBackgroundSpectrumRead==="function")abortBackgroundSpectrumRead();
     clearNativeEndPause();
     if(typeof cancelAudioCtxIdleSuspend==="function")cancelAudioCtxIdleSuspend();
     ensureAudioCtx();
@@ -405,7 +426,8 @@
     loadTrack(idx, true);
   }
   function onEnded(){
-    if(!wantsPlayback||!isPlaying){if(!nativeEndPausePending)return;}
+    const recentNaturalEnd=naturalEndDeck===audio&&(performance.now()-naturalEndAt)<10000;
+    if(!wantsPlayback&&!isPlaying&&!nativeEndPausePending&&!recentNaturalEnd)return;
     clearNativeEndPause();
     if(crossfading) return; // already advanced proactively
     if(!playlist.length){pauseAudio();return;}
