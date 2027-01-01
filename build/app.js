@@ -1023,7 +1023,7 @@ window.GPModules.register = function register(name,factory){
   GPDatabase.use(gpIndexedDB);
   const GP=window.GP={
     generation:8,
-    version:"8.2.1",
+    version:"8.2.2",
     architecture:"Peregrine Lake",
     engines:{core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,recognition:"GP Bionic ID 1.0",neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`},
     paths:{core:["audio.js","database.js","analyzer.js","recognition.js"],ui:["timeline.js"],storage:["indexeddb.js"]},
@@ -1121,7 +1121,7 @@ window.GPModules.register = function register(name,factory){
       const ext=(entry.name.split(".").pop()||"").toLowerCase(),whole=part(0,size,AUDIO_TYPES[ext]||"");
       const addedAt=Number.isFinite(entry.addedAt)&&entry.addedAt>0?entry.addedAt:entry.lastModified;
       return Object.freeze({...whole,name:entry.name,lastModified:entry.lastModified,addedAt,webkitRelativePath:`${folderName}/${entry.rel}`,gpUrl:url,
-        arrayBuffer:()=>fetch(url).then(response=>response.arrayBuffer()),stream:()=>{const body=new TransformStream();fetch(url).then(response=>response.body.pipeTo(body.writable));return body.readable;}});
+        arrayBuffer:signal=>fetch(url,signal?{signal}:undefined).then(response=>response.arrayBuffer()),stream:()=>{const body=new TransformStream();fetch(url).then(response=>response.body.pipeTo(body.writable));return body.readable;}});
     }
     async function nativeFolderFiles(kind="music"){const bridge=nativeBridge(kind);if(!bridge)return [];const listing=await bridge.scan();return listing?listing.files.map(entry=>diskFile(entry,listing.name,kind)):[];}
     async function pickAndRememberFolderFor(kind="music",onSelected=()=>{}){
@@ -1207,6 +1207,7 @@ window.GPModules.register = function register(name,factory){
   
 
 
+  Object.assign(UI_EN,{"版本 8.2.2":"Ver. 8.2.2","当前版本 8.2.2 — QUIET DISK":"Current Version 8.2.2 — QUIET DISK","版本 8.2.2 — QUIET DISK":"Ver. 8.2.2 — QUIET DISK","QUIET DISK":"QUIET DISK"});
   Object.assign(UI_EN,{"版本 8.2.1":"Ver. 8.2.1","当前版本 8.2.1 — PULSE ENGINE":"Current Version 8.2.1 — PULSE ENGINE","版本 8.2.1 — PULSE ENGINE":"Ver. 8.2.1 — PULSE ENGINE","PULSE ENGINE":"PULSE ENGINE"});
   Object.assign(UI_EN,{"版本 8.2.0":"Ver. 8.2.0","当前版本 8.2.0 — LIGHTWEIGHT":"Current Version 8.2.0 — LIGHTWEIGHT","版本 8.2.0 — LIGHTWEIGHT":"Ver. 8.2.0 — LIGHTWEIGHT","LIGHTWEIGHT":"LIGHTWEIGHT"});
   Object.assign(UI_EN,{"版本 8.1.3":"Ver. 8.1.3","当前版本 8.1.3 — ONE NAME":"Current Version 8.1.3 — ONE NAME","版本 8.1.3 — ONE NAME":"Ver. 8.1.3 — ONE NAME","ONE NAME":"ONE NAME"});
@@ -1273,19 +1274,19 @@ window.GPModules.register = function register(name,factory){
   const RELEASES = [
     {
       version:"Unreleased", date:"待定", kind:"ideas",
-      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.1），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划将独立推荐评分器同步至 CT Music / Monochrome 首页货架，推进 Glass Player ↔ CinemaX 独立打包与逐词歌词精修。",
+      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.2），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划将独立推荐评分器同步至 CT Music / Monochrome 首页货架，推进 Glass Player ↔ CinemaX 独立打包与逐词歌词精修。",
       sections:[
         {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
-          "以 8.2.1 PULSE ENGINE 为桌面端基线，持续验证 3,500+ 曲库下的节拍精度、情绪校准、45/35/20 探索平衡与极低后台 CPU 占用。",
+          "以 8.2.2 QUIET DISK 为桌面端基线，持续验证 3,500+ 曲库下的零磁盘打满播放衔接、节拍精度、45/35/20 探索平衡与极低后台占用。",
           "将模块化推荐评分器（发现新歌、推荐专辑、推荐艺人）同步对接至 CT Music 网页端与 Monochrome 界面。"
         ]},
         {title:"Standalone Packaging & Future",items:[
           "规划将 Glass Player 与 CinemaX 精简为独立启动体验，逐步退役其余 Nexus 桌面模块，同时保留现有数据目录与 CT Node 同步兼容。",
           "继续完善逐词/Enhanced LRC 歌词同步、离线听歌统计归并与多设备无感同步。"
         ]}
-      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.1), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: wiring the modular recommendation scorers into CT Music / Monochrome shelves, standalone Glass Player / CinemaX packaging, and word-level lyrics refinement.",sections:[
+      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.2), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: wiring the modular recommendation scorers into CT Music / Monochrome shelves, standalone Glass Player / CinemaX packaging, and word-level lyrics refinement.",sections:[
         {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
-          "Maintain 8.2.1 PULSE ENGINE as the desktop baseline, tracking tempo accuracy, mood calibration, 45/35/20 discovery balance, and ultra-low idle CPU at 3,500+ tracks.",
+          "Maintain 8.2.2 QUIET DISK as the desktop baseline, tracking zero-stall playback continuity, tempo accuracy, 45/35/20 discovery balance, and quiet HDD/CPU usage at 3,500+ tracks.",
           "Connect the modular surface scorers (Discover New Tracks, Recommended Albums, Recommended Artists) into CT Music and Monochrome shelves."
         ]},
         {title:"Standalone Packaging & Future",items:[
@@ -1414,6 +1415,29 @@ window.GPModules.register = function register(name,factory){
         {title:"Security & Data Integrity (ctnode #39)",items:[
           "Locked down GP Vault PUT authentication so unauthenticated requests cannot tamper with desktop data.",
           "Eliminated listening-history double-counting and safely merged playlists and likes."
+        ]}
+      ]}
+    },
+    {
+      version:"8.2.2", date:"2027-01-01", kind:"patch",
+      summary:"QUIET DISK：彻底修复 3,500+ 大曲库后台分析打满 D 盘机械硬盘导致的曲目播完停播问题，消除 12 GB IndexedDB 冗余封面重写并加固自然播完自动切歌机制。",
+      sections:[
+        {title:"彻底消除 D 盘 I/O 打满与 IndexedDB 写风暴",items:[
+          "修复后台 Spectrum 3.0 调度在导入期间绕过播放暂停检测的问题，改为在播放、导入或重扫时严格暂停；空闲冷却调至 4.5 秒，且点击播放或切歌时通过 AbortController 立即中止进行中的后台整曲 FLAC 读取。",
+          "移除后台分析完成后对 trackCache 的冗余整行重写（不再反复读写多 MB 封面 Blob），仅写入轻量化 trackFeatures 表；并在主进程缓存音乐目录路径，消除每次音频 Range 请求的同步磁盘读取。",
+          "导入并发收敛为 HDD 友好档位（2 路）并在播放期间主动让路；FLAC 直接从 42 字节 STREAMINFO 头解析精确时长，跳过额外的音频元素探测。"
+        ]},
+        {title:"播完自动连播防卡死加固",items:[
+          "将自然播完 pause→ended 衔接窗口从 32ms 放宽至 2.5s 并增加结束态兜底，避免磁盘或主线程短暂卡顿误清播放意图导致播完停播；切歌解码瞬时失败时自动重试一次。"
+        ]}
+      ],english:{summary:"QUIET DISK fixes D: HDD saturation and post-song playback stalls on 3,500+ track libraries by stopping background Spectrum reads from fighting playback/imports, eliminating multi-GB coverBlob IndexedDB rewrites, and hardening end-of-track auto-advance.",sections:[
+        {title:"Eliminate HDD Saturation & IndexedDB Write Storm",items:[
+          "Fixed background Spectrum 3.0 scheduling bypassing playback checks during imports, raised idle cooldown to 4.5s, and added AbortController cancellation so starting playback immediately aborts any in-flight background FLAC read.",
+          "Stopped rewriting full trackCache rows (with multi-MB cover blobs) on every spectrum completion—saving only to lightweight trackFeatures—and cached the remembered music folder path in Electron's main process to remove synchronous disk reads on every Range request.",
+          "Throttled import concurrency to HDD-friendly 2 workers that yield to active playback, and parsed FLAC duration directly from STREAMINFO headers to skip extra audio element probes."
+        ]},
+        {title:"End-of-Track Continuity Hardening",items:[
+          "Raised the pause-before-ended grace window from 32ms to 2.5s with an ended-deck fallback so brief I/O or main-thread stalls never drop playback intent, and added a one-shot retry for transient standby.play() failures."
         ]}
       ]}
     },
@@ -5755,7 +5779,7 @@ window.GPModules.register = function register(name,factory){
       if(!generations.has(generation))generations.set(generation,new Map());
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
-    const activeVersion=String(window.GP?.version||"8.2.1");
+    const activeVersion=String(window.GP?.version||"8.2.2");
     const activeMatch=/^(\d+)\.(\d+)\.(\d+)$/.exec(activeVersion);
     const activeGen=activeMatch?activeMatch[1]:"8";
     const activeMinor=activeMatch?`${activeMatch[1]}.${activeMatch[2]}`:"8.2";
@@ -5769,7 +5793,7 @@ window.GPModules.register = function register(name,factory){
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.1 — PULSE ENGINE`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.2 — QUIET DISK`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -5784,7 +5808,7 @@ window.GPModules.register = function register(name,factory){
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.2.1 PULSE ENGINE.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.2.2 QUIET DISK.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
@@ -6914,21 +6938,29 @@ window.GPModules.register = function register(name,factory){
     return result;
   }
   async function extractFLACMetadata(file){
-    const result={title:null,artist:null,album:null,date:null,genre:null};
+    const result={title:null,artist:null,album:null,date:null,genre:null,duration:null};
     try{
       const signature=new Uint8Array(await readFileBuffer(file,0,4));
       if(signature.length<4||String.fromCharCode(...signature)!=="fLaC")return result;
-      let offset=4;
+      let offset=4,gotVorbis=false;
       while(offset+4<=file.size){
         const header=new Uint8Array(await readFileBuffer(file,offset,4));if(header.length<4)break;
         const isLast=Boolean(header[0]&0x80),type=header[0]&0x7f,size=(header[1]<<16)|(header[2]<<8)|header[3],start=offset+4,end=start+size;
-        if(type===4){
+        if(type===0&&size>=18){
+          const info=new Uint8Array(await readFileBuffer(file,start,18));
+          if(info.length>=18){
+            const sampleRate=(info[10]<<12)|(info[11]<<4)|(info[12]>>4);
+            const totalSamples=((info[13]&0x0f)*0x100000000)+(((info[14]<<24)|(info[15]<<16)|(info[16]<<8)|info[17])>>>0);
+            if(sampleRate>0&&totalSamples>0)result.duration=totalSamples/sampleRate;
+          }
+        }else if(type===4){
           const block=await readFileBuffer(file,start,Math.min(file.size,end)-start),view=new DataView(block);if(block.byteLength<8)return result;
           let cursor=0;const vendorLength=view.getUint32(cursor,true);cursor+=4+vendorLength;if(cursor+4>block.byteLength)return result;const count=view.getUint32(cursor,true);cursor+=4;const values={TITLE:[],ARTIST:[],ALBUM:[],DATE:[],YEAR:[],GENRE:[]};
           for(let i=0;i<count&&cursor+4<=block.byteLength;i++){const length=view.getUint32(cursor,true);cursor+=4;if(cursor+length>block.byteLength)break;const text=new TextDecoder("utf-8").decode(new Uint8Array(block,cursor,length));cursor+=length;const eq=text.indexOf("=");if(eq>0){const key=text.slice(0,eq).toUpperCase(),value=cleanMetadataText(text.slice(eq+1));if(value&&values[key])values[key].push(value);}}
-          result.title=values.TITLE[0]||null;result.artist=cleanMetadataText(values.ARTIST.join(" / "))||null;result.album=values.ALBUM[0]||null;result.date=values.DATE[0]||values.YEAR[0]||null;result.genre=Array.from(new Set(values.GENRE)).join(" / ")||null;return result;
+          result.title=values.TITLE[0]||null;result.artist=cleanMetadataText(values.ARTIST.join(" / "))||null;result.album=values.ALBUM[0]||null;result.date=values.DATE[0]||values.YEAR[0]||null;result.genre=Array.from(new Set(values.GENRE)).join(" / ")||null;gotVorbis=true;
+          if(result.duration!==null)return result;
         }
-        offset=end;if(isLast)break;
+        offset=end;if(isLast||(gotVorbis&&result.duration!==null))break;
       }
     }catch(error){}
     return result;
@@ -10523,14 +10555,13 @@ window.GPModules.register = function register(name,factory){
       const record=await GPAnalyzer.readCached(track.contentKey);
       if(record){
         applySpectrumRecordToTrack(track,record);
-        await persistCompleteTrackSnapshot(track);
         if(stats)stats.featureCacheHits++;
         GP.performance.spectrum.cacheHits++;
       }else{track.spectrumStatus=null;track.spectrumVersion=null;}
     }catch(error){if(stats)stats.storageErrors++;}
     return track;
   }
-  const GP_BACKGROUND_IDLE_WINDOW=10000;
+  const GP_BACKGROUND_IDLE_WINDOW=15000;
   let gpLastUserInteractionAt=performance.now();
   ["pointerdown","pointermove","keydown","wheel","touchstart"].forEach(type=>document.addEventListener(type,()=>{gpLastUserInteractionAt=performance.now();},{passive:true,capture:true}));
   function runAfterInteractionIdle(task,delay=1200,quietWindow=GP_BACKGROUND_IDLE_WINDOW){
@@ -10544,16 +10575,18 @@ window.GPModules.register = function register(name,factory){
   }
   const yieldSpectrumTask=()=>new Promise(resolve=>{
     const yieldWhenPlaybackAllows=()=>{
-      if(importRunning){yieldToInputPriority().then(resolve);return;}
-      if(isPlaying||wantsPlayback){setTimeout(yieldWhenPlaybackAllows,700);return;}
-      if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(yieldWhenPlaybackAllows,400);return;}
+      if(isPlaying||wantsPlayback||importRunning||metadataRescanRunning){setTimeout(yieldWhenPlaybackAllows,1000);return;}
+      if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(yieldWhenPlaybackAllows,500);return;}
       if("requestIdleCallback" in window)window.requestIdleCallback(()=>resolve(),{timeout:120});
       else setTimeout(resolve,0);
     };
     yieldWhenPlaybackAllows();
   });
-  let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[];
-  const SPECTRUM_BG_COOLDOWN_MS=1200;
+  let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[],activeSpectrumAbortController=null;
+  const SPECTRUM_BG_COOLDOWN_MS=4500;
+  function abortBackgroundSpectrumRead(){
+    if(activeSpectrumAbortController){try{activeSpectrumAbortController.abort();}catch{}activeSpectrumAbortController=null;}
+  }
   const spectrumPendingQueue=[];
   const spectrumQueuedKeys=new Set();
   const gpFftTableCache=new Map();
@@ -10962,13 +10995,14 @@ window.GPModules.register = function register(name,factory){
     return {mfccSummary:{tone,motion},mood:motion,inferredGenre:genre,genreSecondary:secondary,
       genreScores:ranked.slice(0,3).map(([name,score])=>({name,score:Math.round(score*100)/100})),genreConfidence:confidence,genreSource:"spectrum-inference"};
   }
-  async function decodeTrackAudioBuffer(file){
-    const arrayBuffer=await file.arrayBuffer();
+  async function decodeTrackAudioBuffer(file,signal=null){
+    const arrayBuffer=await file.arrayBuffer(signal);
+    if(signal?.aborted)throw Object.assign(new Error("Spectrum read aborted for playback"),{name:"AbortError"});
     return decodeAudioBuffer(arrayBuffer);
   }
-  async function analyzeTrackSpectrum(track){
+  async function analyzeTrackSpectrum(track,signal=null){
     if(!track?.file)throw new Error("Local audio file is required");
-    const audioBuffer=await decodeTrackAudioBuffer(track.file);
+    const audioBuffer=await decodeTrackAudioBuffer(track.file,signal);
     const analysis=await buildSpectrumEnvelope(audioBuffer);
     const rhythm=await analyzeRhythmAndArousal(audioBuffer,track.genre||"");
     const mfcc=await extractMfccFeatures(audioBuffer);
@@ -10979,10 +11013,9 @@ window.GPModules.register = function register(name,factory){
   function waitForSpectrumWorkSlot(){
     return new Promise(resolve=>{
       const waitUntilPlaybackIsIdle=()=>{
-        if(importRunning){yieldToInputPriority().then(resolve);return;}
-        if(isPlaying||wantsPlayback){setTimeout(waitUntilPlaybackIsIdle,700);return;}
-        if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(waitUntilPlaybackIsIdle,500);return;}
-        if(performance.now()<spectrumResumeAfter){setTimeout(waitUntilPlaybackIsIdle,Math.min(700,Math.max(80,spectrumResumeAfter-performance.now())));return;}
+        if(isPlaying||wantsPlayback||importRunning||metadataRescanRunning){setTimeout(waitUntilPlaybackIsIdle,1200);return;}
+        if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(waitUntilPlaybackIsIdle,600);return;}
+        if(performance.now()<spectrumResumeAfter){setTimeout(waitUntilPlaybackIsIdle,Math.min(1000,Math.max(120,spectrumResumeAfter-performance.now())));return;}
         const ready=()=>yieldToInputPriority().then(resolve);
         if("requestIdleCallback" in window)window.requestIdleCallback(ready,{timeout:400});
         else setTimeout(ready,32);
@@ -10998,24 +11031,42 @@ window.GPModules.register = function register(name,factory){
         const job=spectrumPendingQueue.shift();
         const {track,foreground,batch}=job;
         if(!foreground)await waitForSpectrumWorkSlot();else await yieldImportFrame();
+        if(!foreground&&(isPlaying||wantsPlayback||importRunning||metadataRescanRunning)){
+          spectrumPendingQueue.unshift(job);
+          continue;
+        }
+        const controller=!foreground&&typeof AbortController==="function"?new AbortController():null;
+        if(controller)activeSpectrumAbortController=controller;
+        let requeued=false;
         track.spectrumStatus="analyzing";if(playlist[currentIndex]===track)updateTrackInfoCard(track);
         try{
-          const result=await GPAnalyzer.analyze(track);
+          const result=await (controller?analyzeTrackSpectrum(track,controller.signal):GPAnalyzer.analyze(track));
           applySpectrumRecordToTrack(track,result);
           if(playlist[currentIndex]===track&&audioCtx)applyCurrentTrackNormalization();
+          // Save lightweight v3 features to trackFeatures only; avoid rewriting multi-MB coverBlob rows in trackCache.
           await GPAnalyzer.saveSpectrum(track,result);
-          await persistCompleteTrackSnapshot(track);
           GP.performance.spectrum.completed++;
-        }catch(error){track.spectrumStatus="failed";GP.performance.spectrum.failed++;}
+        }catch(error){
+          if(controller&&error?.name==="AbortError"){
+            track.spectrumStatus="queued";
+            spectrumPendingQueue.unshift(job);
+            requeued=true;
+          }else{
+            track.spectrumStatus="failed";GP.performance.spectrum.failed++;
+          }
+        }
         finally{
-          spectrumQueuedKeys.delete(track.contentKey);
-          if(!foreground)spectrumResumeAfter=Math.max(spectrumResumeAfter,performance.now()+SPECTRUM_BG_COOLDOWN_MS);
-          batch.completed++;
-          if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
-          if(playlist[currentIndex]===track)updateTrackInfoCard(track);
-          if(batch.completed>=batch.total){
-            if(!batch.foreground)scheduleDailyMixRefresh(40);
-            batch.resolve();
+          if(controller&&activeSpectrumAbortController===controller)activeSpectrumAbortController=null;
+          if(!requeued){
+            spectrumQueuedKeys.delete(track.contentKey);
+            if(!foreground)spectrumResumeAfter=Math.max(spectrumResumeAfter,performance.now()+SPECTRUM_BG_COOLDOWN_MS);
+            batch.completed++;
+            if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
+            if(playlist[currentIndex]===track)updateTrackInfoCard(track);
+            if(batch.completed>=batch.total){
+              if(!batch.foreground)scheduleDailyMixRefresh(40);
+              batch.resolve();
+            }
           }
         }
       }
@@ -11077,11 +11128,13 @@ window.GPModules.register = function register(name,factory){
       }
       stats.cacheMisses++;
       const parsed=parseName(file.name);
-      // 7.3.2: duration probe, cover read and metadata parse are independent —
-      // run them concurrently instead of serially (rescan already does this).
-      const [duration,coverTempUrl,embeddedMetadata]=await Promise.all([
-        probeTrackDuration(url),extractEmbeddedCover(file),extractFileMetadata(file)
+      // Read embedded header tags + cover first (hits the same 256 KB header prefix); only open
+      // an <audio> duration probe when header parsing (e.g. FLAC STREAMINFO) did not supply duration.
+      const [embeddedMetadata,coverTempUrl]=await Promise.all([
+        extractFileMetadata(file),extractEmbeddedCover(file)
       ]);
+      const headerDuration=Number(embeddedMetadata?.duration);
+      const duration=Number.isFinite(headerDuration)&&headerDuration>0?headerDuration:await probeTrackDuration(url);
       const coverBlob=await coverURLToBlob(coverTempUrl);
       const title=embeddedMetadata.title||parsed.title,artist=embeddedMetadata.artist||parsed.artist,genre=embeddedMetadata.genre||null;
       const thumbBlob=await createCoverThumbnailBlob(coverBlob);
@@ -11190,8 +11243,10 @@ window.GPModules.register = function register(name,factory){
     playlist.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));if(track.contentKey)reservedAudioFingerprints.add(track.contentKey);});
     const uniqueFiles=[];
     const duplicates=[];
+    abortBackgroundSpectrumRead();
     let identityCompleted=0;
-    const candidates=await mapWithConcurrency(audioFiles,5,async file=>{
+    const candidates=await mapWithConcurrency(audioFiles,2,async file=>{
+      if(isPlaying||wantsPlayback)await new Promise(resolve=>setTimeout(resolve,60));
       const recognition=await recognizeAudioEssence(file);if(!recognition.reliable)stats.unreliableIdentities++;
       let cachedRecord=null,match=null;
       try{match=await resolveTrackCacheByRecognition(recognition);}catch(error){stats.storageErrors++;}
@@ -11229,7 +11284,8 @@ window.GPModules.register = function register(name,factory){
     const IMPORT_BATCH_SIZE=40;
     for(let offset=0;offset<uniqueFiles.length;offset+=IMPORT_BATCH_SIZE){
       const batch=uniqueFiles.slice(offset,offset+IMPORT_BATCH_SIZE);
-      const built=await mapWithConcurrency(batch,3,async ({file,contentKey,cachedRecord,recognition})=>{
+      const built=await mapWithConcurrency(batch,2,async ({file,contentKey,cachedRecord,recognition})=>{
+        if(isPlaying||wantsPlayback)await new Promise(resolve=>setTimeout(resolve,60));
         try{
           const track=await buildAndCacheTrack(file,contentKey,stats,cachedRecord,recognition);
           dataCompleted++;updateImportProgress(35+dataCompleted/uniqueFiles.length*55,dataCompleted,uniqueFiles.length,"data");
@@ -11402,10 +11458,12 @@ window.GPModules.register = function register(name,factory){
       await Promise.all([updateAmbient(),applyAdaptiveAccent()]);
       if(playlist[currentIndex])updateTrackInfoCard(playlist[currentIndex]);
       saveMusicManifestFromPlaylist();
-      queueSpectrumAnalysis(hydratedTracks,{foreground:false});
     }
     if(changedFiles.length>0){
       await addFiles(changedFiles,{quiet:true,pickTrack:options.pickTrack&&hydratedTracks.length===0});
+    }
+    if(hydratedTracks.length>0){
+      queueSpectrumAnalysis(hydratedTracks,{foreground:false});
     }
   }
 
@@ -11682,15 +11740,19 @@ window.GPModules.register = function register(name,factory){
       }
     },1500);
   }
-  let nativeEndPauseTimer=0,nativeEndPauseToken=0,nativeEndPausePending=false;
-  function clearNativeEndPause(){nativeEndPauseToken++;nativeEndPausePending=false;if(nativeEndPauseTimer){clearTimeout(nativeEndPauseTimer);nativeEndPauseTimer=0;}}
+  let nativeEndPauseTimer=0,nativeEndPauseToken=0,nativeEndPausePending=false,naturalEndDeck=null,naturalEndAt=0;
+  function clearNativeEndPause(){nativeEndPauseToken++;nativeEndPausePending=false;naturalEndDeck=null;naturalEndAt=0;if(nativeEndPauseTimer){clearTimeout(nativeEndPauseTimer);nativeEndPauseTimer=0;}}
   function deferNativeEndPause(deck){
-    clearNativeEndPause();nativeEndPausePending=true;const token=nativeEndPauseToken;
+    clearNativeEndPause();nativeEndPausePending=true;naturalEndDeck=deck;naturalEndAt=performance.now();const token=nativeEndPauseToken;
     nativeEndPauseTimer=setTimeout(()=>{
       if(token!==nativeEndPauseToken||deck!==audio)return;
-      nativeEndPauseTimer=0;nativeEndPausePending=false;emitListeningCheckpoint("pause");
+      nativeEndPauseTimer=0;
+      // If Chromium already marked the deck ended while main-thread/disk I/O delayed the ended callback,
+      // advance directly instead of clearing playback intent and stalling the queue.
+      if(deck.ended&&wantsPlayback){onEnded();return;}
+      nativeEndPausePending=false;emitListeningCheckpoint("pause");
       if(!pendingPlayToken)wantsPlayback=false;setPlaybackVisualState(false);
-    },32);
+    },2500);
   }
   let trackDetailRevision=0,trackDetailHoldUntil=0;
   let firstPlaybackQueueAlignment=true;
@@ -11781,6 +11843,7 @@ window.GPModules.register = function register(name,factory){
 
   function loadTrack(idx, autoplay){
     if(!Number.isInteger(idx)||idx<0 || idx>=playlist.length) return;
+    if(autoplay!==false&&typeof abortBackgroundSpectrumRead==="function")abortBackgroundSpectrumRead();
     clearNativeEndPause();
     // Keep the MediaSession continuous across natural track-end handoffs too (when isPlaying
     // briefly dipped on terminal pause while wantsPlayback remained true) by swapping decks
@@ -11812,6 +11875,7 @@ window.GPModules.register = function register(name,factory){
 
   function crossfadeTo(idx,durationOverride=null){
     if(!Number.isInteger(idx)||idx<0||idx>=playlist.length)return;
+    if(typeof abortBackgroundSpectrumRead==="function")abortBackgroundSpectrumRead();
     clearNativeEndPause();
     cancelAudioCtxIdleSuspend();
     if(pauseCommitTimer){clearTimeout(pauseCommitTimer);pauseCommitTimer=0;}pauseEnvelopeToken++;
@@ -11831,22 +11895,36 @@ window.GPModules.register = function register(name,factory){
     applyDeckNormalization(toIdx,t);
     standby.currentTime = 0;
     const transitionToken=++playbackIntentToken;wantsPlayback=true;pendingPlayToken=transitionToken;
-    standby.play().then(()=>{
-      if(pendingPlayToken===transitionToken)pendingPlayToken=0;
-      if(transitionToken!==playbackIntentToken||!wantsPlayback){standby.pause();return;}
-      /* The fade starts only after Edge has actually started the new decoder.
-         Starting it at play() request time could finish a 24 ms ramp before
-         the first FLAC PCM frame arrived, exposing that frame at full gain. */
-      const fadeNow=audioCtx.currentTime;
-      gFrom.gain.cancelScheduledValues(fadeNow);gFrom.gain.setValueAtTime(gFrom.gain.value,fadeNow);
-      gTo.gain.cancelScheduledValues(fadeNow);gTo.gain.setValueAtTime(0,fadeNow);
-      gFrom.gain.linearRampToValueAtTime(0,fadeNow+dur);gTo.gain.linearRampToValueAtTime(1,fadeNow+dur);
-      crossfadeSwapTimer=setTimeout(()=>{
-        oldDeck.pause();
-        const settleNow=audioCtx.currentTime;gFrom.gain.cancelScheduledValues(settleNow);gFrom.gain.setValueAtTime(1,settleNow);
-        crossfading=false;crossfadeSwapTimer=null;
-      },dur*1000+60);
-    }).catch(()=>{if(transitionToken===playbackIntentToken){pendingPlayToken=0;pauseAudio();}});
+    const startStandby=(allowRetry=true)=>{
+      standby.play().then(()=>{
+        if(pendingPlayToken===transitionToken)pendingPlayToken=0;
+        if(transitionToken!==playbackIntentToken||!wantsPlayback){standby.pause();return;}
+        /* The fade starts only after Edge has actually started the new decoder.
+           Starting it at play() request time could finish a 24 ms ramp before
+           the first FLAC PCM frame arrived, exposing that frame at full gain. */
+        const fadeNow=audioCtx.currentTime;
+        gFrom.gain.cancelScheduledValues(fadeNow);gFrom.gain.setValueAtTime(gFrom.gain.value,fadeNow);
+        gTo.gain.cancelScheduledValues(fadeNow);gTo.gain.setValueAtTime(0,fadeNow);
+        gFrom.gain.linearRampToValueAtTime(0,fadeNow+dur);gTo.gain.linearRampToValueAtTime(1,fadeNow+dur);
+        crossfadeSwapTimer=setTimeout(()=>{
+          oldDeck.pause();
+          const settleNow=audioCtx.currentTime;gFrom.gain.cancelScheduledValues(settleNow);gFrom.gain.setValueAtTime(1,settleNow);
+          crossfading=false;crossfadeSwapTimer=null;
+        },dur*1000+60);
+      }).catch(()=>{
+        if(transitionToken!==playbackIntentToken||!wantsPlayback)return;
+        if(allowRetry){
+          setTimeout(()=>{
+            if(transitionToken!==playbackIntentToken||!wantsPlayback)return;
+            try{standby.load();}catch{}
+            startStandby(false);
+          },250);
+          return;
+        }
+        pendingPlayToken=0;pauseAudio();
+      });
+    };
+    startStandby(true);
 
     crossfading = true;
     const oldDeck = decks[fromIdx];
@@ -11942,6 +12020,7 @@ window.GPModules.register = function register(name,factory){
   }
   document.addEventListener("visibilitychange",syncPlaybackMotion120);
   function playAudio(){
+    if(typeof abortBackgroundSpectrumRead==="function")abortBackgroundSpectrumRead();
     clearNativeEndPause();
     if(typeof cancelAudioCtxIdleSuspend==="function")cancelAudioCtxIdleSuspend();
     ensureAudioCtx();
@@ -12075,7 +12154,8 @@ window.GPModules.register = function register(name,factory){
     loadTrack(idx, true);
   }
   function onEnded(){
-    if(!wantsPlayback||!isPlaying){if(!nativeEndPausePending)return;}
+    const recentNaturalEnd=naturalEndDeck===audio&&(performance.now()-naturalEndAt)<10000;
+    if(!wantsPlayback&&!isPlaying&&!nativeEndPausePending&&!recentNaturalEnd)return;
     clearNativeEndPause();
     if(crossfading) return; // already advanced proactively
     if(!playlist.length){pauseAudio();return;}
@@ -15078,7 +15158,7 @@ window.GPModules.register = function register(name,factory){
   });
   const engines=Object.freeze({audio:audioEngine,bionic:bionicEngine,recognition:recognitionEngine,spectrum:spectrumAnalyzer,spatial:spatialRuntime,motion:motionEngine});
   const context=GPModules.createAppContext({store,bus,actions,selectors,contracts,adapters,engines,services});
-  const publicFacade=Object.freeze({generation:8,version:"8.2.1",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,neuralScorers:GP.neuralScorers,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
+  const publicFacade=Object.freeze({generation:8,version:"8.2.2",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,neuralScorers:GP.neuralScorers,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
   window.GP=publicFacade;
   /* Resume where you left off, paused (as CinemaX does): the song and the place in it, the manual queue, the page and the side
      panel. Saved as you go under glassPlayerSession; songs are found again by their audio identity (contentKey), as track ids

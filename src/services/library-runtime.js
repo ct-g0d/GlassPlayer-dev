@@ -529,14 +529,13 @@
       const record=await GPAnalyzer.readCached(track.contentKey);
       if(record){
         applySpectrumRecordToTrack(track,record);
-        await persistCompleteTrackSnapshot(track);
         if(stats)stats.featureCacheHits++;
         GP.performance.spectrum.cacheHits++;
       }else{track.spectrumStatus=null;track.spectrumVersion=null;}
     }catch(error){if(stats)stats.storageErrors++;}
     return track;
   }
-  const GP_BACKGROUND_IDLE_WINDOW=10000;
+  const GP_BACKGROUND_IDLE_WINDOW=15000;
   let gpLastUserInteractionAt=performance.now();
   ["pointerdown","pointermove","keydown","wheel","touchstart"].forEach(type=>document.addEventListener(type,()=>{gpLastUserInteractionAt=performance.now();},{passive:true,capture:true}));
   function runAfterInteractionIdle(task,delay=1200,quietWindow=GP_BACKGROUND_IDLE_WINDOW){
@@ -550,16 +549,18 @@
   }
   const yieldSpectrumTask=()=>new Promise(resolve=>{
     const yieldWhenPlaybackAllows=()=>{
-      if(importRunning){yieldToInputPriority().then(resolve);return;}
-      if(isPlaying||wantsPlayback){setTimeout(yieldWhenPlaybackAllows,700);return;}
-      if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(yieldWhenPlaybackAllows,400);return;}
+      if(isPlaying||wantsPlayback||importRunning||metadataRescanRunning){setTimeout(yieldWhenPlaybackAllows,1000);return;}
+      if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(yieldWhenPlaybackAllows,500);return;}
       if("requestIdleCallback" in window)window.requestIdleCallback(()=>resolve(),{timeout:120});
       else setTimeout(resolve,0);
     };
     yieldWhenPlaybackAllows();
   });
-  let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[];
-  const SPECTRUM_BG_COOLDOWN_MS=1200;
+  let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[],activeSpectrumAbortController=null;
+  const SPECTRUM_BG_COOLDOWN_MS=4500;
+  function abortBackgroundSpectrumRead(){
+    if(activeSpectrumAbortController){try{activeSpectrumAbortController.abort();}catch{}activeSpectrumAbortController=null;}
+  }
   const spectrumPendingQueue=[];
   const spectrumQueuedKeys=new Set();
   const gpFftTableCache=new Map();
@@ -968,13 +969,14 @@
     return {mfccSummary:{tone,motion},mood:motion,inferredGenre:genre,genreSecondary:secondary,
       genreScores:ranked.slice(0,3).map(([name,score])=>({name,score:Math.round(score*100)/100})),genreConfidence:confidence,genreSource:"spectrum-inference"};
   }
-  async function decodeTrackAudioBuffer(file){
-    const arrayBuffer=await file.arrayBuffer();
+  async function decodeTrackAudioBuffer(file,signal=null){
+    const arrayBuffer=await file.arrayBuffer(signal);
+    if(signal?.aborted)throw Object.assign(new Error("Spectrum read aborted for playback"),{name:"AbortError"});
     return decodeAudioBuffer(arrayBuffer);
   }
-  async function analyzeTrackSpectrum(track){
+  async function analyzeTrackSpectrum(track,signal=null){
     if(!track?.file)throw new Error("Local audio file is required");
-    const audioBuffer=await decodeTrackAudioBuffer(track.file);
+    const audioBuffer=await decodeTrackAudioBuffer(track.file,signal);
     const analysis=await buildSpectrumEnvelope(audioBuffer);
     const rhythm=await analyzeRhythmAndArousal(audioBuffer,track.genre||"");
     const mfcc=await extractMfccFeatures(audioBuffer);
@@ -985,10 +987,9 @@
   function waitForSpectrumWorkSlot(){
     return new Promise(resolve=>{
       const waitUntilPlaybackIsIdle=()=>{
-        if(importRunning){yieldToInputPriority().then(resolve);return;}
-        if(isPlaying||wantsPlayback){setTimeout(waitUntilPlaybackIsIdle,700);return;}
-        if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(waitUntilPlaybackIsIdle,500);return;}
-        if(performance.now()<spectrumResumeAfter){setTimeout(waitUntilPlaybackIsIdle,Math.min(700,Math.max(80,spectrumResumeAfter-performance.now())));return;}
+        if(isPlaying||wantsPlayback||importRunning||metadataRescanRunning){setTimeout(waitUntilPlaybackIsIdle,1200);return;}
+        if(performance.now()-gpLastUserInteractionAt<GP_BACKGROUND_IDLE_WINDOW){setTimeout(waitUntilPlaybackIsIdle,600);return;}
+        if(performance.now()<spectrumResumeAfter){setTimeout(waitUntilPlaybackIsIdle,Math.min(1000,Math.max(120,spectrumResumeAfter-performance.now())));return;}
         const ready=()=>yieldToInputPriority().then(resolve);
         if("requestIdleCallback" in window)window.requestIdleCallback(ready,{timeout:400});
         else setTimeout(ready,32);
@@ -1004,24 +1005,42 @@
         const job=spectrumPendingQueue.shift();
         const {track,foreground,batch}=job;
         if(!foreground)await waitForSpectrumWorkSlot();else await yieldImportFrame();
+        if(!foreground&&(isPlaying||wantsPlayback||importRunning||metadataRescanRunning)){
+          spectrumPendingQueue.unshift(job);
+          continue;
+        }
+        const controller=!foreground&&typeof AbortController==="function"?new AbortController():null;
+        if(controller)activeSpectrumAbortController=controller;
+        let requeued=false;
         track.spectrumStatus="analyzing";if(playlist[currentIndex]===track)updateTrackInfoCard(track);
         try{
-          const result=await GPAnalyzer.analyze(track);
+          const result=await (controller?analyzeTrackSpectrum(track,controller.signal):GPAnalyzer.analyze(track));
           applySpectrumRecordToTrack(track,result);
           if(playlist[currentIndex]===track&&audioCtx)applyCurrentTrackNormalization();
+          // Save lightweight v3 features to trackFeatures only; avoid rewriting multi-MB coverBlob rows in trackCache.
           await GPAnalyzer.saveSpectrum(track,result);
-          await persistCompleteTrackSnapshot(track);
           GP.performance.spectrum.completed++;
-        }catch(error){track.spectrumStatus="failed";GP.performance.spectrum.failed++;}
+        }catch(error){
+          if(controller&&error?.name==="AbortError"){
+            track.spectrumStatus="queued";
+            spectrumPendingQueue.unshift(job);
+            requeued=true;
+          }else{
+            track.spectrumStatus="failed";GP.performance.spectrum.failed++;
+          }
+        }
         finally{
-          spectrumQueuedKeys.delete(track.contentKey);
-          if(!foreground)spectrumResumeAfter=Math.max(spectrumResumeAfter,performance.now()+SPECTRUM_BG_COOLDOWN_MS);
-          batch.completed++;
-          if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
-          if(playlist[currentIndex]===track)updateTrackInfoCard(track);
-          if(batch.completed>=batch.total){
-            if(!batch.foreground)scheduleDailyMixRefresh(40);
-            batch.resolve();
+          if(controller&&activeSpectrumAbortController===controller)activeSpectrumAbortController=null;
+          if(!requeued){
+            spectrumQueuedKeys.delete(track.contentKey);
+            if(!foreground)spectrumResumeAfter=Math.max(spectrumResumeAfter,performance.now()+SPECTRUM_BG_COOLDOWN_MS);
+            batch.completed++;
+            if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
+            if(playlist[currentIndex]===track)updateTrackInfoCard(track);
+            if(batch.completed>=batch.total){
+              if(!batch.foreground)scheduleDailyMixRefresh(40);
+              batch.resolve();
+            }
           }
         }
       }
@@ -1083,11 +1102,13 @@
       }
       stats.cacheMisses++;
       const parsed=parseName(file.name);
-      // 7.3.2: duration probe, cover read and metadata parse are independent —
-      // run them concurrently instead of serially (rescan already does this).
-      const [duration,coverTempUrl,embeddedMetadata]=await Promise.all([
-        probeTrackDuration(url),extractEmbeddedCover(file),extractFileMetadata(file)
+      // Read embedded header tags + cover first (hits the same 256 KB header prefix); only open
+      // an <audio> duration probe when header parsing (e.g. FLAC STREAMINFO) did not supply duration.
+      const [embeddedMetadata,coverTempUrl]=await Promise.all([
+        extractFileMetadata(file),extractEmbeddedCover(file)
       ]);
+      const headerDuration=Number(embeddedMetadata?.duration);
+      const duration=Number.isFinite(headerDuration)&&headerDuration>0?headerDuration:await probeTrackDuration(url);
       const coverBlob=await coverURLToBlob(coverTempUrl);
       const title=embeddedMetadata.title||parsed.title,artist=embeddedMetadata.artist||parsed.artist,genre=embeddedMetadata.genre||null;
       const thumbBlob=await createCoverThumbnailBlob(coverBlob);
@@ -1196,8 +1217,10 @@
     playlist.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));if(track.contentKey)reservedAudioFingerprints.add(track.contentKey);});
     const uniqueFiles=[];
     const duplicates=[];
+    abortBackgroundSpectrumRead();
     let identityCompleted=0;
-    const candidates=await mapWithConcurrency(audioFiles,5,async file=>{
+    const candidates=await mapWithConcurrency(audioFiles,2,async file=>{
+      if(isPlaying||wantsPlayback)await new Promise(resolve=>setTimeout(resolve,60));
       const recognition=await recognizeAudioEssence(file);if(!recognition.reliable)stats.unreliableIdentities++;
       let cachedRecord=null,match=null;
       try{match=await resolveTrackCacheByRecognition(recognition);}catch(error){stats.storageErrors++;}
@@ -1235,7 +1258,8 @@
     const IMPORT_BATCH_SIZE=40;
     for(let offset=0;offset<uniqueFiles.length;offset+=IMPORT_BATCH_SIZE){
       const batch=uniqueFiles.slice(offset,offset+IMPORT_BATCH_SIZE);
-      const built=await mapWithConcurrency(batch,3,async ({file,contentKey,cachedRecord,recognition})=>{
+      const built=await mapWithConcurrency(batch,2,async ({file,contentKey,cachedRecord,recognition})=>{
+        if(isPlaying||wantsPlayback)await new Promise(resolve=>setTimeout(resolve,60));
         try{
           const track=await buildAndCacheTrack(file,contentKey,stats,cachedRecord,recognition);
           dataCompleted++;updateImportProgress(35+dataCompleted/uniqueFiles.length*55,dataCompleted,uniqueFiles.length,"data");
@@ -1408,10 +1432,12 @@
       await Promise.all([updateAmbient(),applyAdaptiveAccent()]);
       if(playlist[currentIndex])updateTrackInfoCard(playlist[currentIndex]);
       saveMusicManifestFromPlaylist();
-      queueSpectrumAnalysis(hydratedTracks,{foreground:false});
     }
     if(changedFiles.length>0){
       await addFiles(changedFiles,{quiet:true,pickTrack:options.pickTrack&&hydratedTracks.length===0});
+    }
+    if(hydratedTracks.length>0){
+      queueSpectrumAnalysis(hydratedTracks,{foreground:false});
     }
   }
 

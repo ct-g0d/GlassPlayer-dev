@@ -2,19 +2,19 @@
   const RELEASES = [
     {
       version:"Unreleased", date:"待定", kind:"ideas",
-      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.1），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划将独立推荐评分器同步至 CT Music / Monochrome 首页货架，推进 Glass Player ↔ CinemaX 独立打包与逐词歌词精修。",
+      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.2），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划将独立推荐评分器同步至 CT Music / Monochrome 首页货架，推进 Glass Player ↔ CinemaX 独立打包与逐词歌词精修。",
       sections:[
         {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
-          "以 8.2.1 PULSE ENGINE 为桌面端基线，持续验证 3,500+ 曲库下的节拍精度、情绪校准、45/35/20 探索平衡与极低后台 CPU 占用。",
+          "以 8.2.2 QUIET DISK 为桌面端基线，持续验证 3,500+ 曲库下的零磁盘打满播放衔接、节拍精度、45/35/20 探索平衡与极低后台占用。",
           "将模块化推荐评分器（发现新歌、推荐专辑、推荐艺人）同步对接至 CT Music 网页端与 Monochrome 界面。"
         ]},
         {title:"Standalone Packaging & Future",items:[
           "规划将 Glass Player 与 CinemaX 精简为独立启动体验，逐步退役其余 Nexus 桌面模块，同时保留现有数据目录与 CT Node 同步兼容。",
           "继续完善逐词/Enhanced LRC 歌词同步、离线听歌统计归并与多设备无感同步。"
         ]}
-      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.1), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: wiring the modular recommendation scorers into CT Music / Monochrome shelves, standalone Glass Player / CinemaX packaging, and word-level lyrics refinement.",sections:[
+      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.2), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: wiring the modular recommendation scorers into CT Music / Monochrome shelves, standalone Glass Player / CinemaX packaging, and word-level lyrics refinement.",sections:[
         {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
-          "Maintain 8.2.1 PULSE ENGINE as the desktop baseline, tracking tempo accuracy, mood calibration, 45/35/20 discovery balance, and ultra-low idle CPU at 3,500+ tracks.",
+          "Maintain 8.2.2 QUIET DISK as the desktop baseline, tracking zero-stall playback continuity, tempo accuracy, 45/35/20 discovery balance, and quiet HDD/CPU usage at 3,500+ tracks.",
           "Connect the modular surface scorers (Discover New Tracks, Recommended Albums, Recommended Artists) into CT Music and Monochrome shelves."
         ]},
         {title:"Standalone Packaging & Future",items:[
@@ -143,6 +143,29 @@
         {title:"Security & Data Integrity (ctnode #39)",items:[
           "Locked down GP Vault PUT authentication so unauthenticated requests cannot tamper with desktop data.",
           "Eliminated listening-history double-counting and safely merged playlists and likes."
+        ]}
+      ]}
+    },
+    {
+      version:"8.2.2", date:"2027-01-01", kind:"patch",
+      summary:"QUIET DISK：彻底修复 3,500+ 大曲库后台分析打满 D 盘机械硬盘导致的曲目播完停播问题，消除 12 GB IndexedDB 冗余封面重写并加固自然播完自动切歌机制。",
+      sections:[
+        {title:"彻底消除 D 盘 I/O 打满与 IndexedDB 写风暴",items:[
+          "修复后台 Spectrum 3.0 调度在导入期间绕过播放暂停检测的问题，改为在播放、导入或重扫时严格暂停；空闲冷却调至 4.5 秒，且点击播放或切歌时通过 AbortController 立即中止进行中的后台整曲 FLAC 读取。",
+          "移除后台分析完成后对 trackCache 的冗余整行重写（不再反复读写多 MB 封面 Blob），仅写入轻量化 trackFeatures 表；并在主进程缓存音乐目录路径，消除每次音频 Range 请求的同步磁盘读取。",
+          "导入并发收敛为 HDD 友好档位（2 路）并在播放期间主动让路；FLAC 直接从 42 字节 STREAMINFO 头解析精确时长，跳过额外的音频元素探测。"
+        ]},
+        {title:"播完自动连播防卡死加固",items:[
+          "将自然播完 pause→ended 衔接窗口从 32ms 放宽至 2.5s 并增加结束态兜底，避免磁盘或主线程短暂卡顿误清播放意图导致播完停播；切歌解码瞬时失败时自动重试一次。"
+        ]}
+      ],english:{summary:"QUIET DISK fixes D: HDD saturation and post-song playback stalls on 3,500+ track libraries by stopping background Spectrum reads from fighting playback/imports, eliminating multi-GB coverBlob IndexedDB rewrites, and hardening end-of-track auto-advance.",sections:[
+        {title:"Eliminate HDD Saturation & IndexedDB Write Storm",items:[
+          "Fixed background Spectrum 3.0 scheduling bypassing playback checks during imports, raised idle cooldown to 4.5s, and added AbortController cancellation so starting playback immediately aborts any in-flight background FLAC read.",
+          "Stopped rewriting full trackCache rows (with multi-MB cover blobs) on every spectrum completion—saving only to lightweight trackFeatures—and cached the remembered music folder path in Electron's main process to remove synchronous disk reads on every Range request.",
+          "Throttled import concurrency to HDD-friendly 2 workers that yield to active playback, and parsed FLAC duration directly from STREAMINFO headers to skip extra audio element probes."
+        ]},
+        {title:"End-of-Track Continuity Hardening",items:[
+          "Raised the pause-before-ended grace window from 32ms to 2.5s with an ended-deck fallback so brief I/O or main-thread stalls never drop playback intent, and added a one-shot retry for transient standby.play() failures."
         ]}
       ]}
     },
@@ -4484,7 +4507,7 @@
       if(!generations.has(generation))generations.set(generation,new Map());
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
-    const activeVersion=String(window.GP?.version||"8.2.1");
+    const activeVersion=String(window.GP?.version||"8.2.2");
     const activeMatch=/^(\d+)\.(\d+)\.(\d+)$/.exec(activeVersion);
     const activeGen=activeMatch?activeMatch[1]:"8";
     const activeMinor=activeMatch?`${activeMatch[1]}.${activeMatch[2]}`:"8.2";
@@ -4498,7 +4521,7 @@
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.1 — PULSE ENGINE`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.2 — QUIET DISK`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -4513,7 +4536,7 @@
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.2.1 PULSE ENGINE.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.2.2 QUIET DISK.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}

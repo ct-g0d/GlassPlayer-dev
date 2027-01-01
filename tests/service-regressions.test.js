@@ -1011,26 +1011,37 @@ function testLibraryPlayCountSortAndLiveSyncRefresh() {
   assert.match(historySrc, /async function ctNodeFlushOutbox/, "background 30m CT Node sync outbox must remain intact");
 }
 
-async function testLargeLibraryScaleGuardsAndVersion821() {
-  // 1. Active version stays on 8.2.1 (Gen 8) while Gen 9 CT Music lives in changelog only
+async function testLargeLibraryScaleGuardsAndVersion822() {
+  // 1. Active version stays on 8.2.2 (Gen 8) while Gen 9 CT Music lives in changelog only
   const mainSrc = source("src/bootstrap/main.js");
   const bionicSrc = source("src/engines/bionic-engine.js");
   const i18nSrc = source("src/data/i18n.js");
   const indexSrc = source("index.html");
   const releasesSrc = source("src/data/releases.js");
-  assert.match(mainSrc, /generation:8,version:"8\.2\.1"/, "main.js facade must report Gen 8 / 8.2.1");
-  assert.match(bionicSrc, /generation:8,\s*version:"8\.2\.1"/, "bionic-engine.js must report Gen 8 / 8.2.1");
-  assert.match(indexSrc, /版本 8\.2\.1/, "Settings About card must show 8.2.1");
-  assert.match(indexSrc, /当前版本 8\.2\.1 — PULSE ENGINE/, "Changelog badge must show 8.2.1 — PULSE ENGINE");
-  assert.match(indexSrc, /build\/app\.js\?v=8\.2\.1-r1/, "index.html must cache-bust build/app.js for 8.2.1");
-  assert.match(i18nSrc, /"当前版本 8\.2\.1 — PULSE ENGINE":"Current Version 8\.2\.1 — PULSE ENGINE"/, "i18n must translate 8.2.1 header");
+  assert.match(mainSrc, /generation:8,version:"8\.2\.2"/, "main.js facade must report Gen 8 / 8.2.2");
+  assert.match(bionicSrc, /generation:8,\s*version:"8\.2\.2"/, "bionic-engine.js must report Gen 8 / 8.2.2");
+  assert.match(indexSrc, /版本 8\.2\.2/, "Settings About card must show 8.2.2");
+  assert.match(indexSrc, /当前版本 8\.2\.2 — QUIET DISK/, "Changelog badge must show 8.2.2 — QUIET DISK");
+  assert.match(indexSrc, /build\/app\.js\?v=8\.2\.2-r1/, "index.html must cache-bust build/app.js for 8.2.2");
+  assert.match(i18nSrc, /"当前版本 8\.2\.2 — QUIET DISK":"Current Version 8\.2\.2 — QUIET DISK"/, "i18n must translate 8.2.2 header");
   assert.doesNotMatch(releasesSrc, /8\.1\.2 — CLEAN HISTORY|8\.1\.2 CLEAN HISTORY\.txt/, "stale 8.1.2 export labels must be updated");
-  assert.match(releasesSrc, /const activeVersion=String\(window\.GP\?\.version\|\|"8\.2\.1"\)/, "renderChangelog must derive active selection from GP.version (8.2.1)");
-  assert.match(releasesSrc, /const activeIndex=releases\.findIndex\(r=>r\.version===activeVersion\);/, "renderChangelog must select 8.2.1 by default, not Gen 9");
-  for (const ver of ["9.0.0", "9.1.0", "9.2.0", "9.3.0", "9.4.0", "8.2.1", "8.2.0"]) {
+  assert.match(releasesSrc, /const activeVersion=String\(window\.GP\?\.version\|\|"8\.2\.2"\)/, "renderChangelog must derive active selection from GP.version (8.2.2)");
+  assert.match(releasesSrc, /const activeIndex=releases\.findIndex\(r=>r\.version===activeVersion\);/, "renderChangelog must select 8.2.2 by default, not Gen 9");
+  for (const ver of ["9.0.0", "9.1.0", "9.2.0", "9.3.0", "9.4.0", "8.2.2", "8.2.1", "8.2.0"]) {
     assert.match(releasesSrc, new RegExp(`version:"${ver.replace(/\./g, "\\.")}"`), `releases.js must contain ${ver}`);
   }
   assert.match(releasesSrc, /Gen 9 · CT Music/, "changelog tree must label Gen 9 as CT Music");
+
+  // 1b. 8.2.2 QUIET DISK regression checks: no 32ms stall kill-switch, no trackCache coverBlob rewrite in drainSpectrumQueue, cached rememberedFolder in main.cjs
+  const playbackSrc = source("src/services/playback-runtime.js");
+  assert.match(playbackSrc, /if\(deck\.ended&&wantsPlayback\)\{onEnded\(\);return;\}/, "deferNativeEndPause must advance directly if deck.ended is already true");
+  assert.match(playbackSrc, /\},2500\);/, "deferNativeEndPause grace window must survive >32ms disk/GC stalls");
+  assert.match(playbackSrc, /abortBackgroundSpectrumRead\(\)/, "starting playback or loading a track must abort in-flight background spectrum reads");
+  const mainCjsSrc = source("main.cjs");
+  assert.match(mainCjsSrc, /const rememberedFolderCache = \{ music: undefined, study: undefined \};/, "main.cjs must cache rememberedFolder to avoid sync disk reads on every Range request");
+  const libDiskSrc = source("src/services/library-runtime.js");
+  assert.doesNotMatch(section(libDiskSrc, "  function drainSpectrumQueue(){", "\n  function queueSpectrumAnalysis("), /persistCompleteTrackSnapshot\(/, "drainSpectrumQueue must not rewrite multi-MB trackCache coverBlob rows");
+  assert.doesNotMatch(section(libDiskSrc, "  function waitForSpectrumWorkSlot(){", "\n  function drainSpectrumQueue("), /if\(importRunning\)\{yieldToInputPriority/, "background spectrum must never bypass playback checks during imports");
 
   // 2. Storage, neural, audio & library scale invariants
   const storageSrc = source("src/adapters/browser/storage-adapter.js");
@@ -1346,7 +1357,7 @@ async function testPulseEngine821BpmGenreFillerAndMultiPocketRadio() {
   await testStudyTrackCoverExtractionUpdatesUIOnce();
   testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime();
   testLibraryPlayCountSortAndLiveSyncRefresh();
-  await testLargeLibraryScaleGuardsAndVersion821();
+  await testLargeLibraryScaleGuardsAndVersion822();
   await testPulseEngine821BpmGenreFillerAndMultiPocketRadio();
   console.log("PASS service regression tests");
 })().catch(error => {
