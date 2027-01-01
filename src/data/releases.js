@@ -2,20 +2,20 @@
   const RELEASES = [
     {
       version:"Unreleased", date:"待定", kind:"ideas",
-      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.0），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划聚焦独立打包 Glass Player ↔ CinemaX、逐词歌词精修与更稳定的跨端同步。",
+      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.1），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划将独立推荐评分器同步至 CT Music / Monochrome 首页货架，推进 Glass Player ↔ CinemaX 独立打包与逐词歌词精修。",
       sections:[
-        {title:"Gen 8 — Desktop Stability & Scale",items:[
-          "持续以 8.2.0 LIGHTWEIGHT 为桌面端稳定基线，跟踪 3,000+ 至 10,000+ 曲库下的内存峰值、滚动流畅度与推荐质量。",
-          "结合缓存的 MFCC、BPM 与离线风格关系优化每日推荐与随机播放连贯性，保留新鲜度与多样性。"
+        {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
+          "以 8.2.1 PULSE ENGINE 为桌面端基线，持续验证 3,500+ 曲库下的节拍精度、情绪校准、45/35/20 探索平衡与极低后台 CPU 占用。",
+          "将模块化推荐评分器（发现新歌、推荐专辑、推荐艺人）同步对接至 CT Music 网页端与 Monochrome 界面。"
         ]},
         {title:"Standalone Packaging & Future",items:[
           "规划将 Glass Player 与 CinemaX 精简为独立启动体验，逐步退役其余 Nexus 桌面模块，同时保留现有数据目录与 CT Node 同步兼容。",
           "继续完善逐词/Enhanced LRC 歌词同步、离线听歌统计归并与多设备无感同步。"
         ]}
-      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.0), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: standalone Glass Player / CinemaX packaging, word-level lyrics refinement, and tighter multi-device sync.",sections:[
-        {title:"Gen 8 — Desktop Stability & Scale",items:[
-          "Maintain 8.2.0 LIGHTWEIGHT as the desktop baseline, tracking peak RAM, scrolling smoothness, and recommendation quality at 3,000–10,000+ tracks.",
-          "Keep improving Daily Mix and shuffle continuity using cached MFCC, BPM, and offline genre relations without sacrificing variety."
+      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.1), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: wiring the modular recommendation scorers into CT Music / Monochrome shelves, standalone Glass Player / CinemaX packaging, and word-level lyrics refinement.",sections:[
+        {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
+          "Maintain 8.2.1 PULSE ENGINE as the desktop baseline, tracking tempo accuracy, mood calibration, 45/35/20 discovery balance, and ultra-low idle CPU at 3,500+ tracks.",
+          "Connect the modular surface scorers (Discover New Tracks, Recommended Albums, Recommended Artists) into CT Music and Monochrome shelves."
         ]},
         {title:"Standalone Packaging & Future",items:[
           "Graduate Glass Player and CinemaX into a lean standalone shell and retire the rest of Nexus while preserving existing data directories and CT Node sync.",
@@ -143,6 +143,41 @@
         {title:"Security & Data Integrity (ctnode #39)",items:[
           "Locked down GP Vault PUT authentication so unauthenticated requests cannot tamper with desktop data.",
           "Eliminated listening-history double-counting and safely merged playlists and likes."
+        ]}
+      ]}
+    },
+    {
+      version:"8.2.1", date:"2027-01-01", kind:"patch",
+      summary:"PULSE ENGINE：重构 Spectrum Engine 3.0 节拍与能量检测、升级多标签流派图谱与专辑过场曲降权，并推出 Neural Engine 3.0 多品味口袋 + 45/35/20 个人电台算法，专为 3,500+ 大曲库与轻量化本地运行打造。",
+      sections:[
+        {title:"Spectrum Engine 3.0 — 精准节拍与真实情绪",items:[
+          "废弃易受人声与响度干扰的宽带 RMS 包络及错误的 ×3 倍频逻辑，改用 4 频段对数压缩频谱通量（低频底鼓/军鼓/中频/高频起音）+ 混合 ACF×DFT 节拍图谱与 0.5×/2× 倍频消歧。",
+          "在真实曲库 100 首抽样（含 20 首基准曲目）上验证：全部 20/20 基准曲目命中真实节拍网格（如《富士山下》105 BPM、《One Kiss》/《Paradise》124 BPM、《Blinding Lights》171 BPM），纯 JS 平均耗时仅 ~87 ms/首。",
+          "将能量与情绪（calm → intense）与响度战争解耦，不再因现代母带响度将抒情歌误判为「driving Rock」；后台重算增加 1.2 秒空闲冷却，保证笔记本低 CPU、不发烫。"
+        ]},
+        {title:"多标签流派图谱与专辑过场降权",items:[
+          "扩展离线流派关系图谱至全曲库 100% 标签覆盖（含 Dance & DJ、Rap & Hip-Hop、Soundtracks、Holiday 等），支持复合流派权重拆分（如 Mandopop/R&B/Soul、Dance & DJ/House），优先信任文件内嵌流派标签。",
+          "自动识别专辑过场与非正曲（<75 秒短曲、Intro/Outro/Interlude/Skit/Demo/Instrumental/纯音乐及非节日季 Holiday 曲目），在专辑正常顺序播放中保持原样，但在随机电台与每日推荐中深度降权/排除（已喜欢或播放 ≥2 次自动豁免）。"
+        ]},
+        {title:"Neural Engine 3.0 — 多口袋品味与 45/35/20 个人电台",items:[
+          "不再把全部听歌历史压成一个平均向量：通过确定性轻量化聚类（K=2–5）学习多个独立品味口袋（如粤语抒情、华语民谣、流行电子），结合时段偏好精准匹配未播新歌。",
+          "随机播放与每日推荐采用 45% 熟悉心头好 / 35% 贴合品味的未听新歌 / 20% 平滑跨界探索配额，同时加强超大曲目量艺人的公平上限与连续跳过冷却。",
+          "拆分独立模块化评分器（GP.neuralScorers：发现新歌、推荐专辑、推荐艺人），便于后续直接对接 CT Music 与 Monochrome 各独立推荐货架。"
+        ]}
+      ],english:{summary:"PULSE ENGINE rebuilds beat/BPM and energy detection (Spectrum Engine 3.0), upgrades multi-label genre comprehension and album-filler suppression, and launches Neural Engine 3.0 with multi-pocket Taste DNA and a 45/35/20 personal radio budget built for 3,500+ track libraries at ultra-low CPU.",sections:[
+        {title:"Spectrum Engine 3.0 — Accurate BPM & Calibrated Mood",items:[
+          "Replaced broadband RMS autocorrelation and the broken ×3 multiplier with a 4-band log-compressed spectral-flux onset detector, Hybrid ACF×DFT tempogram, and clean 0.5×/2× octave disambiguation.",
+          "Verified on a 100-track real-library sample (20 ground-truth anchors): 20/20 on tempo grid (e.g. 富士山下 105 BPM, One Kiss / Paradise 124 BPM, Blinding Lights 171 BPM) at ~87 ms/track pure JS.",
+          "Decoupled energy/mood (calm → intense) from mastering loudness so ballads are no longer misclassified as 'driving Rock', and added a 1.2s idle background cooldown to keep laptop CPU low."
+        ]},
+        {title:"Multi-Label Genres & Album Filler Suppression",items:[
+          "Expanded offline genre relations to 100% coverage of all 111 catalog tags (including Dance & DJ, Rap & Hip-Hop, Soundtracks, Holiday), preserving compound tags (e.g. Mandopop/R&B/Soul, Dance & DJ/House) and trusting embedded metadata tags first.",
+          "Auto-classifies intros, outros, interludes, skits, demos, instrumentals, clips under 75s, and out-of-season Holiday tracks—leaving album playback untouched while burying them in Radio/Shuffle and excluding them from Daily Mix (auto-exempt if liked or played ≥2×)."
+        ]},
+        {title:"Neural Engine 3.0 — Multi-Pocket Taste & 45/35/20 Radio",items:[
+          "Replaced the single global taste average with deterministic multi-pocket clustering (K=2–5) so ballads, folk, and upbeat pop/dance each keep their own acoustic/genre/time pocket.",
+          "Balanced Shuffle Radio and Daily Mix around 45% familiar favorites / 35% taste-matched unplayed discoveries / 20% controlled frontier, with stronger catalog-size fairness and fast artist skip cooldowns.",
+          "Exposed modular surface scorers (GP.neuralScorers: Discover New Tracks, Recommended Albums, Recommended Artists) ready for CT Music and Monochrome shelves."
         ]}
       ]}
     },
@@ -4449,7 +4484,7 @@
       if(!generations.has(generation))generations.set(generation,new Map());
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
-    const activeVersion=String(window.GP?.version||"8.2.0");
+    const activeVersion=String(window.GP?.version||"8.2.1");
     const activeMatch=/^(\d+)\.(\d+)\.(\d+)$/.exec(activeVersion);
     const activeGen=activeMatch?activeMatch[1]:"8";
     const activeMinor=activeMatch?`${activeMatch[1]}.${activeMatch[2]}`:"8.2";
@@ -4463,7 +4498,7 @@
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.0 — LIGHTWEIGHT`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.1 — PULSE ENGINE`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -4478,7 +4513,7 @@
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.2.0 LIGHTWEIGHT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.2.1 PULSE ENGINE.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}

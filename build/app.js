@@ -13,10 +13,10 @@ window.GPModules.register = function register(name,factory){
   const GP_FEATURE_SCHEMA_VERSION = 4;
   const GP_TRACK_CACHE_SCHEMA_VERSION = 7;
   const GP_RECOGNITION_SCHEMA_VERSION = 2;
-  const GP_SPECTRUM_ALGORITHM_VERSION = "2.1.0";
+  const GP_SPECTRUM_ALGORITHM_VERSION = "3.0.0";
   const GP_FUSION_ENGINE_VERSION = "4.2";
-  const GP_SPECTRUM_ENGINE_VERSION = "2.3";
-  const GP_NEURAL_ENGINE_VERSION = "2.2";
+  const GP_SPECTRUM_ENGINE_VERSION = "3.0";
+  const GP_NEURAL_ENGINE_VERSION = "3.0";
   const GP_MOTION_TARGET_FPS = 120;
   const GP_MOTION_FRAME_MS = 1000 / GP_MOTION_TARGET_FPS;
   const GP_PIP_TARGET_FPS = 30;
@@ -1023,7 +1023,7 @@ window.GPModules.register = function register(name,factory){
   GPDatabase.use(gpIndexedDB);
   const GP=window.GP={
     generation:8,
-    version:"8.2.0",
+    version:"8.2.1",
     architecture:"Peregrine Lake",
     engines:{core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,recognition:"GP Bionic ID 1.0",neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`},
     paths:{core:["audio.js","database.js","analyzer.js","recognition.js"],ui:["timeline.js"],storage:["indexeddb.js"]},
@@ -1207,6 +1207,7 @@ window.GPModules.register = function register(name,factory){
   
 
 
+  Object.assign(UI_EN,{"版本 8.2.1":"Ver. 8.2.1","当前版本 8.2.1 — PULSE ENGINE":"Current Version 8.2.1 — PULSE ENGINE","版本 8.2.1 — PULSE ENGINE":"Ver. 8.2.1 — PULSE ENGINE","PULSE ENGINE":"PULSE ENGINE"});
   Object.assign(UI_EN,{"版本 8.2.0":"Ver. 8.2.0","当前版本 8.2.0 — LIGHTWEIGHT":"Current Version 8.2.0 — LIGHTWEIGHT","版本 8.2.0 — LIGHTWEIGHT":"Ver. 8.2.0 — LIGHTWEIGHT","LIGHTWEIGHT":"LIGHTWEIGHT"});
   Object.assign(UI_EN,{"版本 8.1.3":"Ver. 8.1.3","当前版本 8.1.3 — ONE NAME":"Current Version 8.1.3 — ONE NAME","版本 8.1.3 — ONE NAME":"Ver. 8.1.3 — ONE NAME","ONE NAME":"ONE NAME"});
   Object.assign(UI_EN,{"版本 8.1.1":"Ver. 8.1.1","当前版本 8.1.1 — LIVE INDEX":"Current Version 8.1.1 — LIVE INDEX","版本 8.1.1 — LIVE INDEX":"Ver. 8.1.1 — LIVE INDEX","LIVE INDEX":"LIVE INDEX"});
@@ -1272,20 +1273,20 @@ window.GPModules.register = function register(name,factory){
   const RELEASES = [
     {
       version:"Unreleased", date:"待定", kind:"ideas",
-      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.0），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划聚焦独立打包 Glass Player ↔ CinemaX、逐词歌词精修与更稳定的跨端同步。",
+      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.1），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划将独立推荐评分器同步至 CT Music / Monochrome 首页货架，推进 Glass Player ↔ CinemaX 独立打包与逐词歌词精修。",
       sections:[
-        {title:"Gen 8 — Desktop Stability & Scale",items:[
-          "持续以 8.2.0 LIGHTWEIGHT 为桌面端稳定基线，跟踪 3,000+ 至 10,000+ 曲库下的内存峰值、滚动流畅度与推荐质量。",
-          "结合缓存的 MFCC、BPM 与离线风格关系优化每日推荐与随机播放连贯性，保留新鲜度与多样性。"
+        {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
+          "以 8.2.1 PULSE ENGINE 为桌面端基线，持续验证 3,500+ 曲库下的节拍精度、情绪校准、45/35/20 探索平衡与极低后台 CPU 占用。",
+          "将模块化推荐评分器（发现新歌、推荐专辑、推荐艺人）同步对接至 CT Music 网页端与 Monochrome 界面。"
         ]},
         {title:"Standalone Packaging & Future",items:[
           "规划将 Glass Player 与 CinemaX 精简为独立启动体验，逐步退役其余 Nexus 桌面模块，同时保留现有数据目录与 CT Node 同步兼容。",
           "继续完善逐词/Enhanced LRC 歌词同步、离线听歌统计归并与多设备无感同步。"
         ]}
-      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.0), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: standalone Glass Player / CinemaX packaging, word-level lyrics refinement, and tighter multi-device sync.",sections:[
-        {title:"Gen 8 — Desktop Stability & Scale",items:[
-          "Maintain 8.2.0 LIGHTWEIGHT as the desktop baseline, tracking peak RAM, scrolling smoothness, and recommendation quality at 3,000–10,000+ tracks.",
-          "Keep improving Daily Mix and shuffle continuity using cached MFCC, BPM, and offline genre relations without sacrificing variety."
+      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.1), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: wiring the modular recommendation scorers into CT Music / Monochrome shelves, standalone Glass Player / CinemaX packaging, and word-level lyrics refinement.",sections:[
+        {title:"Gen 8 — Desktop Stability & Neural Radio",items:[
+          "Maintain 8.2.1 PULSE ENGINE as the desktop baseline, tracking tempo accuracy, mood calibration, 45/35/20 discovery balance, and ultra-low idle CPU at 3,500+ tracks.",
+          "Connect the modular surface scorers (Discover New Tracks, Recommended Albums, Recommended Artists) into CT Music and Monochrome shelves."
         ]},
         {title:"Standalone Packaging & Future",items:[
           "Graduate Glass Player and CinemaX into a lean standalone shell and retire the rest of Nexus while preserving existing data directories and CT Node sync.",
@@ -1413,6 +1414,41 @@ window.GPModules.register = function register(name,factory){
         {title:"Security & Data Integrity (ctnode #39)",items:[
           "Locked down GP Vault PUT authentication so unauthenticated requests cannot tamper with desktop data.",
           "Eliminated listening-history double-counting and safely merged playlists and likes."
+        ]}
+      ]}
+    },
+    {
+      version:"8.2.1", date:"2027-01-01", kind:"patch",
+      summary:"PULSE ENGINE：重构 Spectrum Engine 3.0 节拍与能量检测、升级多标签流派图谱与专辑过场曲降权，并推出 Neural Engine 3.0 多品味口袋 + 45/35/20 个人电台算法，专为 3,500+ 大曲库与轻量化本地运行打造。",
+      sections:[
+        {title:"Spectrum Engine 3.0 — 精准节拍与真实情绪",items:[
+          "废弃易受人声与响度干扰的宽带 RMS 包络及错误的 ×3 倍频逻辑，改用 4 频段对数压缩频谱通量（低频底鼓/军鼓/中频/高频起音）+ 混合 ACF×DFT 节拍图谱与 0.5×/2× 倍频消歧。",
+          "在真实曲库 100 首抽样（含 20 首基准曲目）上验证：全部 20/20 基准曲目命中真实节拍网格（如《富士山下》105 BPM、《One Kiss》/《Paradise》124 BPM、《Blinding Lights》171 BPM），纯 JS 平均耗时仅 ~87 ms/首。",
+          "将能量与情绪（calm → intense）与响度战争解耦，不再因现代母带响度将抒情歌误判为「driving Rock」；后台重算增加 1.2 秒空闲冷却，保证笔记本低 CPU、不发烫。"
+        ]},
+        {title:"多标签流派图谱与专辑过场降权",items:[
+          "扩展离线流派关系图谱至全曲库 100% 标签覆盖（含 Dance & DJ、Rap & Hip-Hop、Soundtracks、Holiday 等），支持复合流派权重拆分（如 Mandopop/R&B/Soul、Dance & DJ/House），优先信任文件内嵌流派标签。",
+          "自动识别专辑过场与非正曲（<75 秒短曲、Intro/Outro/Interlude/Skit/Demo/Instrumental/纯音乐及非节日季 Holiday 曲目），在专辑正常顺序播放中保持原样，但在随机电台与每日推荐中深度降权/排除（已喜欢或播放 ≥2 次自动豁免）。"
+        ]},
+        {title:"Neural Engine 3.0 — 多口袋品味与 45/35/20 个人电台",items:[
+          "不再把全部听歌历史压成一个平均向量：通过确定性轻量化聚类（K=2–5）学习多个独立品味口袋（如粤语抒情、华语民谣、流行电子），结合时段偏好精准匹配未播新歌。",
+          "随机播放与每日推荐采用 45% 熟悉心头好 / 35% 贴合品味的未听新歌 / 20% 平滑跨界探索配额，同时加强超大曲目量艺人的公平上限与连续跳过冷却。",
+          "拆分独立模块化评分器（GP.neuralScorers：发现新歌、推荐专辑、推荐艺人），便于后续直接对接 CT Music 与 Monochrome 各独立推荐货架。"
+        ]}
+      ],english:{summary:"PULSE ENGINE rebuilds beat/BPM and energy detection (Spectrum Engine 3.0), upgrades multi-label genre comprehension and album-filler suppression, and launches Neural Engine 3.0 with multi-pocket Taste DNA and a 45/35/20 personal radio budget built for 3,500+ track libraries at ultra-low CPU.",sections:[
+        {title:"Spectrum Engine 3.0 — Accurate BPM & Calibrated Mood",items:[
+          "Replaced broadband RMS autocorrelation and the broken ×3 multiplier with a 4-band log-compressed spectral-flux onset detector, Hybrid ACF×DFT tempogram, and clean 0.5×/2× octave disambiguation.",
+          "Verified on a 100-track real-library sample (20 ground-truth anchors): 20/20 on tempo grid (e.g. 富士山下 105 BPM, One Kiss / Paradise 124 BPM, Blinding Lights 171 BPM) at ~87 ms/track pure JS.",
+          "Decoupled energy/mood (calm → intense) from mastering loudness so ballads are no longer misclassified as 'driving Rock', and added a 1.2s idle background cooldown to keep laptop CPU low."
+        ]},
+        {title:"Multi-Label Genres & Album Filler Suppression",items:[
+          "Expanded offline genre relations to 100% coverage of all 111 catalog tags (including Dance & DJ, Rap & Hip-Hop, Soundtracks, Holiday), preserving compound tags (e.g. Mandopop/R&B/Soul, Dance & DJ/House) and trusting embedded metadata tags first.",
+          "Auto-classifies intros, outros, interludes, skits, demos, instrumentals, clips under 75s, and out-of-season Holiday tracks—leaving album playback untouched while burying them in Radio/Shuffle and excluding them from Daily Mix (auto-exempt if liked or played ≥2×)."
+        ]},
+        {title:"Neural Engine 3.0 — Multi-Pocket Taste & 45/35/20 Radio",items:[
+          "Replaced the single global taste average with deterministic multi-pocket clustering (K=2–5) so ballads, folk, and upbeat pop/dance each keep their own acoustic/genre/time pocket.",
+          "Balanced Shuffle Radio and Daily Mix around 45% familiar favorites / 35% taste-matched unplayed discoveries / 20% controlled frontier, with stronger catalog-size fairness and fast artist skip cooldowns.",
+          "Exposed modular surface scorers (GP.neuralScorers: Discover New Tracks, Recommended Albums, Recommended Artists) ready for CT Music and Monochrome shelves."
         ]}
       ]}
     },
@@ -5719,7 +5755,7 @@ window.GPModules.register = function register(name,factory){
       if(!generations.has(generation))generations.set(generation,new Map());
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
-    const activeVersion=String(window.GP?.version||"8.2.0");
+    const activeVersion=String(window.GP?.version||"8.2.1");
     const activeMatch=/^(\d+)\.(\d+)\.(\d+)$/.exec(activeVersion);
     const activeGen=activeMatch?activeMatch[1]:"8";
     const activeMinor=activeMatch?`${activeMatch[1]}.${activeMatch[2]}`:"8.2";
@@ -5733,7 +5769,7 @@ window.GPModules.register = function register(name,factory){
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.0 — LIGHTWEIGHT`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.1 — PULSE ENGINE`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -5748,7 +5784,7 @@ window.GPModules.register = function register(name,factory){
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.2.0 LIGHTWEIGHT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.2.1 PULSE ENGINE.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
@@ -5756,17 +5792,18 @@ window.GPModules.register = function register(name,factory){
     function getRelease(version){if(HIDDEN_RELEASE_VERSIONS.has(version))return null;return cloneRelease(DISPLAY_RELEASES.find(release=>release.version===version)||RELEASES.find(release=>release.version===version));}
     return Object.freeze({getReleases,getRelease,render:renderChangelog,exportLog:exportChangelog});
   })();
-  /* ================= GP Neural Engine 2.1: offline genre graph =================
+  /* ================= GP Neural Engine 3.0: offline multi-label genre graph =================
      Built from broad genre/style hierarchies (Discogs, MusicBrainz and the
-     AcousticBrainz multi-label taxonomy). Runtime lookup is deliberately local:
-     this module performs no network request and stores no remote identifier. */
+     AcousticBrainz multi-label taxonomy). Supports multi-label compound tags
+     (e.g. "Mandopop/R&B/Soul", "Dance & DJ/House") with seasonal tagging.
+     Runtime lookup is deliberately local: zero network requests. */
   GP.genreRelations=(()=>{
     const families=Object.freeze({
-      pop:["pop","teen pop","k-pop","j-pop","pop rock","soft pop","mainstream pop","emo pop","instrumental pop"],
-      cpop:["c-pop","cpop","mandopop","cantopop","chinese pop","chinese ballad","华语流行","粤语流行"],
-      ballad:["ballad","pop ballad","power ballad","adult contemporary","easy listening","piano ballad","pop rock ballad","mandopop ballad","soul ballad","抒情"],
-      "dance pop":["dance-pop","dance pop","melodic dance-pop","dance","synth-pop","synthpop","electropop","disco-pop","disco pop","club pop","hyperpop","eurodance","nu-disco"],
-      "indie pop":["indie pop","dream pop","chamber pop","art pop","bedroom pop","folk pop","alternative pop","alt-pop"],
+      pop:["pop","teen pop","k-pop","j-pop","pop rock","soft pop","mainstream pop","emo pop","instrumental pop","afropop","international","children's music","childrens music"],
+      cpop:["c-pop","cpop","mandopop","cantopop","chinese pop","chinese ballad","chinese ethnic-folk pop","chinese jazz-pop","华语流行","粤语流行"],
+      ballad:["ballad","pop ballad","power ballad","adult contemporary","adult contemporary ballad","easy listening","piano ballad","pop rock ballad","mandopop ballad","soul ballad","folk ballad","抒情"],
+      "dance pop":["dance-pop","dance pop","dance and dj","dance & dj","melodic dance-pop","dance","synth-pop","synthpop","electropop","disco-pop","disco pop","club pop","hyperpop","eurodance","nu-disco"],
+      "indie pop":["indie pop","dream pop","chamber pop","art pop","bedroom pop","folk pop","alternative pop","alt-pop","singer-songwriter pop"],
       rock:["rock","alternative","alternative rock","indie rock","hard rock","soft rock","art rock","progressive rock","psychedelic rock","electronic rock","chinese rock"],
       metal:["metal","heavy metal","alternative metal","progressive metal","metalcore","nu metal"],
       punk:["punk","punk rock","post-punk","pop punk","hardcore punk","new wave"],
@@ -5776,50 +5813,52 @@ window.GPModules.register = function register(name,factory){
       trance:["trance","progressive trance","psytrance","goa trance","uplifting trance"],
       "drum and bass":["drum and bass","drum & bass","dnb","jungle","liquid funk","breakbeat"],
       ambient:["ambient","ambient pop","dark ambient","drone","chillout","chillwave","new age","space music","instrumental"],
-      "hip hop":["hip hop","hip-hop","rap","pop rap","trap","boom bap","abstract hip hop","cloud rap","chinese hip-hop"],
-      "r&b":["r&b","rnb","rhythm and blues","contemporary r&b","neo soul"],
-      soul:["soul","pop soul","motown","northern soul","gospel","blue-eyed soul"],
+      "hip hop":["hip hop","hip-hop","rap","rap and hip hop","rap & hip-hop","pop rap","trap","boom bap","abstract hip hop","cloud rap","chinese hip-hop","jazz-hop","jazz hop"],
+      "r&b":["r&b","r and b","rnb","rhythm and blues","contemporary r&b","contemporary r and b","neo soul"],
+      soul:["soul","pop soul","motown","northern soul","gospel","christian","blue-eyed soul"],
       funk:["funk","disco","boogie","p-funk","afro-funk"],
       jazz:["jazz","smooth jazz","bebop","hard bop","cool jazz","fusion","jazz fusion","latin jazz"],
-      blues:["blues","rhythm & blues","electric blues","acoustic blues","blues rock"],
+      blues:["blues","electric blues","acoustic blues","blues rock"],
       classical:["classical","contemporary classical","semi-classical","classical crossover","baroque","romantic","modern classical","opera","chamber music","orchestral"],
-      folk:["folk","indie folk","chinese folk","singer-songwriter","folk rock","acoustic","traditional","world","folk world country"],
-      country:["country","country rock","americana","bluegrass","alt-country"],
-      reggae:["reggae","dub","ska","dancehall","roots reggae"],
-      latin:["latin","salsa","bossa nova","reggaeton","latin pop","latin jazz"],
-      soundtrack:["soundtrack","stage and screen","film score","video game music","musical","score"]
+      folk:["folk","indie folk","chinese folk","singer-songwriter","singer songwriter","folk rock","acoustic","traditional","world","folk world country","dark indie folk","narrative folk","contemporary folk"],
+      country:["country","country pop","country rock","americana","bluegrass","alt-country"],
+      reggae:["reggae","reggae pop","dub","ska","dancehall","roots reggae"],
+      latin:["latin","salsa","bossa nova","reggaeton","latin pop"],
+      soundtrack:["soundtrack","soundtracks","stage and screen","film score","video game music","musical","score"],
+      holiday:["holiday","christmas","xmas","festive","圣诞"]
     });
     const display=Object.freeze({
       pop:"Pop",cpop:"C-Pop",ballad:"Ballad","dance pop":"Dance-Pop","indie pop":"Indie Pop",rock:"Rock",metal:"Metal",punk:"Punk",electronic:"Electronic",house:"House",techno:"Techno",trance:"Trance",
       "drum and bass":"Drum & Bass",ambient:"Ambient","hip hop":"Hip-Hop","r&b":"R&B",soul:"Soul",funk:"Funk",jazz:"Jazz",
-      blues:"Blues",classical:"Classical",folk:"Folk",country:"Country",reggae:"Reggae",latin:"Latin",soundtrack:"Soundtrack"
+      blues:"Blues",classical:"Classical",folk:"Folk",country:"Country",reggae:"Reggae",latin:"Latin",soundtrack:"Soundtrack",holiday:"Holiday"
     });
     const edges=[
-      ["pop","cpop",.68],["pop","ballad",.62],["pop","dance pop",.72],["pop","indie pop",.74],["pop","rock",.58],["pop","electronic",.58],["pop","r&b",.67],["pop","soul",.55],["pop","folk",.46],["pop","soundtrack",.42],
+      ["pop","cpop",.68],["pop","ballad",.62],["pop","dance pop",.72],["pop","indie pop",.74],["pop","rock",.58],["pop","electronic",.58],["pop","r&b",.67],["pop","soul",.55],["pop","folk",.46],["pop","soundtrack",.42],["pop","holiday",.28],
       ["cpop","ballad",.86],["cpop","indie pop",.56],["cpop","folk",.54],["cpop","r&b",.58],["cpop","soul",.55],["cpop","soundtrack",.50],["cpop","dance pop",.28],["cpop","electronic",.26],
       ["ballad","soul",.72],["ballad","folk",.72],["ballad","indie pop",.64],["ballad","r&b",.60],["ballad","soundtrack",.62],["ballad","classical",.44],["ballad","dance pop",.22],["ballad","electronic",.20],
-      ["dance pop","electronic",.86],["dance pop","house",.82],["dance pop","funk",.72],["dance pop","indie pop",.52],["dance pop","r&b",.56],["dance pop","hip hop",.52],
+      ["dance pop","electronic",.86],["dance pop","house",.84],["dance pop","funk",.72],["dance pop","indie pop",.52],["dance pop","r&b",.56],["dance pop","hip hop",.52],
       ["indie pop","folk",.70],["indie pop","rock",.64],["indie pop","ambient",.48],["indie pop","soul",.52],["indie pop","electronic",.48],
       ["rock","metal",.72],["rock","punk",.76],["rock","blues",.68],["rock","folk",.54],["rock","electronic",.48],
       ["metal","punk",.53],["punk","electronic",.42],["punk","pop",.44],
-      ["electronic","house",.88],["electronic","techno",.84],["electronic","trance",.82],["electronic","drum and bass",.76],["electronic","ambient",.65],["electronic","hip hop",.44],
+      ["electronic","house",.88],["electronic","techno",.84],["electronic","trance",.82],["electronic","drum and bass",.76],["electronic","ambient",.65],
       ["house","techno",.78],["house","trance",.72],["house","drum and bass",.45],["house","funk",.57],["house","pop",.62],
       ["techno","trance",.68],["techno","drum and bass",.54],["techno","ambient",.48],
       ["trance","ambient",.55],["drum and bass","hip hop",.48],["drum and bass","ambient",.38],
-      ["hip hop","r&b",.78],["hip hop","soul",.62],["hip hop","funk",.67],["hip hop","electronic",.52],
-      ["r&b","soul",.9],["r&b","funk",.72],["r&b","jazz",.59],["soul","funk",.84],["soul","jazz",.68],["soul","gospel",.76],
-      ["funk","jazz",.7],["funk","disco",.86],["jazz","blues",.77],["jazz","latin",.57],["blues","folk",.56],["blues","country",.6],
-      ["folk","country",.82],["folk","classical",.35],["country","rock",.51],["reggae","ska",.88],["reggae","latin",.42],["reggae","hip hop",.43],
-      ["latin","pop",.52],["latin","jazz",.6],["soundtrack","classical",.67],["soundtrack","ambient",.55],["soundtrack","electronic",.43]
+      ["hip hop","r&b",.78],["hip hop","soul",.62],["hip hop","funk",.67],["hip hop","electronic",.52],["hip hop","jazz",.46],
+      ["r&b","soul",.9],["r&b","funk",.72],["r&b","jazz",.59],["soul","funk",.84],["soul","jazz",.68],
+      ["funk","jazz",.7],["jazz","blues",.77],["blues","folk",.56],["blues","country",.6],
+      ["folk","country",.82],["folk","classical",.35],["country","rock",.51],["country","pop",.48],["reggae","latin",.42],["reggae","hip hop",.43],["reggae","pop",.44],
+      ["latin","pop",.52],["latin","jazz",.6],["soundtrack","classical",.67],["soundtrack","ambient",.55],["soundtrack","electronic",.43],["holiday","ballad",.32],["holiday","classical",.30]
     ];
     const genericTags=new Set(["music","unknown","mixed","other","none","various"]);
-    const aliases=new Map(),graph=new Map(),resolveCache=new Map(),similarityCache=new Map();
+    const aliases=new Map(),graph=new Map(),resolveCache=new Map(),resolveAllCache=new Map(),similarityCache=new Map(),relatedMemo=new WeakMap();
     function cacheSet(cache,key,value,limit){if(cache.size>=limit)cache.delete(cache.keys().next().value);cache.set(key,value);return value;}
     const normalize=value=>String(value||"").normalize("NFKD").toLowerCase().replace(/&/g," and ").replace(/[^a-z0-9\u4e00-\u9fff]+/g," ").trim().replace(/\s+/g," ");
     Object.entries(families).forEach(([canonical,names])=>{aliases.set(normalize(canonical),canonical);names.forEach(name=>aliases.set(normalize(name),canonical));graph.set(canonical,new Map([[canonical,1]]));});
     function connect(a,b,weight){if(!graph.has(a)||!graph.has(b))return;graph.get(a).set(b,weight);graph.get(b).set(a,weight);}
     edges.forEach(edge=>connect(...edge));
     function dice(a,b){
+      if(!a||!b)return 0;
       if(a===b)return 1;if(a.length<2||b.length<2)return 0;
       const counts=new Map();for(let i=0;i<a.length-1;i++){const pair=a.slice(i,i+2);counts.set(pair,(counts.get(pair)||0)+1);}
       let matches=0;for(let i=0;i<b.length-1;i++){const pair=b.slice(i,i+2),count=counts.get(pair)||0;if(count){matches++;counts.set(pair,count-1);}}
@@ -5833,9 +5872,35 @@ window.GPModules.register = function register(name,factory){
       for(const [name,id] of aliases){const score=dice(normalized,name);if(!best||score>best.confidence)best={id,label:display[id],confidence:score,matched:name};}
       return cacheSet(resolveCache,normalized,best&&best.confidence>=.48?best:null,512);
     }
+    function resolveAll(value){
+      const raw=String(value||"").trim();
+      if(!raw)return [];
+      if(resolveAllCache.has(raw))return resolveAllCache.get(raw);
+      const rawParts=raw.split(/[\/,;|+]+/).map(s=>s.trim()).filter(Boolean);
+      const byId=new Map();
+      const addEntry=(hit,rank)=>{
+        if(!hit)return;
+        const posWeight=rank===0?1:rank===1?.68:.48;
+        const w=posWeight*hit.confidence;
+        const prev=byId.get(hit.id);
+        if(!prev||w>prev.rawWeight)byId.set(hit.id,{id:hit.id,label:hit.label,confidence:hit.confidence,matched:hit.matched,rawWeight:w});
+      };
+      // Check whole string first if exact alias (e.g. "R&B", "Dance & DJ", "Rap & Hip-Hop")
+      const wholeNorm=normalize(raw);
+      if(aliases.has(wholeNorm)){
+        addEntry(resolveOne(raw),0);
+      }else{
+        rawParts.forEach((part,idx)=>addEntry(resolveOne(part),idx));
+        if(!byId.size){const fallback=resolveOne(raw);if(fallback)addEntry(fallback,0);}
+      }
+      const list=[...byId.values()].sort((a,b)=>b.rawWeight-a.rawWeight);
+      const sum=list.reduce((acc,item)=>acc+item.rawWeight,0)||1;
+      const out=Object.freeze(list.map(item=>Object.freeze({id:item.id,label:item.label,confidence:item.confidence,weight:item.rawWeight/sum})));
+      return cacheSet(resolveAllCache,raw,out,512);
+    }
     function resolve(value){
-      const parts=String(value||"").split(/[\/,;|+]+/).map(resolveOne).filter(Boolean);
-      return parts.length?parts.sort((a,b)=>b.confidence-a.confidence)[0]:resolveOne(value);
+      const all=resolveAll(value);
+      return all.length?all[0]:null;
     }
     function graphSimilarity(a,b){
       if(a===b)return 1;
@@ -5844,20 +5909,66 @@ window.GPModules.register = function register(name,factory){
       for(const [middle,left] of graph.get(a)||[]){const right=graph.get(middle)?.get(b);if(Number.isFinite(right))best=Math.max(best,left*right*.88);}
       return best;
     }
-    function similarity(left,right){
-      const leftKey=normalize(left),rightKey=normalize(right),cacheKey=leftKey<rightKey?`${leftKey}\u0000${rightKey}`:`${rightKey}\u0000${leftKey}`;
-      if(similarityCache.has(cacheKey))return similarityCache.get(cacheKey);
-      const a=resolve(left),b=resolve(right);if(!a||!b)return cacheSet(similarityCache,cacheKey,.12*dice(leftKey,rightKey),2048);
+    function pairSimilarity(a,b){
       const relation=graphSimilarity(a.id,b.id),certainty=Math.sqrt(a.confidence*b.confidence);
-      return cacheSet(similarityCache,cacheKey,Math.max(.08,Math.min(1,relation*certainty+(1-certainty)*dice(leftKey,rightKey)*.38)),2048);
+      return Math.max(.08,Math.min(1,relation*certainty));
+    }
+    function similarity(left,right){
+      const leftRaw=String(left||"").trim(),rightRaw=String(right||"").trim();
+      if(!leftRaw||!rightRaw)return 0;
+      const cacheKey=leftRaw<rightRaw?`${leftRaw}\u0000${rightRaw}`:`${rightRaw}\u0000${leftRaw}`;
+      if(similarityCache.has(cacheKey))return similarityCache.get(cacheKey);
+      const aList=resolveAll(leftRaw),bList=resolveAll(rightRaw);
+      if(!aList.length||!bList.length){
+        const leftKey=normalize(leftRaw),rightKey=normalize(rightRaw);
+        return cacheSet(similarityCache,cacheKey,.12*dice(leftKey,rightKey),8192);
+      }
+      if(aList.length===1&&bList.length===1){
+        const a=aList[0],b=bList[0],relation=graphSimilarity(a.id,b.id),certainty=Math.sqrt(a.confidence*b.confidence);
+        const fallbackDice=certainty<.999?dice(normalize(leftRaw),normalize(rightRaw)):0;
+        return cacheSet(similarityCache,cacheKey,Math.max(.08,Math.min(1,relation*certainty+(1-certainty)*fallbackDice*.38)),8192);
+      }
+      let aToB=0,bToA=0;
+      for(const a of aList){
+        let best=0;
+        for(const b of bList){const s=pairSimilarity(a,b);if(s>best)best=s;}
+        aToB+=best*a.weight;
+      }
+      for(const b of bList){
+        let best=0;
+        for(const a of aList){const s=pairSimilarity(a,b);if(s>best)best=s;}
+        bToA+=best*b.weight;
+      }
+      return cacheSet(similarityCache,cacheKey,Math.max(.08,Math.min(1,(aToB+bToA)*.5)),8192);
     }
     function relatedScore(map,genre){
       if(!map||!genre)return 0;
-      const values=Object.values(map).map(value=>Math.abs(Number(value)||0)),max=Math.max(1,...values);let weighted=0,weight=0;
-      Object.entries(map).forEach(([candidate,value])=>{const relation=similarity(candidate,genre);if(relation<.18)return;weighted+=(Number(value)||0)*relation;weight+=relation;});
-      return Math.max(-1,Math.min(1,weight?weighted/(max*Math.max(1,Math.sqrt(weight))):0));
+      const gKey=String(genre);
+      let entry=relatedMemo.get(map);
+      if(!entry){
+        let max=1;
+        const pairs=[];
+        for(const [k,v] of Object.entries(map)){
+          const num=Number(v)||0,abs=Math.abs(num);
+          if(abs>max)max=abs;
+          if(num!==0)pairs.push([k,num]);
+        }
+        entry={max,pairs,cache:new Map()};
+        relatedMemo.set(map,entry);
+      }
+      if(entry.cache.has(gKey))return entry.cache.get(gKey);
+      let weighted=0,weight=0;
+      for(let i=0;i<entry.pairs.length;i++){
+        const [candidate,value]=entry.pairs[i];
+        const relation=similarity(candidate,gKey);
+        if(relation<.18)continue;
+        weighted+=value*relation;weight+=relation;
+      }
+      const res=Math.max(-1,Math.min(1,weight?weighted/(entry.max*Math.max(1,Math.sqrt(weight))):0));
+      if(entry.cache.size<512)entry.cache.set(gKey,res);
+      return res;
     }
-    return Object.freeze({version:"1.0.0",source:"offline-static",families,resolve,similarity,relatedScore});
+    return Object.freeze({version:"2.0.0",source:"offline-static",families,resolve,resolveAll,similarity,relatedScore});
   })();
   /* ================= built-in changelog ================= */
   const escapeHTML = (value) => String(value).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
@@ -6830,27 +6941,32 @@ window.GPModules.register = function register(name,factory){
   }
   async function extractGenre(file){return (await extractFileMetadata(file)).genre||null;}
   GP.core.metadata=Object.freeze({extractFileMetadata,extractGenre});
-  /* ================= GP Neural Engine 2.2 — Listening DNA =================
-     Preference and recommendation are deliberately separate. Until the model
-     passes its evidence/confidence gate, shuffle and Daily Mix remain uniform. */
-  const NEURAL_MODEL_VERSION=4;
+  /* ================= GP Neural Engine 3.0 — Multi-Pocket Listening DNA & Radio =================
+     Preference and recommendation are deliberately separate. Uses multi-label genres,
+     multi-pocket taste clustering (K=2..5), album-filler suppression, and a 45/35/20
+     Familiar / Taste-Discovery / Frontier radio budget with modular surface scorers. */
+  const NEURAL_MODEL_VERSION=5;
   const NEURAL_HALF_LIFE_MS=45*86400000;
   const NEURAL_MIN_EVENTS=20;
   const NEURAL_MIN_DAYS=5;
   const NEURAL_MIN_CONFIDENCE=.70;
-  const GP_DAILY_MIX_COHERENCE_EXPONENT=3.4;
+  const GP_DAILY_MIX_COHERENCE_EXPONENT=2.8;
   const GP_DAILY_MIX_SHORTLIST_RATIO=.45;
+  const RADIO_TARGET_SHARES=Object.freeze({familiar:.45,taste_discovery:.35,frontier:.20});
+  const FILLER_TITLE_RE=/\b(intro|outro|interlude|skit|prologue|epilogue|prelude|overture|reprise|transition|monologue|dialogue|narration|hidden track|commentary|voice memo|home movie|voicemail)\b|(?:^|[\s(\[（【\-—])(?:序曲|序幕|前奏|间奏|尾声|引子|过场|独白|开场白)(?:$|[\s)\]）】\-—])/i;
+  const ALT_VERSION_TITLE_RE=/\b(demo|demo version|instrumental|karaoke|a\s?capella|acapella|minus one)\b|(?:^|[\s(\[（【\-—])(?:伴奏|纯音乐版|无声版)(?:$|[\s)\]）】\-—])/i;
+  const HOLIDAY_TITLE_RE=/\b(christmas|xmas|jingle bells|silent night|santa claus|merry christmas|all i want for christmas)\b|圣诞/i;
   const neuralSessionId=`session-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
   let neuralModel=null,neuralBuildTimer=0,lastNeuralBuildAt=0,neuralRefreshPromise=null,pendingSelectionSource="automatic";
   let behaviorRuntime={trackId:null,startedAt:0,lastWallAt:0,lastMediaAt:0,listened:0,checkpoint:0,source:"automatic"};
   const sessionPreference={signals:[],recentTrackIds:[],exploration:{}};
   const FLOW_ARC_SPAN=30;
-  const flowSession={anchor:null,repulsions:[],pocketStreak:0,skipStreak:0,arc:null,sessionPlayCounts:new Map(),temperature:.56,lastAnchorId:null};
-  const FLOW_MOOD_AROUSAL={calm:.16,smooth:.30,balanced:.50,dynamic:.62,punchy:.74,driving:.84,intense:.94};
-  const FLOW_GENRE_AROUSAL={ambient:.18,classical:.24,ballad:.28,soundtrack:.38,folk:.38,jazz:.40,cpop:.42,blues:.44,soul:.44,reggae:.48,"r&b":.50,"indie pop":.50,country:.52,pop:.56,latin:.62,"hip hop":.68,funk:.72,rock:.72,"dance pop":.82,house:.84,electronic:.84,trance:.86,techno:.88,"drum and bass":.90,punk:.88,metal:.92};
+  const flowSession={anchor:null,repulsions:[],pocketStreak:0,skipStreak:0,arc:null,sessionPlayCounts:new Map(),skippedArtists:new Map(),bucketHistory:[],temperature:.56,lastAnchorId:null};
+  const FLOW_MOOD_AROUSAL={calm:.16,smooth:.30,balanced:.48,dynamic:.60,punchy:.72,driving:.84,intense:.94};
+  const FLOW_GENRE_AROUSAL={ambient:.18,classical:.24,ballad:.28,soundtrack:.38,folk:.38,jazz:.40,cpop:.42,blues:.44,soul:.44,reggae:.48,"r&b":.50,"indie pop":.50,country:.52,holiday:.46,pop:.56,latin:.62,"hip hop":.68,funk:.72,rock:.72,"dance pop":.82,house:.84,electronic:.84,trance:.86,techno:.88,"drum and bass":.90,punk:.88,metal:.92};
   let flowLibraryCache={signature:"",ctx:null};
 
-  function finiteNumber(value,fallback=null){const n=Number(value);return Number.isFinite(n)?n:fallback;}
+  function finiteNumber(value,fallback=null){if(value===null||value===undefined||value==="")return fallback;const n=Number(value);return Number.isFinite(n)?n:fallback;}
   const clamp=(...args)=>GP.utils.clamp(...args);
   function listeningPeriodForHour(value){
     const hour=((Number(value)||0)%24+24)%24;
@@ -6862,6 +6978,7 @@ window.GPModules.register = function register(name,factory){
   }
   function neuralTrackId(track){return track?.spectrumId||track?.audioEssenceKey||track?.contentKey||track?.id||trackKey(track);}
   function neuralArtistKey(track){return String(track?.artist||"").trim().toLocaleLowerCase()||`track:${neuralTrackId(track)}`;}
+  function neuralAlbumKey(track){const a=String(track?.album||"").trim().toLocaleLowerCase();return a?`${neuralArtistKey(track)}::${a}`:"";}
   function cleanMfcc(track){
     const raw=Array.isArray(track?.mfcc?.mean)?track.mfcc.mean:Array.isArray(track?.mfcc)?track.mfcc:[];
     return raw.slice(0,13).map(value=>finiteNumber(value,0));
@@ -6880,7 +6997,43 @@ window.GPModules.register = function register(name,factory){
     const year=Number(match[1]);
     return year>=1920&&year<=2035?year:null;
   }
+  function isHolidaySeason(nowDate=new Date()){
+    const month=nowDate.getMonth(),day=nowDate.getDate();
+    return month===11||(month===10&&day>=20);
+  }
+  function getLivePlayCountsMap(){
+    try{return typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():null;}catch{return null;}
+  }
+  function isTrackLovedByUser(track,ev,playCount){
+    if(!track)return false;
+    if(track.liked||track.favorite)return true;
+    try{if(typeof isLikedTrack==="function"&&isLikedTrack(track))return true;}catch{}
+    return Boolean((ev&&ev.completes>=2&&ev.support>1.2)||playCount>=2);
+  }
+  function classifyTrackRole(track,model=neuralModel,nowDate=new Date(),playCountsMap=null){
+    if(!track)return {role:"standard",radioMultiplier:1,excludeFromDailyMix:false};
+    const id=neuralTrackId(track);
+    const ev=model?.trackEvidence?.[id];
+    const mapPlays=playCountsMap&&track.id!==undefined?(Number(playCountsMap.get(track.id))||0):0;
+    const playCount=Math.max(Number(track.playCount)||0,Number(ev?.completes)||0,mapPlays);
+    if(isTrackLovedByUser(track,ev,playCount))return {role:"standard",radioMultiplier:1,excludeFromDailyMix:false};
+    const title=String(track.title||track.name||"").trim();
+    const duration=finiteNumber(track.duration,0);
+    const genres=GP.genreRelations?.resolveAll?.(track.genre||"")||[];
+    const isHoliday=genres.some(g=>g.id==="holiday")||HOLIDAY_TITLE_RE.test(title);
+    if(isHoliday&&!isHolidaySeason(nowDate))return {role:"seasonal",radioMultiplier:.05,excludeFromDailyMix:true};
+    if((duration>0&&duration<75)||FILLER_TITLE_RE.test(title))return {role:"filler",radioMultiplier:.04,excludeFromDailyMix:true};
+    if(ALT_VERSION_TITLE_RE.test(title))return {role:"alt_version",radioMultiplier:.18,excludeFromDailyMix:true};
+    if(duration>600)return {role:"long_form",radioMultiplier:.35,excludeFromDailyMix:false};
+    return {role:"standard",radioMultiplier:1,excludeFromDailyMix:false};
+  }
   function genreArousalPrior(genre){
+    const all=GP.genreRelations?.resolveAll?.(genre)||[];
+    if(all.length){
+      let sum=0,w=0;
+      for(const g of all){if(Number.isFinite(FLOW_GENRE_AROUSAL[g.id])){sum+=FLOW_GENRE_AROUSAL[g.id]*g.weight;w+=g.weight;}}
+      if(w>0)return sum/w;
+    }
     const resolved=GP.genreRelations?.resolve(genre)?.id;
     if(resolved&&Number.isFinite(FLOW_GENRE_AROUSAL[resolved]))return FLOW_GENRE_AROUSAL[resolved];
     return null;
@@ -6892,17 +7045,15 @@ window.GPModules.register = function register(name,factory){
     const energy=Number.isFinite(rawEnergy)?clamp(rawEnergy>1?rawEnergy/100:rawEnergy,0,1):null;
     const fluxRaw=finiteNumber(mfccObj?.spectralFlux);
     const flux=Number.isFinite(fluxRaw)?clamp(fluxRaw/.75,0,1):null;
-    const loudRaw=finiteNumber(track.loudnessDb??track.energyDb);
-    const loudness=Number.isFinite(loudRaw)?clamp((loudRaw+42)/34,0,1):null;
     const dynRaw=finiteNumber(mfccObj?.dynamicRangeDb);
     const compression=Number.isFinite(dynRaw)?clamp(1-dynRaw/8,0,1):null;
     const moodArousal=FLOW_MOOD_AROUSAL[String(track.mood||"").toLowerCase()]??null;
     let arousalSum=0,arousalW=0;
-    if(energy!==null){arousalSum+=energy*.46;arousalW+=.46;}
-    if(flux!==null){arousalSum+=flux*.24;arousalW+=.24;}
-    if(loudness!==null){arousalSum+=loudness*.14;arousalW+=.14;}
-    if(compression!==null){arousalSum+=compression*.16;arousalW+=.16;}
-    if(moodArousal!==null){const mw=arousalW>0?.14:.55;arousalSum+=moodArousal*mw;arousalW+=mw;}
+    // Spectrum 3.0 energy is already loudness-independent; combine gently with mood/flux/compression
+    if(energy!==null){arousalSum+=energy*.52;arousalW+=.52;}
+    if(moodArousal!==null){const mw=arousalW>0?.22:.55;arousalSum+=moodArousal*mw;arousalW+=mw;}
+    if(flux!==null){arousalSum+=flux*.14;arousalW+=.14;}
+    if(compression!==null){arousalSum+=compression*.12;arousalW+=.12;}
     const tagGenre=track.genre||"";
     const inferredGenre=track.inferredGenre||null;
     const genre=tagGenre||inferredGenre||"Unknown";
@@ -6919,10 +7070,14 @@ window.GPModules.register = function register(name,factory){
     const bpm=finiteNumber(track.bpm);
     const logBpm=Number.isFinite(bpm)&&bpm>0?Math.log2(clamp(bpm,45,220)):null;
     const rawBpmConf=finiteNumber(track.bpmConfidence);
-    const tempoConf=logBpm!==null?(Number.isFinite(rawBpmConf)?clamp(rawBpmConf/100,.25,1):.72):0;
+    // Honest confidence gating: weak/unreliable BPM detections drop smoothly to 0 instead of a 0.25 floor
+    const tempoConf=logBpm!==null?(Number.isFinite(rawBpmConf)?(rawBpmConf<18?0:clamp((rawBpmConf-15)/60,0,1)):.65):0;
+    const resolvedGenres=GP.genreRelations?.resolveAll?.(genre)||[];
+    const resolvedInferred=inferredGenre?(GP.genreRelations?.resolveAll?.(inferredGenre)||[]):[];
     return {
       id:neuralTrackId(track),
       artistKey:neuralArtistKey(track),
+      albumKey:neuralAlbumKey(track),
       arousal,arousalConf,logBpm,tempoConf,
       mfcc:cleanMfcc(track),
       centroid:finiteNumber(mfccObj?.spectralCentroid),
@@ -6930,18 +7085,27 @@ window.GPModules.register = function register(name,factory){
       mid:finiteNumber(mfccObj?.midRatio),
       high:finiteNumber(mfccObj?.highRatio),
       genre,inferredGenre,genreSecondary:track.genreSecondary||null,
-      resolvedGenreId:GP.genreRelations?.resolve(genre)?.id||null,
-      resolvedInferredId:inferredGenre?(GP.genreRelations?.resolve(inferredGenre)?.id||null):null,
+      resolvedGenreId:resolvedGenres[0]?.id||null,
+      resolvedGenres,
+      resolvedInferredId:resolvedInferred[0]?.id||null,
       lang:detectTrackLanguage(track),
-      year:extractTrackYear(track)
+      year:extractTrackYear(track),
+      duration:finiteNumber(track.duration,0)
     };
   }
   function getLibraryVibeContext(){
     const len=playlist.length;
-    let analyzed=0;
-    for(let i=0;i<len;i++){const t=playlist[i];if(t&&Number.isFinite(Number(t.energy)))analyzed++;}
+    let analyzed=0,v3Analyzed=0;
+    const targetVer=typeof GP_SPECTRUM_ALGORITHM_VERSION==="string"?GP_SPECTRUM_ALGORITHM_VERSION:"";
+    for(let i=0;i<len;i++){
+      const t=playlist[i];
+      if(!t)continue;
+      if(finiteNumber(t.energy)!==null)analyzed++;
+      if(t.spectrumStatus==="complete"&&(!targetVer||t.spectrumVersion===targetVer))v3Analyzed++;
+    }
+    const specDone=GP?.performance?.spectrum?.completed||0;
     const firstId=len?neuralTrackId(playlist[0]):"",midId=len>2?neuralTrackId(playlist[len>>1]):"",lastId=len>1?neuralTrackId(playlist[len-1]):"";
-    const signature=`${len}|${analyzed}|${firstId}|${midId}|${lastId}`;
+    const signature=`${len}|${analyzed}|${v3Analyzed}|${specDone}|${firstId}|${midId}|${lastId}`;
     if(flowLibraryCache.signature===signature&&flowLibraryCache.ctx)return flowLibraryCache.ctx;
     const vibes=new Array(len);
     const artistCounts=new Map();
@@ -6958,7 +7122,7 @@ window.GPModules.register = function register(name,factory){
       artistCounts.set(v.artistKey,(artistCounts.get(v.artistKey)||0)+1);
       sum+=v.arousal*v.arousalConf;sumSq+=v.arousal*v.arousal*v.arousalConf;wSum+=v.arousalConf;
       const gid=v.resolvedGenreId||v.resolvedInferredId;
-      if(gid){
+      if(gid&&gid!=="holiday"){
         const entry=genreAgg.get(gid)||{count:0,arousalSum:0};
         entry.count++;entry.arousalSum+=v.arousal;
         genreAgg.set(gid,entry);
@@ -6987,17 +7151,15 @@ window.GPModules.register = function register(name,factory){
   }
   function effectiveGenreSimilarity(a,b){
     if(!a||!b)return 0;
-    const aResolved=a.resolvedGenreId!==undefined?a.resolvedGenreId:(GP.genreRelations?.resolve(a.genre)?.id||null);
-    const bResolved=b.resolvedGenreId!==undefined?b.resolvedGenreId:(GP.genreRelations?.resolve(b.genre)?.id||null);
-    const tagSim=aResolved&&bResolved?(aResolved===bResolved?1:genreSimilarity(aResolved,bResolved)):genreSimilarity(a.genre,b.genre);
-    const tagMissing=!aResolved||!bResolved;
-    const aContradicts=a.inferredGenre&&aResolved==="dance pop"&&a.arousalConf>=.5&&a.arousal<.42;
-    const bContradicts=b.inferredGenre&&bResolved==="dance pop"&&b.arousalConf>=.5&&b.arousal<.42;
-    if((tagMissing||aContradicts||bContradicts)&&(a.inferredGenre||b.inferredGenre)){
-      const aInf=a.resolvedInferredId||aResolved||a.inferredGenre||a.genre;
-      const bInf=b.resolvedInferredId||bResolved||b.inferredGenre||b.genre;
-      const infSim=aInf===bInf?1:genreSimilarity(aInf,bInf);
-      return tagMissing?infSim:tagSim*.45+infSim*.55;
+    const aGenre=a.genre||a.resolvedGenreId||"";
+    const bGenre=b.genre||b.resolvedGenreId||"";
+    const tagSim=genreSimilarity(aGenre,bGenre);
+    const aMissing=!a.resolvedGenreId;
+    const bMissing=!b.resolvedGenreId;
+    if((aMissing||bMissing)&&(a.inferredGenre||b.inferredGenre)){
+      const aInf=a.resolvedGenreId?aGenre:(a.inferredGenre||aGenre);
+      const bInf=b.resolvedGenreId?bGenre:(b.inferredGenre||bGenre);
+      return genreSimilarity(aInf,bInf);
     }
     return tagSim;
   }
@@ -7014,7 +7176,7 @@ window.GPModules.register = function register(name,factory){
     const arousalWeight=Math.sqrt(fromVibe.arousalConf*toVibe.arousalConf);
     const dArousal=(Math.abs(fromVibe.arousal-toVibe.arousal)/ctx.arousalStd)*arousalWeight;
     let dTempo=0,tempoWeight=0;
-    if(Number.isFinite(fromVibe.logBpm)&&Number.isFinite(toVibe.logBpm)){
+    if(Number.isFinite(fromVibe.logBpm)&&Number.isFinite(toVibe.logBpm)&&fromVibe.tempoConf>0&&toVibe.tempoConf>0){
       tempoWeight=Math.sqrt(fromVibe.tempoConf*toVibe.tempoConf);
       const rawDiff=Math.abs(fromVibe.logBpm-toVibe.logBpm);
       const octaveDiff=dArousal<.75?Math.min(rawDiff,Math.abs(rawDiff-1)):rawDiff;
@@ -7028,9 +7190,9 @@ window.GPModules.register = function register(name,factory){
     const genreSim=effectiveGenreSimilarity(fromVibe,toVibe);
     const eraSim=Number.isFinite(fromVibe.year)&&Number.isFinite(toVibe.year)?Math.exp(-Math.abs(fromVibe.year-toVibe.year)/14):null;
     const langSwitch=fromVibe.lang!=="other"&&toVibe.lang!=="other"&&fromVibe.lang!==toVibe.lang?1:0;
-    let flowSum=arousalMatch*.38+genreSim*.20,flowW=.58;
+    let flowSum=arousalMatch*.38+genreSim*.22,flowW=.60;
     if(tempoMatch!==null){flowSum+=tempoMatch*.16;flowW+=.16;}
-    if(timbreSim!==null){flowSum+=timbreSim*.20;flowW+=.20;}
+    if(timbreSim!==null){flowSum+=timbreSim*.18;flowW+=.18;}
     if(eraSim!==null){flowSum+=eraSim*.06;flowW+=.06;}
     const flowSim=clamp(flowSum/flowW,0,1);
     const excessArousal=Math.max(0,dArousal-.65);
@@ -7045,8 +7207,8 @@ window.GPModules.register = function register(name,factory){
     const startGenreId=fromVibe.resolvedGenreId||fromVibe.resolvedInferredId||null;
     const goUp=startArousal<=ctx.arousalMid;
     const targetArousal=goUp?Math.max(ctx.arousalHigh,Math.min(.92,startArousal+.36)):Math.min(ctx.arousalLow,Math.max(.18,startArousal-.36));
-    const pool=ctx.genreCenters.filter(g=>g.id!==startGenreId&&g.id!==previousTargetGenreId&&g.count>=4);
-    const candidates=pool.length?pool:ctx.genreCenters.filter(g=>g.id!==startGenreId);
+    const pool=ctx.genreCenters.filter(g=>g.id!==startGenreId&&g.id!==previousTargetGenreId&&g.id!=="holiday"&&g.count>=4);
+    const candidates=pool.length?pool:ctx.genreCenters.filter(g=>g.id!==startGenreId&&g.id!=="holiday");
     let targetGenreId=null;
     if(candidates.length){
       const weights=candidates.map(g=>{
@@ -7075,6 +7237,7 @@ window.GPModules.register = function register(name,factory){
     flowSession.anchor={
       id:vibe.id,
       artistKey:vibe.artistKey,
+      albumKey:vibe.albumKey,
       arousal:flowSession.anchor.arousal*(1-alpha)+vibe.arousal*alpha,
       arousalConf:Math.max(flowSession.anchor.arousalConf,vibe.arousalConf),
       logBpm:blendNullable(flowSession.anchor.logBpm,vibe.logBpm,alpha),
@@ -7088,6 +7251,7 @@ window.GPModules.register = function register(name,factory){
       inferredGenre:vibe.inferredGenre,
       genreSecondary:vibe.genreSecondary,
       resolvedGenreId:vibe.resolvedGenreId,
+      resolvedGenres:vibe.resolvedGenres,
       resolvedInferredId:vibe.resolvedInferredId,
       lang:vibe.lang,
       year:blendNullable(flowSession.anchor.year,vibe.year,alpha)
@@ -7112,6 +7276,8 @@ window.GPModules.register = function register(name,factory){
     }
     if(type==="complete"){
       anchorFlowSession(track,"complete");
+      const aKey=neuralArtistKey(track);
+      if(flowSession.skippedArtists.has(aKey))flowSession.skippedArtists.delete(aKey);
       return;
     }
     if(type==="skip"){
@@ -7120,7 +7286,10 @@ window.GPModules.register = function register(name,factory){
         const vibe=trackVibeProfile(track);
         if(vibe){
           flowSession.repulsions.push({vibe,strength:ratio<.08?1.0:.65,timestamp:Date.now()});
-          if(flowSession.repulsions.length>4)flowSession.repulsions.shift();
+          if(flowSession.repulsions.length>5)flowSession.repulsions.shift();
+          const nowSkip=Date.now(),prevSkip=flowSession.skippedArtists.get(vibe.artistKey);
+          const prevCount=prevSkip&&(nowSkip-prevSkip.at<45*60000)?prevSkip.count:0;
+          flowSession.skippedArtists.set(vibe.artistKey,{count:prevCount+1,at:nowSkip});
         }
         if(flowSession.arc)flowSession.arc.step=Math.min(flowSession.arc.span-1,flowSession.arc.step+2);
         flowSession.skipStreak=Math.min(6,flowSession.skipStreak+1);
@@ -7131,15 +7300,13 @@ window.GPModules.register = function register(name,factory){
   function trackFeatureSnapshot(track){
     if(!track)return null;
     const rawEnergy=finiteNumber(track.energy),energy=Number.isFinite(rawEnergy)?(rawEnergy>1?rawEnergy/100:rawEnergy):null;
-    return {spectrumId:neuralTrackId(track),artist:track.artist||"",album:track.album||"",genre:track.genre||track.inferredGenre||"Unknown",genreSecondary:track.genreSecondary||null,bpm:finiteNumber(track.bpm),energy,mfcc:cleanMfcc(track)};
+    return {spectrumId:neuralTrackId(track),artist:track.artist||"",album:track.album||"",genre:track.genre||track.inferredGenre||"Unknown",genreSecondary:track.genreSecondary||null,bpm:finiteNumber(track.bpm),bpmConfidence:finiteNumber(track.bpmConfidence),energy,mfcc:cleanMfcc(track)};
   }
   function behaviorSignal(type,context={}){
     if(type==="search_select")return 2.8;
     if(type==="manual_select")return 2.4;
     if(type==="queue_add")return 2.6;
     if(type==="replay")return 2.5;
-    // 7.4.0: an explicit like outweighs passive signals; unliking only flips
-    // stored state (signal 0 persists without touching the model).
     if(type==="like")return context?.liked===false?0:3.0;
     if(type==="complete")return 1.35;
     if(type==="listen_duration")return clamp((finiteNumber(context.actualPlaybackSeconds,0)/180)*.65,0,.65);
@@ -7168,10 +7335,102 @@ window.GPModules.register = function register(name,factory){
     if(event.signal) scheduleUserModelRefresh(type==="listen_duration"?300000:60000);return event;
   }
   function mapAdd(map,key,value){if(!key)return;map[key]=(map[key]||0)+value;}
+  function addMultiLabelGenre(map,rawGenre,signal){
+    if(!rawGenre||!signal)return;
+    const resolved=GP.genreRelations?.resolveAll?.(rawGenre)||[];
+    if(resolved.length){
+      for(const g of resolved)mapAdd(map,g.id,signal*g.weight);
+    }else{
+      mapAdd(map,rawGenre,signal);
+    }
+  }
   function weightedMeanAdd(acc,value,weight){if(!Number.isFinite(value)||weight===0)return;acc.sum+=value*weight;acc.weight+=Math.abs(weight);}
   function modelConfidence(effectiveEvents,activeDays,featureEvents,acousticEvents){
     const evidence=clamp(effectiveEvents/45,0,1),days=clamp(activeDays/10,0,1),features=featureEvents?clamp(acousticEvents/featureEvents,0,1):0;
     return clamp(evidence*.52+days*.28+features*.20,0,1);
+  }
+  function buildTastePockets(trackSamples){
+    // Deterministic lightweight K-means (K=2..5) over positively evidenced tracks
+    if(!Array.isArray(trackSamples)||trackSamples.length<6)return [];
+    const sorted=trackSamples.slice().sort((a,b)=>b.weight-a.weight).slice(0,240);
+    const k=Math.min(5,Math.max(2,Math.floor(Math.sqrt(sorted.length/10))));
+    const toVec=s=>[
+      clamp(s.arousal??.5,0,1),
+      Number.isFinite(s.logBpm)?clamp((s.logBpm-Math.log2(55))/(Math.log2(185)-Math.log2(55)),0,1):.5,
+      Number.isFinite(s.centroid)?clamp(s.centroid/.35,0,1):.45,
+      Number.isFinite(s.bass)?clamp(s.bass/.75,0,1):.45,
+      s.lang==="cjk"?.9:s.lang==="jpkr"?.5:0,
+      s.lang==="latin"?.9:0
+    ];
+    const distSq=(a,b)=>{let d=0;for(let i=0;i<a.length;i++){const x=a[i]-b[i];d+=x*x;}return d;};
+    const vecs=sorted.map(toVec);
+    // Deterministic farthest-first seeding starting from highest-weight track
+    const centers=[vecs[0].slice()];
+    while(centers.length<k){
+      let bestIdx=0,bestD=-1;
+      for(let i=0;i<vecs.length;i++){
+        let minD=Infinity;
+        for(const c of centers){const d=distSq(vecs[i],c);if(d<minD)minD=d;}
+        const score=minD*Math.sqrt(sorted[i].weight);
+        if(score>bestD){bestD=score;bestIdx=i;}
+      }
+      centers.push(vecs[bestIdx].slice());
+    }
+    const assign=new Int32Array(vecs.length);
+    for(let iter=0;iter<6;iter++){
+      const sums=Array.from({length:k},()=>new Float64Array(6));
+      const wSums=new Float64Array(k);
+      for(let i=0;i<vecs.length;i++){
+        let bestC=0,bestD=Infinity;
+        for(let c=0;c<k;c++){const d=distSq(vecs[i],centers[c]);if(d<bestD){bestD=d;bestC=c;}}
+        assign[i]=bestC;
+        const w=sorted[i].weight;
+        wSums[bestC]+=w;
+        for(let j=0;j<6;j++)sums[bestC][j]+=vecs[i][j]*w;
+      }
+      for(let c=0;c<k;c++){
+        if(wSums[c]>0)for(let j=0;j<6;j++)centers[c][j]=sums[c][j]/wSums[c];
+      }
+    }
+    const totalWeight=sorted.reduce((s,x)=>s+x.weight,0)||1;
+    const pockets=[];
+    for(let c=0;c<k;c++){
+      let wSum=0,arSum=0,bpmSum=0,bpmW=0,cenSum=0,cenW=0,bassSum=0,bassW=0,mfccW=0;
+      const mfccSum=new Array(13).fill(0),genres={},lang={cjk:0,latin:0,jpkr:0,other:0},timeWeights={morning:0,noon:0,afternoon:0,evening:0,late:0};
+      let count=0;
+      for(let i=0;i<sorted.length;i++){
+        if(assign[i]!==c)continue;
+        const s=sorted[i],w=s.weight;
+        count++;wSum+=w;arSum+=(s.arousal??.5)*w;
+        if(Number.isFinite(s.logBpm)&&s.tempoConf>.2){bpmSum+=s.logBpm*w*s.tempoConf;bpmW+=w*s.tempoConf;}
+        if(Number.isFinite(s.centroid)){cenSum+=s.centroid*w;cenW+=w;}
+        if(Number.isFinite(s.bass)){bassSum+=s.bass*w;bassW+=w;}
+        if(s.mfcc?.length>=13){for(let m=0;m<13;m++)mfccSum[m]+=(s.mfcc[m]||0)*w;mfccW+=w;}
+        for(const g of (s.resolvedGenres||[]))mapAdd(genres,g.id,w*g.weight);
+        lang[s.lang||"other"]=(lang[s.lang||"other"]||0)+w;
+        for(const [slot,tw] of Object.entries(s.timeSlots||{}))timeWeights[slot]=(timeWeights[slot]||0)+tw;
+      }
+      if(count<2||wSum<=0)continue;
+      const gMax=Math.max(1e-6,...Object.values(genres));
+      const normGenres={};for(const [gid,gv] of Object.entries(genres))normGenres[gid]=Math.round((gv/gMax)*1000)/1000;
+      const normLang={};for(const [lk,lv] of Object.entries(lang))if(lv>0)normLang[lk]=Math.round((lv/wSum)*1000)/1000;
+      const tSum=Object.values(timeWeights).reduce((a,b)=>a+b,0)||1;
+      const normTime={};for(const [tk,tv] of Object.entries(timeWeights))normTime[tk]=Math.round((tv/tSum)*1000)/1000;
+      pockets.push({
+        weight:Math.round((wSum/totalWeight)*1000)/1000,
+        count,
+        arousal:Math.round((arSum/wSum)*1000)/1000,
+        logBpm:bpmW>0?Math.round((bpmSum/bpmW)*1000)/1000:null,
+        centroid:cenW>0?Math.round((cenSum/cenW)*1000)/1000:null,
+        bass:bassW>0?Math.round((bassSum/bassW)*1000)/1000:null,
+        mfcc:mfccW>0?mfccSum.map(v=>Math.round((v/mfccW)*1000)/1000):[],
+        genres:normGenres,
+        lang:normLang,
+        timeWeights:normTime
+      });
+    }
+    pockets.sort((a,b)=>b.weight-a.weight);
+    return pockets;
   }
   async function buildUserPreferenceModel(){
     const cutoff=Date.now()-270*86400000;
@@ -7181,13 +7440,14 @@ window.GPModules.register = function register(name,factory){
         ? (await GPDatabase.getRecentBehaviorEvents(cutoff,12000)||[])
         : (await GPDatabase.getBehaviorEvents()||[]).filter(event=>Date.now()-finiteNumber(event.timestamp,Date.now())<=270*86400000).sort((a,b)=>a.timestamp-b.timestamp).slice(-12000);
     }catch(error){return neuralModel;}
-    const now=Date.now(),artist={},album={},genre={},timeGenre={},lastPlayed={},trackEvidence={};
+    const now=Date.now(),artist={},album={},genre={},timeGenre={},lastPlayed={},trackEvidence={},artistSkips={};
     const bpm={sum:0,weight:0},energy={sum:0,weight:0},mfcc={sum:Array(13).fill(0),weight:0};
     const days=new Set(),explorationFeedback={};let effectiveEvents=0,featureEvents=0,acousticEvents=0;
     const byId=new Map();
     playlist.forEach(track=>{
       [neuralTrackId(track),track?.spectrumId,track?.audioEssenceKey,track?.contentKey,...(track?.legacyContentKeys||[])].forEach(id=>{if(id&&!byId.has(id))byId.set(id,track);});
     });
+    const trackTimeSlots=new Map();
     let neuralEventsProcessed=0;
     for(const event of events){
       if(neuralEventsProcessed>0&&neuralEventsProcessed%32===0)await yieldToInputPriority();
@@ -7207,19 +7467,44 @@ window.GPModules.register = function register(name,factory){
         explorationFeedback[genreKey].skipped++;
       }
       effectiveEvents+=Math.min(1,Math.abs(signal));featureEvents++;days.add(new Date(event.timestamp).toISOString().slice(0,10));
-      mapAdd(artist,features.artist,signal);mapAdd(album,features.album,signal);mapAdd(genre,features.genre,signal);
+      mapAdd(artist,features.artist,signal);mapAdd(album,features.album,signal);
+      addMultiLabelGenre(genre,features.genre,signal);
       const slot=listeningPeriodForHour(new Date(event.timestamp).getHours());
-      timeGenre[slot]=timeGenre[slot]||{};mapAdd(timeGenre[slot],features.genre,signal);
+      timeGenre[slot]=timeGenre[slot]||{};
+      addMultiLabelGenre(timeGenre[slot],features.genre,signal);
+      if(event.type==="skip"&&finiteNumber(event.context?.progressRatio,1)<.30&&features.artist){
+        const aKey=String(features.artist).trim().toLocaleLowerCase();
+        mapAdd(artistSkips,aKey,decay);
+      }
       if(signal>0){
-        weightedMeanAdd(bpm,features.bpm,signal);weightedMeanAdd(energy,features.energy,signal);
+        if(!Number.isFinite(features.bpmConfidence)||features.bpmConfidence>=20)weightedMeanAdd(bpm,features.bpm,signal);
+        weightedMeanAdd(energy,features.energy,signal);
         if(features.mfcc?.length){for(let i=0;i<13;i++)mfcc.sum[i]+=(features.mfcc[i]||0)*signal;mfcc.weight+=signal;acousticEvents++;}
       }
       const id=features.spectrumId;trackEvidence[id]=trackEvidence[id]||{support:0,skips:0,completes:0};trackEvidence[id].support+=signal;
       if(event.type==="skip")trackEvidence[id].skips++;if(event.type==="complete")trackEvidence[id].completes++;
       if(["complete","skip","listen_duration"].includes(event.type))lastPlayed[id]=Math.max(lastPlayed[id]||0,event.timestamp);
+      if(signal>0){
+        let slotMap=trackTimeSlots.get(id);
+        if(!slotMap){slotMap={};trackTimeSlots.set(id,slotMap);}
+        slotMap[slot]=(slotMap[slot]||0)+signal;
+      }
     }
+    // Build multi-pocket Taste DNA clusters from positively evidenced tracks
+    const pocketSamples=[];
+    for(const [id,ev] of Object.entries(trackEvidence)){
+      if(!(ev.support>.25))continue;
+      const track=byId.get(id);if(!track)continue;
+      const vibe=trackVibeProfile(track);if(!vibe)continue;
+      pocketSamples.push({
+        weight:ev.support,arousal:vibe.arousal,logBpm:vibe.logBpm,tempoConf:vibe.tempoConf,
+        centroid:vibe.centroid,bass:vibe.bass,mfcc:vibe.mfcc,resolvedGenres:vibe.resolvedGenres,
+        lang:vibe.lang,timeSlots:trackTimeSlots.get(id)||{}
+      });
+    }
+    const pockets=buildTastePockets(pocketSamples);
     const confidence=modelConfidence(effectiveEvents,days.size,featureEvents,acousticEvents);
-    const model={id:"default",version:NEURAL_MODEL_VERSION,updatedAt:now,confidence,effectiveEvidence:effectiveEvents,activeDays:days.size,mature:effectiveEvents>=NEURAL_MIN_EVENTS&&days.size>=NEURAL_MIN_DAYS&&confidence>=NEURAL_MIN_CONFIDENCE,preference:{artist,album,genre,bpm:bpm.weight?bpm.sum/bpm.weight:null,energy:energy.weight?energy.sum/energy.weight:null,mfcc:mfcc.weight?mfcc.sum.map(v=>v/mfcc.weight):[],timeGenre},lastPlayed,trackEvidence};
+    const model={id:"default",version:NEURAL_MODEL_VERSION,updatedAt:now,confidence,effectiveEvidence:effectiveEvents,activeDays:days.size,mature:effectiveEvents>=NEURAL_MIN_EVENTS&&days.size>=NEURAL_MIN_DAYS&&confidence>=NEURAL_MIN_CONFIDENCE,preference:{artist,album,genre,bpm:bpm.weight?bpm.sum/bpm.weight:null,energy:energy.weight?energy.sum/energy.weight:null,mfcc:mfcc.weight?mfcc.sum.map(v=>v/mfcc.weight):[],timeGenre,pockets,artistSkips},lastPlayed,trackEvidence};
     try{await GPDatabase.saveUserModel(model);}catch(error){console.warn("User model persistence failed",error);}return model;
   }
   function refreshUserModel(){
@@ -7233,12 +7518,87 @@ window.GPModules.register = function register(name,factory){
     })().finally(()=>{neuralRefreshPromise=null;});
     return neuralRefreshPromise;
   }
+  const mapMaxCache=new WeakMap();
   function normalizedMapScore(map,key){
-    if(!map||!key)return 0;const values=Object.values(map).map(Math.abs),max=Math.max(1,...values);return clamp((map[key]||0)/max,-1,1);
+    if(!map||!key)return 0;
+    const raw=map[key];if(!raw)return 0;
+    let max=mapMaxCache.get(map);
+    if(max===undefined){
+      max=1;
+      for(const k in map){const a=Math.abs(Number(map[k])||0);if(a>max)max=a;}
+      mapMaxCache.set(map,max);
+    }
+    return clamp(raw/max,-1,1);
   }
   function genrePreferenceScore(map,key){return GP.genreRelations?.relatedScore(map,key)??normalizedMapScore(map,key);}
   function genreSimilarity(a,b){return GP.genreRelations?.similarity(a,b)??(a&&b&&a===b?1:0);}
   function mfccSimilarity(a,b){if(!a?.length||!b?.length)return 0;let distance=0;for(let i=0;i<Math.min(a.length,b.length);i++){const scale=Math.max(8,Math.abs(b[i]||0));distance+=Math.abs((a[i]||0)-(b[i]||0))/scale;}return Math.exp(-distance/Math.min(a.length,b.length));}
+  function pocketAffinity(vibe,model=neuralModel,slot=listeningPeriodForHour(new Date().getHours())){
+    const pockets=model?.preference?.pockets;
+    if(!vibe||!Array.isArray(pockets)||!pockets.length)return null;
+    let best=0;
+    for(const p of pockets){
+      const arMatch=Math.exp(-.5*Math.pow((vibe.arousal-p.arousal)/.24,2));
+      let gMatch=.45;
+      if(vibe.resolvedGenres?.length&&p.genres&&Object.keys(p.genres).length){
+        let gs=0,gw=0;
+        for(const g of vibe.resolvedGenres){
+          let topSim=0;
+          for(const [pg,pw] of Object.entries(p.genres)){
+            const s=genreSimilarity(g.id,pg)*pw;
+            if(s>topSim)topSim=s;
+          }
+          gs+=topSim*g.weight;gw+=g.weight;
+        }
+        gMatch=gw>0?clamp(gs/gw,0,1):.45;
+      }
+      const bpmMatch=(Number.isFinite(vibe.logBpm)&&Number.isFinite(p.logBpm)&&vibe.tempoConf>0)
+        ? Math.exp(-.5*Math.pow(Math.min(Math.abs(vibe.logBpm-p.logBpm),Math.abs(Math.abs(vibe.logBpm-p.logBpm)-1))/.34,2))
+        : null;
+      const timMatch=vibe.mfcc?.length&&p.mfcc?.length?mfccSimilarity(vibe.mfcc,p.mfcc):null;
+      const langBoost=p.lang?.[vibe.lang]?(.78+.22*p.lang[vibe.lang]):.78;
+      let sum=arMatch*.36+gMatch*.36,w=.72;
+      if(bpmMatch!==null){sum+=bpmMatch*.14;w+=.14;}
+      if(timMatch!==null){sum+=timMatch*.14;w+=.14;}
+      const slotShare=Number.isFinite(p.timeWeights?.[slot])?p.timeWeights[slot]:.2;
+      const timeFactor=.86+.28*slotShare;
+      const weightFactor=.78+.22*Math.sqrt(clamp(p.weight,0,1));
+      const score=clamp((sum/w)*langBoost*timeFactor*weightFactor,0,1);
+      if(score>best)best=score;
+    }
+    return best;
+  }
+  function artistSkipPenalty(artistKey,model=neuralModel){
+    let pen=0;
+    const sess=flowSession.skippedArtists.get(artistKey);
+    if(sess&&Date.now()-sess.at<45*60000)pen+=Math.min(2.2,sess.count*.85);
+    const hist=Number(model?.preference?.artistSkips?.[artistKey])||0;
+    if(hist>=1.6)pen+=Math.min(1.3,(hist-1.2)*.42);
+    return pen;
+  }
+  function radioBucketForTrack(track,vibe,model=neuralModel,slot=listeningPeriodForHour(new Date().getHours()),hints=null){
+    const id=vibe?.id||neuralTrackId(track);
+    const ev=model?.trackEvidence?.[id];
+    const mapPlays=hints?.playCountsMap&&track?.id!==undefined?(Number(hints.playCountsMap.get(track.id))||0):0;
+    const playCount=Math.max(Number(track?.playCount)||0,Number(ev?.completes)||0,mapPlays);
+    let liked=Boolean(track?.liked||track?.favorite);
+    if(!liked){try{if(typeof isLikedTrack==="function"&&isLikedTrack(track))liked=true;}catch{}}
+    if(liked||playCount>=1||(ev&&ev.support>.35&&ev.skips<=ev.completes+1))return "familiar";
+    const pAff=hints&&hints.pocketAff!==undefined?hints.pocketAff:pocketAffinity(vibe,model,slot);
+    const aScore=hints&&hints.artistScore!==undefined?hints.artistScore:normalizedMapScore(model?.preference?.artist,track?.artist||"");
+    const gScore=hints&&hints.genreScore!==undefined?hints.genreScore:genrePreferenceScore(model?.preference?.genre,vibe?.genre||track?.genre||"");
+    if((pAff!==null&&pAff>=.50)||aScore>.06||gScore>.18)return "taste_discovery";
+    return "frontier";
+  }
+  function radioBucketDeficitBoost(bucket){
+    const hist=flowSession.bucketHistory;
+    if(!hist.length)return bucket==="taste_discovery"?.14:0;
+    let count=0;
+    for(let i=0;i<hist.length;i++)if(hist[i]===bucket)count++;
+    const actual=count/hist.length;
+    const target=RADIO_TARGET_SHARES[bucket]??.25;
+    return clamp(target-actual,-.35,.45)*1.45;
+  }
   function currentSessionScore(features){
     const now=Date.now();let total=0,weight=0;
     for(const item of sessionPreference.signals){const age=now-item.timestamp,decay=Math.exp(-age/(45*60000));if(decay<.02)continue;let sim=0;if(item.features.artist===features.artist)sim+=.3;if(item.features.album===features.album)sim+=.18;sim+=genreSimilarity(item.features.genre,features.genre)*.25;sim+=mfccSimilarity(features.mfcc,item.features.mfcc)*.27;total+=item.signal*decay*sim;weight+=decay;}
@@ -7246,23 +7606,29 @@ window.GPModules.register = function register(name,factory){
   }
   function recommendationScore(track,context={}){
     const model=neuralModel,features=context.features||trackFeatureSnapshot(track);if(!model?.mature||!features)return{score:1,parts:{fallback:"uniform"}};
-    const p=model.preference,longTerm=normalizedMapScore(p.artist,features.artist)*.30+normalizedMapScore(p.album,features.album)*.13+genrePreferenceScore(p.genre,features.genre)*.25;
-    const bpmMatch=Number.isFinite(features.bpm)&&Number.isFinite(p.bpm)?Math.exp(-Math.abs(features.bpm-p.bpm)/35):0;
-    const energyMatch=Number.isFinite(features.energy)&&Number.isFinite(p.energy)?Math.exp(-Math.abs(features.energy-p.energy)/.3):0;
-    const acoustic=mfccSimilarity(features.mfcc,p.mfcc);const slot=listeningPeriodForHour(new Date().getHours());
+    const p=model.preference,vibe=context.vibe||trackVibeProfile(track),slot=context.slot||listeningPeriodForHour(new Date().getHours());
+    const artistScore=normalizedMapScore(p.artist,features.artist),genreScore=genrePreferenceScore(p.genre,features.genre);
+    const longTerm=artistScore*.26+normalizedMapScore(p.album,features.album)*.11+genreScore*.24;
+    const pAff=context.pocketAff!==undefined?context.pocketAff:pocketAffinity(vibe,model,slot);
+    const bpmMatch=pAff!==null?0:(Number.isFinite(features.bpm)&&Number.isFinite(p.bpm)&&(!Number.isFinite(features.bpmConfidence)||features.bpmConfidence>=20)?Math.exp(-Math.abs(features.bpm-p.bpm)/35):0);
+    const energyMatch=pAff!==null?0:(Number.isFinite(features.energy)&&Number.isFinite(p.energy)?Math.exp(-Math.abs(features.energy-p.energy)/.3):0);
+    const acoustic=pAff!==null?(pAff-.45)*.55:mfccSimilarity(features.mfcc,p.mfcc)*.14;
     const time=genrePreferenceScore(p.timeGenre?.[slot],features.genre)*model.confidence;
     const session=currentSessionScore(features),last=model.lastPlayed?.[features.spectrumId]||0,ageHours=(Date.now()-last)/3600000;
     const freshness=last?clamp((ageHours-8)/72,-1,.7):.7;
-    const recent=sessionPreference.recentTrackIds.slice(-5).map(id=>playlist.find(t=>neuralTrackId(t)===id)).filter(Boolean);
-    const diversity=recent.reduce((penalty,t)=>penalty+(t.artist===features.artist ? .15 : 0)+genreSimilarity(t.genre||t.inferredGenre,features.genre)*.08,0);
-    const exploration=model.trackEvidence?.[features.spectrumId]?.support?0:.12;
-    const raw=longTerm+acoustic*.12+bpmMatch*.08+energyMatch*.07+time*.12+session*.34+freshness*.20+exploration-diversity;
-    return{score:clamp(Math.exp(raw),.35,3.4),parts:{longTerm,acoustic,bpmMatch,energyMatch,time,session,freshness,diversity,exploration}};
+    const recentTracks=context.recentTracks||(()=>{const byId=getLibraryVibeContext().byId;return sessionPreference.recentTrackIds.slice(-5).map(id=>byId.get(id)).filter(Boolean);})();
+    let diversity=0;
+    for(let i=0;i<recentTracks.length;i++){const t=recentTracks[i];diversity+=(t.artist===features.artist?.18:0)+genreSimilarity(t.genre||t.inferredGenre,features.genre)*.08;}
+    const exploration=model.trackEvidence?.[features.spectrumId]?.support?0:.18;
+    const roleInfo=context.roleInfo||classifyTrackRole(track,model,context.nowDate,context.playCountsMap);
+    const skipPen=artistSkipPenalty(neuralArtistKey(track),model)*.35;
+    const raw=longTerm+acoustic+bpmMatch*.08+energyMatch*.07+time*.12+session*.32+freshness*.20+exploration-diversity-skipPen+Math.log(Math.max(.02,roleInfo.radioMultiplier))*.65;
+    return{score:clamp(Math.exp(raw),.05,3.4),parts:{longTerm,acoustic,pocketAffinity:pAff,bpmMatch,energyMatch,time,session,freshness,diversity,exploration,role:roleInfo.role}};
   }
   function uniformPick(candidates){return candidates[Math.floor(Math.random()*candidates.length)];}
   function weightedRandom(candidates,weights){const total=weights.reduce((a,b)=>a+b,0);if(!(total>0))return uniformPick(candidates);let r=Math.random()*total;for(let i=0;i<candidates.length;i++){r-=weights[i];if(r<=0)return candidates[i];}return uniformPick(candidates);}
   function recentRecommendationIdSet({includeLastMix=false,poolSize=playlist.length}={}){
-    const baseLimit=Math.min(45,Math.max(12,Math.ceil(poolSize*.08)));
+    const baseLimit=Math.min(60,Math.max(12,Math.ceil(poolSize*.08)));
     const limit=poolSize>1?Math.min(baseLimit,Math.max(1,poolSize-2)):baseLimit;
     const ids=sessionPreference.recentTrackIds.slice(-limit);
     shuffleTimeline.slice(Math.max(0,shuffleTimelineCursor-limit+1),shuffleTimelineCursor+1).forEach(index=>{if(playlist[index])ids.push(neuralTrackId(playlist[index]));});
@@ -7276,20 +7642,30 @@ window.GPModules.register = function register(name,factory){
     ids.forEach(id=>{const track=lookup.get(id);if(track)artists.add(neuralArtistKey(track));});
     return artists;
   }
-  function continuousDnaUtility(track,vibe){
+  function recentRecommendationAlbumSet(limit=2,byId=null){
+    const ids=sessionPreference.recentTrackIds.slice(-limit),albums=new Set();
+    shuffleTimeline.slice(Math.max(0,shuffleTimelineCursor-limit+1),shuffleTimelineCursor+1).forEach(index=>{if(playlist[index])ids.push(neuralTrackId(playlist[index]));});
+    const lookup=byId||getLibraryVibeContext().byId;
+    ids.forEach(id=>{const track=lookup.get(id);const ak=track?neuralAlbumKey(track):"";if(ak)albums.add(ak);});
+    return albums;
+  }
+  function continuousDnaUtility(track,vibe,slot=listeningPeriodForHour(new Date().getHours())){
     const model=neuralModel;
-    if(!model||!model.preference)return {dna:0,freshness:0};
+    if(!model||!model.preference)return {dna:0,freshness:0,pocketAff:null,artistScore:0,genreScore:0};
     const p=model.preference,id=vibe.id;
     const confidence=clamp(finiteNumber(model.confidence,0),0,1);
     const blend=clamp(confidence/NEURAL_MIN_CONFIDENCE,0,1)*(model.mature?1:.55);
     const last=model.lastPlayed?.[id]||0,ageHours=(Date.now()-last)/3600000;
     const freshness=last?clamp((ageHours-8)/72,-1,.7):.7;
-    if(!(blend>0))return {dna:0,freshness};
-    const longTerm=normalizedMapScore(p.artist,track.artist||"")*.30+normalizedMapScore(p.album,track.album||"")*.13+genrePreferenceScore(p.genre,vibe.genre)*.25;
-    const slot=listeningPeriodForHour(new Date().getHours());
+    if(!(blend>0))return {dna:0,freshness,pocketAff:null,artistScore:0,genreScore:0};
+    const artistScore=normalizedMapScore(p.artist,track.artist||"");
+    const genreScore=genrePreferenceScore(p.genre,vibe.genre);
+    const longTerm=artistScore*.24+normalizedMapScore(p.album,track.album||"")*.10+genreScore*.22;
+    const pocketAff=pocketAffinity(vibe,model,slot);
+    const pocketBoost=pocketAff!==null?(pocketAff-.42)*.55:0;
     const time=genrePreferenceScore(p.timeGenre?.[slot],vibe.genre)*confidence;
-    const exploration=model.trackEvidence?.[id]?.support?0:.12;
-    return {dna:blend*(longTerm+time*.14+exploration),freshness};
+    const exploration=model.trackEvidence?.[id]?.support?0:.18;
+    return {dna:blend*(longTerm+pocketBoost+time*.14+exploration),freshness,pocketAff,artistScore,genreScore};
   }
   function flowRepulsionPenalty(candidateVibe,ctx,now){
     if(!flowSession.repulsions.length)return 0;
@@ -7312,15 +7688,18 @@ window.GPModules.register = function register(name,factory){
     const recent=recentRecommendationIdSet({poolSize:rawPool.length});
     const fresh=candidates.filter(index=>!recent.has(neuralTrackId(playlist[index])));
     if(fresh.length)candidates=fresh;
-    const artistCooldown=Math.min(4,Math.max(2,Math.floor(ctx.uniqueArtists/15)));
+    const artistCooldown=Math.min(7,Math.max(2,Math.floor(ctx.uniqueArtists/35)));
     const recentArtists=recentRecommendationArtistSet(artistCooldown,ctx.byId);
     const alternateArtists=candidates.filter(index=>!recentArtists.has(neuralArtistKey(playlist[index])));
     if(alternateArtists.length)candidates=alternateArtists;
+    const recentAlbums=recentRecommendationAlbumSet(2,ctx.byId);
+    const alternateAlbums=candidates.filter(index=>{const ak=neuralAlbumKey(playlist[index]);return !ak||!recentAlbums.has(ak);});
+    if(alternateAlbums.length>=3)candidates=alternateAlbums;
     if(candidates.length===1)return candidates[0];
     const prevVibe=excludeIdx>=0&&excludeIdx<playlist.length?(ctx.vibes[excludeIdx]||trackVibeProfile(playlist[excludeIdx])):null;
     const anchorVibe=flowSession.anchor||prevVibe;
     if(!prevVibe&&!anchorVibe)return uniformPick(candidates);
-    const now=Date.now();
+    const now=Date.now(),nowDate=new Date(now),slot=listeningPeriodForHour(nowDate.getHours());
     const driftBoost=Math.min(.95,Math.max(0,flowSession.pocketStreak-2)*.22)+Math.min(.70,flowSession.skipStreak*.28);
     const sigmaArousal=.85+driftBoost,sigmaTempo=.32+driftBoost*.28;
     if(!flowSession.arc&&(prevVibe||anchorVibe))flowSession.arc=createFlowArc(prevVibe||anchorVibe,ctx);
@@ -7331,6 +7710,8 @@ window.GPModules.register = function register(name,factory){
     const arcPull=arc?(.40+.95*Math.sin(Math.PI*Math.min(1,arcProgress*.90+.05))):0;
     const arcStartStub=arc?.startGenreId?{genre:arc.startGenreId,resolvedGenreId:arc.startGenreId}:null;
     const arcTargetStub=arc?.targetGenreId?{genre:arc.targetGenreId,resolvedGenreId:arc.targetGenreId}:null;
+    const useBuckets=Boolean(neuralModel&&neuralModel.confidence>=.35&&candidates.length>=8);
+    const playCountsMap=getLivePlayCountsMap();
     const scored=new Array(candidates.length);
     for(let i=0;i<candidates.length;i++){
       const idx=candidates[i],track=playlist[idx],vibe=ctx.vibes[idx]||trackVibeProfile(track);
@@ -7346,14 +7727,20 @@ window.GPModules.register = function register(name,factory){
         const arcGenreMatch=(1-arcEase)*startGSim+arcEase*targetGSim;
         arcUtility=(arcArousalMatch*.65+arcGenreMatch*.35)*arcPull;
       }
-      const {dna,freshness}=continuousDnaUtility(track,vibe);
+      const {dna,freshness,pocketAff,artistScore,genreScore}=continuousDnaUtility(track,vibe,slot);
       const repulsion=flowRepulsionPenalty(vibe,ctx,now);
       const artistCount=ctx.artistCounts.get(vibe.artistKey)||1;
-      const catalogFairness=-.07*Math.log(Math.max(1,artistCount));
+      // Stronger catalog fairness so 150-track discographies never flood smaller artists
+      const catalogFairness=-.22*Math.log(Math.max(1,artistCount));
       const sessionPlays=flowSession.sessionPlayCounts.get(vibe.id)||0;
       const repeatBagPenalty=sessionPlays*.85;
-      const utility=flowSim*2.05+arcUtility+dna*.95+freshness*.28+catalogFairness-whiplash-repulsion-repeatBagPenalty;
-      scored[i]={index:idx,vibe,utility};
+      const roleInfo=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);
+      const rolePenalty=roleInfo.radioMultiplier<1?Math.log(Math.max(.02,roleInfo.radioMultiplier)):0;
+      const skipArtistPen=artistSkipPenalty(vibe.artistKey,neuralModel);
+      const bucket=useBuckets?radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff,artistScore,genreScore,playCountsMap}):null;
+      const bucketBoost=bucket?radioBucketDeficitBoost(bucket):0;
+      const utility=flowSim*2.05+arcUtility+dna*.95+freshness*.28+catalogFairness+bucketBoost+rolePenalty-whiplash-repulsion-repeatBagPenalty-skipArtistPen;
+      scored[i]={index:idx,vibe,bucket,utility};
     }
     scored.sort((a,b)=>b.utility-a.utility);
     const lookK=Math.min(16,scored.length),peerM=Math.min(20,scored.length);
@@ -7389,7 +7776,12 @@ window.GPModules.register = function register(name,factory){
       if(i+1>=minNucleus&&cum>=topP){cutoff=i+1;break;}
     }
     const nucleus=scored.slice(0,cutoff),nucleusWeights=weights.slice(0,cutoff);
-    return weightedRandom(nucleus,nucleusWeights).index;
+    const chosen=weightedRandom(nucleus,nucleusWeights);
+    if(chosen?.bucket){
+      flowSession.bucketHistory.push(chosen.bucket);
+      if(flowSession.bucketHistory.length>20)flowSession.bucketHistory.shift();
+    }
+    return chosen.index;
   }
   function dailyGenreTokens(features){
     return [features?.genre,features?.genreSecondary].filter(Boolean).flatMap(value=>String(value).toLowerCase().split(/[\/,;&+|]+/)).map(value=>GP.genreRelations?.resolve(value)?.id||value.trim()).filter(value=>value&&value!=="unknown"&&value!=="mixed");
@@ -7397,15 +7789,39 @@ window.GPModules.register = function register(name,factory){
   function dailyFeatureCompleteness(features){return (features?.spectrumId?1:0)+(features?.mfcc?.length>=8?2:0)+(dailyGenreTokens(features).length?1.5:0)+(Number.isFinite(features?.bpm)?.6:0)+(Number.isFinite(features?.energy)?.4:0);}
   function dailyFeatureSimilarity(anchor,candidate){
     if(!anchor||!candidate)return 0;
-    // 7.3.2: pure local similarity from cached features only.
     const timbre=mfccSimilarity(anchor.mfcc,candidate.mfcc);
     const genre=genreSimilarity(anchor.genre,candidate.genre);
-    const tempo=(Number.isFinite(anchor.bpm)&&Number.isFinite(candidate.bpm))?Math.exp(-Math.abs(anchor.bpm-candidate.bpm)/35):.5;
-    return clamp(timbre*.55+genre*.25+tempo*.20,0,1);
+    const aTempoOk=Number.isFinite(anchor.bpm)&&(!Number.isFinite(anchor.bpmConfidence)||anchor.bpmConfidence>=20);
+    const bTempoOk=Number.isFinite(candidate.bpm)&&(!Number.isFinite(candidate.bpmConfidence)||candidate.bpmConfidence>=20);
+    let tempo=.5;
+    if(aTempoOk&&bTempoOk){
+      const raw=Math.abs(Math.log2(clamp(anchor.bpm,45,220))-Math.log2(clamp(candidate.bpm,45,220)));
+      const oct=Math.min(raw,Math.abs(raw-1));
+      tempo=Math.exp(-oct/.32);
+    }
+    return clamp(timbre*.48+genre*.32+tempo*.20,0,1);
+  }
+  function dailyBucketTargets(total){
+    const familiar=Math.round(total*RADIO_TARGET_SHARES.familiar);
+    const discovery=Math.round(total*RADIO_TARGET_SHARES.taste_discovery);
+    const frontier=Math.max(0,total-familiar-discovery);
+    return {familiar,taste_discovery:discovery,frontier};
   }
   function generateDailyMix(count){
-    let remaining=playlist.map((track,index)=>{const features=trackFeatureSnapshot(track);return{index,features,completeness:dailyFeatureCompleteness(features)};}).filter(item=>item.index!==currentIndex),picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();
-    const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features}).score;preferenceScores.set(item.index,score);return score;};
+    const nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),ctx=getLibraryVibeContext(),playCountsMap=getLivePlayCountsMap();
+    const recentTracks=sessionPreference.recentTrackIds.slice(-5).map(id=>ctx.byId.get(id)).filter(Boolean);
+    let remaining=[];
+    for(let index=0;index<playlist.length;index++){
+      if(index===currentIndex)continue;
+      const track=playlist[index],features=trackFeatureSnapshot(track),vibe=ctx.vibes[index]||trackVibeProfile(track),roleInfo=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);
+      const pAff=neuralModel?.mature?pocketAffinity(vibe,neuralModel,slot):null;
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap});
+      remaining.push({index,features,vibe,roleInfo,pAff,bucket,completeness:dailyFeatureCompleteness(features)});
+    }
+    let picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();
+    const nonFiller=remaining.filter(item=>!item.roleInfo.excludeFromDailyMix);
+    if(nonFiller.length>=Math.min(count,remaining.length))remaining=nonFiller;
+    const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features,vibe:item.vibe,slot,nowDate,playCountsMap,roleInfo:item.roleInfo,pocketAff:item.pAff,recentTracks}).score;preferenceScores.set(item.index,score);return score;};
     const recent=recentRecommendationIdSet({includeLastMix:true}),fresh=remaining.filter(item=>!recent.has(item.features?.spectrumId));
     if(fresh.length>=Math.min(count,remaining.length))remaining=fresh;
     if(!remaining.length)return picked;
@@ -7417,43 +7833,144 @@ window.GPModules.register = function register(name,factory){
       anchor=anchorItem.features;
     }
     const targetCount=Math.min(count,remaining.length);
+    const quotas=dailyBucketTargets(targetCount);
+    const bucketCounts={familiar:0,taste_discovery:0,frontier:0};
+    const useQuotas=Boolean(neuralModel?.mature&&remaining.length>=targetCount*2);
+    // Precompute anchorScore and preference once (O(N)) and update cluster sum incrementally (O(N) per pick instead of O(N*K^2))
+    const itemMeta=remaining.map(item=>({item,anchorScore:dailyFeatureSimilarity(anchor,item.features),clusterSum:0,preference:preferenceScoreFor(item),artist:neuralArtistKey(playlist[item.index])}));
     while(picked.length<targetCount){
-      const scored=remaining.map(item=>{
-        const anchorScore=dailyFeatureSimilarity(anchor,item.features);
-        const clusterScore=pickedFeatures.length?pickedFeatures.reduce((sum,features)=>sum+dailyFeatureSimilarity(features,item.features),0)/pickedFeatures.length:anchorScore;
-        const coherence=anchorScore*.76+clusterScore*.24,preference=preferenceScoreFor(item),artist=neuralArtistKey(playlist[item.index]),artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.48,artistRepeat);
-        return{item,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty};
-      }).sort((a,b)=>b.coherence-a.coherence);
-      const shortlist=scored.slice(0,Math.max(3,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(entry=>entry.weight));
-      picked.push(choice.item.index);pickedFeatures.push(choice.item.features);const artist=neuralArtistKey(playlist[choice.item.index]);artistCounts.set(artist,(artistCounts.get(artist)||0)+1);remaining.splice(remaining.indexOf(choice.item),1);
+      const pickedLen=pickedFeatures.length;
+      const scored=itemMeta.map(entry=>{
+        const {item,anchorScore,clusterSum,preference,artist}=entry;
+        const clusterScore=pickedLen?clusterSum/pickedLen:anchorScore;
+        const coherence=anchorScore*.74+clusterScore*.26,artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.42,artistRepeat);
+        const quotaOpen=!useQuotas||(bucketCounts[item.bucket]<(quotas[item.bucket]||0));
+        const quotaMult=quotaOpen?1.65:.35;
+        return{entry,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty*quotaMult*item.roleInfo.radioMultiplier};
+      }).sort((a,b)=>b.weight-a.weight);
+      const shortlist=scored.slice(0,Math.max(4,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(e=>e.weight));
+      const chosen=choice.entry;
+      picked.push(chosen.item.index);pickedFeatures.push(chosen.item.features);bucketCounts[chosen.item.bucket]=(bucketCounts[chosen.item.bucket]||0)+1;
+      artistCounts.set(chosen.artist,(artistCounts.get(chosen.artist)||0)+1);
+      itemMeta.splice(itemMeta.indexOf(chosen),1);
+      if(picked.length<targetCount){
+        for(let i=0;i<itemMeta.length;i++)itemMeta[i].clusterSum+=dailyFeatureSimilarity(chosen.item.features,itemMeta[i].item.features);
+      }
     }
-    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"feature-clustered",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
+    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"multi-pocket-45-35-20",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
   }
   async function generateDailyMixForImport(count){
+    const nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),ctx=getLibraryVibeContext(),playCountsMap=getLivePlayCountsMap();
+    const recentTracks=sessionPreference.recentTrackIds.slice(-5).map(id=>ctx.byId.get(id)).filter(Boolean);
     const remaining=[];
     for(let index=0;index<playlist.length;index++){
-      if(index!==currentIndex){const features=trackFeatureSnapshot(playlist[index]);remaining.push({index,features,completeness:dailyFeatureCompleteness(features)});}
+      if(index!==currentIndex){
+        const track=playlist[index],features=trackFeatureSnapshot(track),vibe=ctx.vibes[index]||trackVibeProfile(track),roleInfo=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);
+        const pAff=neuralModel?.mature?pocketAffinity(vibe,neuralModel,slot):null;
+        remaining.push({index,features,vibe,roleInfo,pAff,bucket:radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap}),completeness:dailyFeatureCompleteness(features)});
+      }
       if(index&&index%48===0)await yieldToInputPriority();
     }
-    let pool=remaining,picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features}).score;preferenceScores.set(item.index,score);return score;};const recent=recentRecommendationIdSet({includeLastMix:true}),fresh=pool.filter(item=>!recent.has(item.features?.spectrumId));
+    let pool=remaining,picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();
+    const nonFiller=pool.filter(item=>!item.roleInfo.excludeFromDailyMix);
+    if(nonFiller.length>=Math.min(count,pool.length))pool=nonFiller;
+    const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features,vibe:item.vibe,slot,nowDate,playCountsMap,roleInfo:item.roleInfo,pocketAff:item.pAff,recentTracks}).score;preferenceScores.set(item.index,score);return score;};
+    const recent=recentRecommendationIdSet({includeLastMix:true}),fresh=pool.filter(item=>!recent.has(item.features?.spectrumId));
     if(fresh.length>=Math.min(count,pool.length))pool=fresh;if(!pool.length)return picked;
     const currentFeatures=currentIndex>=0?trackFeatureSnapshot(playlist[currentIndex]):null;let anchor=currentFeatures&&dailyFeatureCompleteness(currentFeatures)>=3?currentFeatures:null;
     if(!anchor){const anchorPool=pool.filter(item=>item.completeness>=2.5),choices=anchorPool.length?anchorPool:pool;anchor=weightedRandom(choices,choices.map(item=>Math.max(.1,item.completeness)*preferenceScoreFor(item))).features;}
     const targetCount=Math.min(count,pool.length);
+    const quotas=dailyBucketTargets(targetCount);
+    const bucketCounts={familiar:0,taste_discovery:0,frontier:0};
+    const useQuotas=Boolean(neuralModel?.mature&&pool.length>=targetCount*2);
+    const itemMeta=[];
+    let prepSlice=performance.now();
+    for(const item of pool){
+      itemMeta.push({item,anchorScore:dailyFeatureSimilarity(anchor,item.features),clusterSum:0,preference:preferenceScoreFor(item),artist:neuralArtistKey(playlist[item.index])});
+      if(performance.now()-prepSlice>=8){await yieldToInputPriority();prepSlice=performance.now();}
+    }
     while(picked.length<targetCount){
-      const scored=[];let scoreSliceStarted=performance.now();
-      for(const item of pool){
-        const anchorScore=dailyFeatureSimilarity(anchor,item.features),clusterScore=pickedFeatures.length?pickedFeatures.reduce((sum,features)=>sum+dailyFeatureSimilarity(features,item.features),0)/pickedFeatures.length:anchorScore,coherence=anchorScore*.76+clusterScore*.24,preference=preferenceScoreFor(item);
-        const artist=neuralArtistKey(playlist[item.index]),artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.48,artistRepeat);
-        scored.push({item,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty});
+      const pickedLen=pickedFeatures.length,scored=[];let scoreSliceStarted=performance.now();
+      for(const entry of itemMeta){
+        const {item,anchorScore,clusterSum,preference,artist}=entry;
+        const clusterScore=pickedLen?clusterSum/pickedLen:anchorScore,coherence=anchorScore*.74+clusterScore*.26;
+        const artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.42,artistRepeat);
+        const quotaOpen=!useQuotas||(bucketCounts[item.bucket]<(quotas[item.bucket]||0));
+        const quotaMult=quotaOpen?1.65:.35;
+        scored.push({entry,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty*quotaMult*item.roleInfo.radioMultiplier});
         if(performance.now()-scoreSliceStarted>=8){await yieldToInputPriority();scoreSliceStarted=performance.now();}
       }
-      scored.sort((a,b)=>b.coherence-a.coherence);
-      const shortlist=scored.slice(0,Math.max(3,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(entry=>entry.weight));picked.push(choice.item.index);pickedFeatures.push(choice.item.features);const artist=neuralArtistKey(playlist[choice.item.index]);artistCounts.set(artist,(artistCounts.get(artist)||0)+1);pool.splice(pool.indexOf(choice.item),1);
+      scored.sort((a,b)=>b.weight-a.weight);
+      const shortlist=scored.slice(0,Math.max(4,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(e=>e.weight));
+      const chosen=choice.entry;
+      picked.push(chosen.item.index);pickedFeatures.push(chosen.item.features);bucketCounts[chosen.item.bucket]=(bucketCounts[chosen.item.bucket]||0)+1;
+      artistCounts.set(chosen.artist,(artistCounts.get(chosen.artist)||0)+1);
+      itemMeta.splice(itemMeta.indexOf(chosen),1);
+      if(picked.length<targetCount){
+        for(let i=0;i<itemMeta.length;i++)itemMeta[i].clusterSum+=dailyFeatureSimilarity(chosen.item.features,itemMeta[i].item.features);
+      }
       await yieldToInputPriority();
     }
-    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"feature-clustered",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
+    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"multi-pocket-45-35-20",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
   }
+  /* Modular surface scorers: cleanly separated for Daily Mix, Discover New Tracks, Albums & Artists */
+  function scoreDiscoverNewTracks(limit=20){
+    const ctx=getLibraryVibeContext(),nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),playCountsMap=getLivePlayCountsMap(),scored=[];
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i],vibe=ctx.vibes[i];if(!track||!vibe)continue;
+      const role=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);if(role.excludeFromDailyMix)continue;
+      const pAff=pocketAffinity(vibe,neuralModel,slot);
+      const gScore=genrePreferenceScore(neuralModel?.preference?.genre,vibe.genre);
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,genreScore:gScore,playCountsMap});
+      if(bucket==="familiar")continue;
+      const artistCount=ctx.artistCounts.get(vibe.artistKey)||1;
+      const skipPen=artistSkipPenalty(vibe.artistKey,neuralModel);
+      const score=(pAff??.45)*1.6+gScore*.55-.18*Math.log(Math.max(1,artistCount))-skipPen+(bucket==="taste_discovery"?.35:0);
+      scored.push({index:i,track,bucket,score});
+    }
+    scored.sort((a,b)=>b.score-a.score);
+    const out=[],seenArtists=new Set();
+    for(const item of scored){
+      const ak=neuralArtistKey(item.track);
+      if(seenArtists.has(ak))continue;
+      seenArtists.add(ak);out.push(item);
+      if(out.length>=limit)break;
+    }
+    return out;
+  }
+  function scoreRecommendedAlbums(limit=12){
+    const ctx=getLibraryVibeContext(),nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),playCountsMap=getLivePlayCountsMap(),albums=new Map();
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i],vibe=ctx.vibes[i];if(!track||!vibe||!vibe.albumKey)continue;
+      const role=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);if(role.excludeFromDailyMix)continue;
+      const entry=albums.get(vibe.albumKey)||{album:track.album,artist:track.artist,albumKey:vibe.albumKey,tracks:0,unplayed:0,scoreSum:0};
+      const pAff=pocketAffinity(vibe,neuralModel,slot);
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap});
+      entry.tracks++;if(bucket!=="familiar")entry.unplayed++;
+      entry.scoreSum+=(pAff??.45)+(bucket==="taste_discovery"?.25:0);
+      albums.set(vibe.albumKey,entry);
+    }
+    return [...albums.values()].filter(a=>a.tracks>=3).map(a=>({
+      ...a,score:(a.scoreSum/a.tracks)+Math.min(.4,(a.unplayed/a.tracks)*.4)-artistSkipPenalty(String(a.artist||"").trim().toLocaleLowerCase(),neuralModel)*.5
+    })).sort((a,b)=>b.score-a.score).slice(0,limit);
+  }
+  function scoreRecommendedArtists(limit=12){
+    const ctx=getLibraryVibeContext(),nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),playCountsMap=getLivePlayCountsMap(),artists=new Map();
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i],vibe=ctx.vibes[i];if(!track||!vibe)continue;
+      const role=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);if(role.excludeFromDailyMix)continue;
+      const entry=artists.get(vibe.artistKey)||{artist:track.artist,artistKey:vibe.artistKey,tracks:0,unplayed:0,scoreSum:0};
+      const pAff=pocketAffinity(vibe,neuralModel,slot);
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap});
+      entry.tracks++;if(bucket!=="familiar")entry.unplayed++;
+      entry.scoreSum+=(pAff??.45);
+      artists.set(vibe.artistKey,entry);
+    }
+    return [...artists.values()].map(a=>({
+      ...a,score:(a.scoreSum/Math.max(1,a.tracks))+(a.unplayed>0?.20:0)-artistSkipPenalty(a.artistKey,neuralModel)*.6
+    })).sort((a,b)=>b.score-a.score).slice(0,limit);
+  }
+  GP.neuralScorers=Object.freeze({classifyTrackRole,pocketAffinity,radioBucketForTrack,scoreDiscoverNewTracks,scoreRecommendedAlbums,scoreRecommendedArtists});
   function settleBehaviorProgress(){
     if(!behaviorRuntime.trackId||!audio||(audio.paused&&!audio.ended))return;const now=performance.now(),media=finiteNumber(audio.currentTime,behaviorRuntime.lastMediaAt),mediaDelta=media-behaviorRuntime.lastMediaAt,wallDelta=(now-behaviorRuntime.lastWallAt)/1000,rate=Math.max(.5,finiteNumber(audio.playbackRate,1));
     if(mediaDelta>0&&mediaDelta<=Math.max(5,wallDelta*rate+1.5))behaviorRuntime.listened+=mediaDelta;behaviorRuntime.lastWallAt=now;behaviorRuntime.lastMediaAt=media;
@@ -10036,10 +10553,225 @@ window.GPModules.register = function register(name,factory){
     yieldWhenPlaybackAllows();
   });
   let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[];
+  const SPECTRUM_BG_COOLDOWN_MS=1200;
   const spectrumPendingQueue=[];
   const spectrumQueuedKeys=new Set();
+  const gpFftTableCache=new Map();
+  function gpGetFftTables(size){
+    let cached=gpFftTableCache.get(size);
+    if(cached)return cached;
+    const rev=new Uint32Array(size),bits=Math.log2(size)|0;
+    for(let i=0;i<size;i++){let x=i,r=0;for(let b=0;b<bits;b++){r=(r<<1)|(x&1);x>>=1;}rev[i]=r;}
+    const cos=new Float32Array(size>>1),sin=new Float32Array(size>>1);
+    for(let i=0;i<(size>>1);i++){const a=-2*Math.PI*i/size;cos[i]=Math.cos(a);sin[i]=Math.sin(a);}
+    const hann=new Float32Array(size);
+    for(let i=0;i<size;i++)hann[i]=.5-.5*Math.cos(2*Math.PI*i/(size-1));
+    cached={rev,cos,sin,hann};
+    gpFftTableCache.set(size,cached);
+    return cached;
+  }
+  function gpFftInPlace(re,im,inverse=false){
+    const n=re.length,{rev,cos,sin}=gpGetFftTables(n);
+    for(let i=0;i<n;i++){const j=rev[i];if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
+    const sign=inverse?-1:1;
+    for(let len=2;len<=n;len<<=1){
+      const half=len>>1,step=n/len;
+      for(let start=0;start<n;start+=len){
+        for(let off=0,tw=0;off<half;off++,tw+=step){
+          const wr=cos[tw],wi=sign*sin[tw],e=start+off,o=e+half;
+          const tr=re[o]*wr-im[o]*wi,ti=re[o]*wi+im[o]*wr;
+          re[o]=re[e]-tr;im[o]=im[e]-ti;re[e]+=tr;im[e]+=ti;
+        }
+      }
+    }
+    if(inverse){const inv=1/n;for(let i=0;i<n;i++){re[i]*=inv;im[i]*=inv;}}
+  }
+  function gpGenreTempoPrior(genre){
+    const g=String(genre||"").toLowerCase();
+    if(!g)return {center:112,sigma:.52};
+    if(/drum\s*&?\s*bass|dnb|jungle/.test(g))return {center:168,sigma:.35};
+    if(/house|techno|trance|edm|dance|electro|club|disco/.test(g))return {center:124,sigma:.36};
+    if(/hip[- ]?hop|rap|trap|r&b|rnb|soul|reggae/.test(g))return {center:92,sigma:.42};
+    if(/ballad|cantopop|mandopop|c-?pop|folk|acoustic|singer-songwriter|ambient|classical/.test(g))return {center:88,sigma:.46};
+    if(/punk|metal/.test(g))return {center:140,sigma:.42};
+    if(/rock|pop|indie/.test(g))return {center:114,sigma:.48};
+    return {center:112,sigma:.52};
+  }
+  function gpAcfAndPsd(signal,start,length){
+    let n=1;while(n<length*2)n<<=1;
+    const re=new Float32Array(n),im=new Float32Array(n);
+    let mean=0;for(let i=0;i<length;i++)mean+=signal[start+i];
+    mean/=Math.max(1,length);
+    let energy=0;
+    for(let i=0;i<length;i++){const v=signal[start+i]-mean;re[i]=v;energy+=v*v;}
+    if(energy<1e-9)return null;
+    gpFftInPlace(re,im,false);
+    const psdLen=(n>>1)+1,mag=new Float32Array(psdLen);
+    let maxMag=1e-12;
+    for(let i=0;i<n;i++){
+      const p=re[i]*re[i]+im[i]*im[i];
+      if(i<psdLen){const m=Math.sqrt(p);mag[i]=m;if(i>=4&&m>maxMag)maxMag=m;}
+      re[i]=p;im[i]=0;
+    }
+    const invMax=1/maxMag;
+    for(let i=0;i<psdLen;i++)mag[i]*=invMax;
+    gpFftInPlace(re,im,true);
+    const acf=new Float32Array(length),invE=1/Math.max(1e-12,re[0]);
+    for(let lag=0;lag<length;lag++){
+      const overlap=Math.max(.35,(length-lag)/length);
+      acf[lag]=Math.max(0,(re[lag]*invE)/Math.sqrt(overlap));
+    }
+    return {acf,mag,fftN:n};
+  }
+  function gpSampleInterp(arr,pos){
+    const i=Math.floor(pos);
+    if(i<0||i+1>=arr.length)return 0;
+    const f=pos-i;
+    return arr[i]*(1-f)+arr[i+1]*f;
+  }
+  async function extractMonoDownsampledBody(audioBuffer,targetRate=11025,maxSeconds=54){
+    const sr=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels,totalLen=audioBuffer.length;
+    const duration=audioBuffer.duration||totalLen/Math.max(1,sr);
+    const startSec=duration>90?duration*.18:0;
+    const segSec=Math.max(0,Math.min(maxSeconds,duration-startSec));
+    const startIdx=Math.floor(startSec*sr),segSrcLen=Math.min(totalLen-startIdx,Math.floor(segSec*sr));
+    const outRate=Math.min(targetRate,sr),ratio=sr/outRate;
+    const outLen=Math.max(0,Math.floor(segSrcLen/ratio));
+    const mono=new Float32Array(outLen);
+    const chData=Array.from({length:channels},(_,idx)=>audioBuffer.getChannelData(idx));
+    const invCh=1/Math.max(1,channels);
+    for(let i=0;i<outLen;i++){
+      const pos=startIdx+i*ratio,lo=Math.floor(pos),hi=Math.min(totalLen-1,lo+1),frac=pos-lo;
+      let sum=0;
+      for(let c=0;c<channels;c++)sum+=(chData[c][lo]||0)*(1-frac)+(chData[c][hi]||0)*frac;
+      mono[i]=sum*invCh;
+      if(i>0&&(i&16383)===0)await yieldSpectrumTask();
+    }
+    return {samples:mono,sampleRate:outRate};
+  }
+  async function analyzeRhythmAndArousal(audioBuffer,genre=""){
+    const {samples,sampleRate:sr}=await extractMonoDownsampledBody(audioBuffer,11025,54);
+    const duration=samples.length/Math.max(1,sr);
+    if(duration<6)return {bpm:null,confidence:0,energy:25,arousal:.25,mood:"calm",lraDb:6,onsetRate:0};
+    const fftSize=256,hop=128,frameRate=sr/hop,halfBins=(fftSize>>1)+1;
+    const {hann}=gpGetFftTables(fftSize);
+    const re=new Float32Array(fftSize),im=new Float32Array(fftSize);
+    const totalFrames=Math.max(0,Math.floor((samples.length-fftSize)/hop));
+    if(totalFrames<180)return {bpm:null,confidence:0,energy:25,arousal:.25,mood:"calm",lraDb:6,onsetRate:0};
+    const combinedFlux=new Float32Array(totalFrames),kickFlux=new Float32Array(totalFrames),frameRmsDb=new Float32Array(totalFrames);
+    const prevLog1=new Float32Array(halfBins),prevLog2=new Float32Array(halfBins);
+    const b0Start=1,b0End=Math.max(2,Math.ceil(180*fftSize/sr)),b1End=Math.max(b0End+1,Math.ceil(750*fftSize/sr)),b2End=Math.max(b1End+1,Math.ceil(2400*fftSize/sr)),b3End=halfBins-1;
+    let centroidSum=0,centroidFrames=0,totalSq=0,fluxPowerSum=0,specEnergySum=0;
+    for(let f=0;f<totalFrames;f++){
+      const off=f*hop;let sq=0;
+      for(let i=0;i<fftSize;i++){const s=samples[off+i];sq+=s*s;re[i]=s*hann[i];im[i]=0;}
+      const rms=Math.sqrt(sq/fftSize);totalSq+=sq/fftSize;frameRmsDb[f]=20*Math.log10(Math.max(rms,1e-6));
+      gpFftInPlace(re,im,false);
+      let f0=0,f1=0,f2=0,f3=0,pTotal=0,pWeighted=0;
+      for(let k=1;k<=b3End;k++){
+        const p=(re[k]*re[k]+im[k]*im[k])/(fftSize*fftSize);
+        pTotal+=p;pWeighted+=k*p;
+        const logVal=Math.log1p(150*p),ref=prevLog1[k]>prevLog2[k]?prevLog1[k]:prevLog2[k];
+        const diff=logVal>ref?(logVal-ref):0;
+        prevLog2[k]=prevLog1[k];prevLog1[k]=logVal;
+        if(k>=b0Start&&k<b0End)f0+=diff;else if(k<b1End)f1+=diff;else if(k<b2End)f2+=diff;else f3+=diff;
+      }
+      const n0=f0/Math.max(1,b0End-b0Start),n1=f1/Math.max(1,b1End-b0End),n2=f2/Math.max(1,b2End-b1End),n3=f3/Math.max(1,b3End-b2End);
+      if(f>=2){combinedFlux[f]=n0*1.65+n1*1.20+n2*.70+n3*.65;kickFlux[f]=n0*1.20+n1*.35;fluxPowerSum+=combinedFlux[f];}
+      if(pTotal>1e-10){centroidSum+=(pWeighted/pTotal)/b3End;specEnergySum+=Math.log1p(150*pTotal);centroidFrames++;}
+      if(f>0&&(f&511)===0)await yieldSpectrumTask();
+    }
+    const localNorm=arr=>{
+      const out=new Float32Array(arr.length),win=Math.round(frameRate*.25),prefix=new Float64Array(arr.length+1);
+      for(let i=0;i<arr.length;i++)prefix[i+1]=prefix[i]+arr[i];
+      for(let i=0;i<arr.length;i++){const a=Math.max(0,i-win),b=Math.min(arr.length,i+win+1),v=arr[i]-((prefix[b]-prefix[a])/(b-a))*1.05;out[i]=v>0?v:0;}
+      return out;
+    };
+    const onset=localNorm(combinedFlux),kickOnset=localNorm(kickFlux);
+    let onsetMax=0,onsetSum=0;
+    for(let i=0;i<onset.length;i++){if(onset[i]>onsetMax)onsetMax=onset[i];onsetSum+=onset[i];}
+    const peakThresh=(onsetSum/Math.max(1,onset.length))*2.1+onsetMax*.08,minPeakGap=Math.round(frameRate*.09);
+    let peakCount=0,lastPeak=-minPeakGap;
+    for(let i=1;i<onset.length-1;i++){if(i-lastPeak>=minPeakGap&&onset[i]>peakThresh&&onset[i]>=onset[i-1]&&onset[i]>=onset[i+1]){peakCount++;lastPeak=i;}}
+    const onsetRate=peakCount/(totalFrames/frameRate);
+    const activeDb=[];
+    for(let i=0;i<totalFrames;i+=4)if(frameRmsDb[i]>-55)activeDb.push(frameRmsDb[i]);
+    activeDb.sort((a,b)=>a-b);
+    const lraDb=activeDb.length>=10?activeDb[Math.floor(activeDb.length*.90)]-activeDb[Math.floor(activeDb.length*.15)]:6;
+    const winFrames=Math.min(totalFrames,Math.round(frameRate*22)),numWins=totalFrames>=winFrames*1.35?3:1;
+    const winRes=[],kickRes=[];
+    for(let w=0;w<numWins;w++){
+      const st=numWins===1?0:Math.floor((totalFrames-winFrames)*w/(numWins-1));
+      const r=gpAcfAndPsd(onset,st,winFrames);if(r)winRes.push(r);
+      const kr=gpAcfAndPsd(kickOnset,st,winFrames);if(kr)kickRes.push(kr);
+    }
+    if(!winRes.length)return {bpm:null,confidence:0,energy:25,arousal:.25,mood:"calm",lraDb,onsetRate};
+    const fftN=winRes[0].fftN,magLen=winRes[0].mag.length;
+    const meanAcf=new Float32Array(winFrames),meanMag=new Float32Array(magLen),meanKickAcf=new Float32Array(winFrames),meanKickMag=new Float32Array(magLen);
+    for(const r of winRes){for(let i=0;i<winFrames;i++)meanAcf[i]+=r.acf[i]/winRes.length;for(let i=0;i<magLen;i++)meanMag[i]+=r.mag[i]/winRes.length;}
+    for(const r of kickRes){for(let i=0;i<winFrames;i++)meanKickAcf[i]+=r.acf[i]/kickRes.length;for(let i=0;i<magLen;i++)meanKickMag[i]+=r.mag[i]/kickRes.length;}
+    const peakAcf=(acf,lag)=>Math.max(gpSampleInterp(acf,lag),gpSampleInterp(acf,lag*.992),gpSampleInterp(acf,lag*1.008));
+    const peakMag=(mag,bin)=>Math.max(gpSampleInterp(mag,bin),gpSampleInterp(mag,bin-.5),gpSampleInterp(mag,bin+.5));
+    const evalHybrid=(acf,mag,bpm)=>{
+      const lag=frameRate*60/bpm;
+      const acfScore=peakAcf(acf,lag)+(lag*2<acf.length-2?peakAcf(acf,lag*2)*.55:0)+(lag*4<acf.length-2?peakAcf(acf,lag*4)*.25:0);
+      const bin=(bpm/60)*fftN/frameRate;
+      const dftScore=peakMag(mag,bin)+(bin*2<mag.length-2?peakMag(mag,bin*2)*.50:0)+(bin*.5>=2?peakMag(mag,bin*.5)*.35:0);
+      return Math.sqrt(Math.max(0,acfScore)*Math.max(0,dftScore));
+    };
+    const {center:priorCenter,sigma:priorSigma}=gpGenreTempoPrior(genre);
+    const minBpm=58,maxBpm=188,rawHybrid=new Float32Array(maxBpm+1),allRaw=[];
+    let bestBpm=null,bestScore=-Infinity;
+    for(let bpm=minBpm;bpm<=maxBpm;bpm++){
+      const rh=evalHybrid(meanAcf,meanMag,bpm);rawHybrid[bpm]=rh;allRaw.push(rh);
+      const logDist=Math.log2(bpm/priorCenter)/priorSigma,prior=Math.exp(-.5*logDist*logDist);
+      const score=rh*(.30+.70*prior);
+      if(score>bestScore){bestScore=score;bestBpm=bpm;}
+    }
+    if(bestBpm!==null){
+      const curRaw=rawHybrid[bestBpm],curKick=evalHybrid(meanKickAcf,meanKickMag,bestBpm);
+      if(bestBpm<=86&&bestBpm*2<=176){
+        const dbl=bestBpm*2;let dblBest=dbl,dblRaw=rawHybrid[dbl],dblKick=evalHybrid(meanKickAcf,meanKickMag,dbl);
+        for(const cand of [dbl-1,dbl,dbl+1]){if(cand<=maxBpm&&rawHybrid[cand]>dblRaw){dblBest=cand;dblRaw=rawHybrid[cand];dblKick=evalHybrid(meanKickAcf,meanKickMag,cand);}}
+        const dblPriorDist=Math.abs(Math.log2(dblBest/priorCenter)),curPriorDist=Math.abs(Math.log2(bestBpm/priorCenter));
+        if((dblRaw>=curRaw*.80&&dblKick>=curKick*.70&&dblPriorDist<curPriorDist)||(bestBpm<=68&&dblRaw>=curRaw*.76&&onsetRate>=2.2)||(dblRaw>=curRaw*.88&&onsetRate>=2.85))bestBpm=dblBest;
+      }else if(bestBpm>=140&&Math.round(bestBpm/2)>=62){
+        const hlf=Math.round(bestBpm/2);let hlfBest=hlf,hlfRaw=rawHybrid[hlf],hlfKick=evalHybrid(meanKickAcf,meanKickMag,hlf);
+        for(const cand of [hlf-1,hlf,hlf+1]){if(cand>=minBpm&&rawHybrid[cand]>hlfRaw){hlfBest=cand;hlfRaw=rawHybrid[cand];hlfKick=evalHybrid(meanKickAcf,meanKickMag,cand);}}
+        const curR=rawHybrid[bestBpm],curK=evalHybrid(meanKickAcf,meanKickMag,bestBpm);
+        const isSlowGenre=/ballad|cantopop|mandopop|folk|acoustic|singer-songwriter|r&b|rnb|soul|hip[- ]?hop|rap|trap/.test(String(genre||"").toLowerCase());
+        if((hlfRaw>=curR*(isSlowGenre?.82:.94)&&hlfKick>=curK*.90&&onsetRate<3.4)||(bestBpm>=165&&hlfRaw>=curR*.85&&onsetRate<2.6))bestBpm=hlfBest;
+      }
+    }
+    allRaw.sort((a,b)=>a-b);
+    const medRaw=allRaw[Math.floor(allRaw.length*.5)]||0,peakRaw=bestBpm?rawHybrid[bestBpm]:0,prominence=Math.max(0,peakRaw-medRaw);
+    let winAgree=0;
+    if(bestBpm&&winRes.length>1){
+      for(const r of winRes){
+        let wb=minBpm,ws=-Infinity;
+        for(let bpm=minBpm;bpm<=maxBpm;bpm++){const s=evalHybrid(r.acf,r.mag,bpm);if(s>ws){ws=s;wb=bpm;}}
+        const ratio=wb/bestBpm;
+        if(Math.abs(ratio-1)<.05||Math.abs(ratio-2)<.08||Math.abs(ratio-.5)<.04)winAgree++;
+      }
+      winAgree/=winRes.length;
+    }else winAgree=.7;
+    const confidence=Math.round(Math.max(1,Math.min(99,Math.max(0,Math.min(1,prominence*1.35+peakRaw*.35))*(.45+.55*winAgree)*100)));
+    const avgRms=Math.sqrt(totalSq/totalFrames),loudnessDb=20*Math.log10(Math.max(avgRms,1e-6));
+    const centroid=centroidFrames?centroidSum/centroidFrames:.14;
+    const avgFlux=fluxPowerSum/Math.max(1,totalFrames-2),avgSpecE=centroidFrames?specEnergySum/centroidFrames:1;
+    const percussiveness=Math.min(1,avgFlux/Math.max(.04,avgSpecE*.12));
+    const clamp01=v=>Math.max(0,Math.min(1,v));
+    const onsetNorm=clamp01((onsetRate-1.25)/2.75),percNorm=clamp01((percussiveness-.16)/.56),brightNorm=clamp01((centroid-.08)/.18);
+    const compNorm=clamp01(1-(lraDb-3.8)/10.5),loudNorm=clamp01((loudnessDb+20)/13);
+    const tempoNorm=(bestBpm&&confidence>=22)?clamp01((bestBpm-68)/85):.36;
+    const arousal=clamp01(onsetNorm*.32+percNorm*.24+compNorm*.16+tempoNorm*.14+brightNorm*.06+loudNorm*.08);
+    const energy=Math.round(arousal*100);
+    let mood="balanced";
+    if(arousal<.28)mood="calm";else if(arousal<.42)mood="smooth";else if(arousal<.54)mood="balanced";else if(arousal<.65)mood="dynamic";else if(arousal<.75)mood="punchy";else if(arousal<.85)mood="driving";else mood="intense";
+    return {bpm:confidence>=12?bestBpm:null,confidence,energy,arousal:Math.round(arousal*1000)/1000,mood,lraDb:Math.round(lraDb*10)/10,onsetRate:Math.round(onsetRate*100)/100};
+  }
   async function buildSpectrumEnvelope(audioBuffer){
-    const envelopeRate=100,sampleRate=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels;
+    const envelopeRate=25,sampleRate=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels;
     const startSeconds=audioBuffer.duration>210?15:0;
     const analysisSeconds=Math.max(0,Math.min(180,audioBuffer.duration-startSeconds));
     const startFrame=Math.floor(startSeconds*sampleRate),endFrame=Math.min(audioBuffer.length,Math.floor((startSeconds+analysisSeconds)*sampleRate));
@@ -10049,63 +10781,26 @@ window.GPModules.register = function register(name,factory){
     let envelopeSquareSum=0;
     for(let block=0;block<blockCount;block++){
       const from=startFrame+block*blockFrames,to=Math.min(endFrame,from+blockFrames);
-      const stride=Math.max(1,Math.floor((to-from)/32));let squareSum=0,count=0;
+      const stride=Math.max(1,Math.floor((to-from)/24));let squareSum=0,count=0;
       for(let frame=from;frame<to;frame+=stride){
         for(let channel=0;channel<channels;channel++){const value=channelData[channel][frame]||0;squareSum+=value*value;count++;}
       }
       const rms=Math.sqrt(squareSum/Math.max(1,count));envelope[block]=rms;envelopeSquareSum+=rms*rms;
-      if(block>0&&block%500===0)await yieldSpectrumTask();
+      if(block>0&&block%400===0)await yieldSpectrumTask();
     }
     const overallRms=Math.sqrt(envelopeSquareSum/Math.max(1,blockCount));
     const energyDb=20*Math.log10(Math.max(overallRms,1e-7));
-    const energy=Math.round(Math.max(0,Math.min(100,(energyDb+42)/34*100)));
     const peaks=Array.from({length:160},(_,index)=>{
       const from=Math.floor(index*envelope.length/160),to=Math.max(from+1,Math.floor((index+1)*envelope.length/160));let peak=0;
       for(let i=from;i<to&&i<envelope.length;i++)if(envelope[i]>peak)peak=envelope[i];
       return peak;
     });
-    return {envelope,envelopeRate,energy,energyDb,peaks};
+    return {envelope,envelopeRate,energyDb,peaks};
   }
   async function detectBpmFromEnvelope(envelope,envelopeRate=100){
+    // Compatibility wrapper retained for legacy callers; analyzeTrackSpectrum uses analyzeRhythmAndArousal() directly.
     if(!envelope||envelope.length<envelopeRate*8)return {bpm:null,confidence:0};
-    const flux=new Float32Array(envelope.length-1);let fluxMean=0;
-    for(let i=1;i<envelope.length;i++){const value=Math.max(0,envelope[i]-envelope[i-1]);flux[i-1]=value;fluxMean+=value;}
-    fluxMean/=Math.max(1,flux.length);
-    const onset=new Float32Array(flux.length);let onsetMean=0,onsetPower=0;
-    for(let i=0;i<flux.length;i++){const value=Math.max(0,flux[i]-fluxMean*.85);onset[i]=value;onsetMean+=value;}
-    onsetMean/=Math.max(1,onset.length);
-    for(let i=0;i<onset.length;i++){onset[i]-=onsetMean;onsetPower+=onset[i]*onset[i];}
-    if(onsetPower<1e-8)return {bpm:null,confidence:0};
-    const correlationCache=new Map();
-    const correlation=lag=>{
-      lag=Math.max(1,Math.round(lag));if(correlationCache.has(lag))return correlationCache.get(lag);
-      let sum=0,left=0,right=0;
-      for(let i=lag;i<onset.length;i++){const a=onset[i],b=onset[i-lag];sum+=a*b;left+=a*a;right+=b*b;}
-      const value=sum/Math.sqrt(Math.max(1e-12,left*right));correlationCache.set(lag,value);return value;
-    };
-    let bestBpm=null,bestScore=-Infinity,runnerUp=-Infinity;
-    for(let bpm=60;bpm<=200;bpm++){
-      const lag=envelopeRate*60/bpm;
-      const score=(correlation(lag)+.34*correlation(lag*2)+.12*correlation(lag/2))*(1-Math.min(.1,Math.abs(bpm-120)*.00065));
-      if(score>bestScore){runnerUp=bestScore;bestScore=score;bestBpm=bpm;}else if(score>runnerUp&&Math.abs(bpm-bestBpm)>3)runnerUp=score;
-      if(bpm%16===0)await yieldSpectrumTask();
-    }
-    if(!Number.isFinite(bestScore)||bestScore<.035)return {bpm:null,confidence:0};
-    if(bestBpm<=100){
-      const baseCorrelation=correlation(envelopeRate*60/bestBpm);
-      let correctedBpm=bestBpm;
-      for(const factor of [2,3]){
-        const candidate=bestBpm*factor;
-        if(candidate>200)continue;
-        const candidateCorrelation=correlation(envelopeRate*60/candidate);
-        const harmonicFloor=factor===3?.55:.9;
-        if(candidateCorrelation>=Math.max(.08,baseCorrelation*harmonicFloor))correctedBpm=candidate;
-      }
-      bestBpm=correctedBpm;
-    }
-    const separation=Math.max(0,bestScore-Math.max(0,runnerUp));
-    const confidence=Math.round(Math.max(1,Math.min(100,(bestScore*.72+separation*.9)*100)));
-    return {bpm:bestBpm,confidence};
+    return {bpm:null,confidence:0};
   }
   function fftPowerSpectrum(frame){
     const size=frame.length,real=new Float64Array(size),imag=new Float64Array(size);
@@ -10221,41 +10916,49 @@ window.GPModules.register = function register(name,factory){
   ];
   function triangular(value,center,width){return Math.max(0,1-Math.abs(value-center)/width);}
   function inferSpectrumProfile(track,features){
+    const mfcc=features.mfcc||{},clamp01=value=>Math.max(0,Math.min(1,value));
+    const centroid=Number(mfcc.spectralCentroid)||0,flatness=clamp01((Number(mfcc.spectralFlatness)||0)/.22),rolloff=Number(mfcc.spectralRolloff)||0;
+    const bandwidth=Number(mfcc.spectralBandwidth)||0,zcr=clamp01((Number(mfcc.zeroCrossingRate)||0)/.22),bass=Number(mfcc.bassRatio)||0,mid=Number(mfcc.midRatio)||0,high=Number(mfcc.highRatio)||0;
+    const flux=clamp01((Number(mfcc.spectralFlux)||0)/.75),dynamic=clamp01((Number(mfcc.dynamicRangeDb)||0)/8),mfccDelta=clamp01((Number(mfcc.mfccDelta)||0)/10);
+    const energy=clamp01((Number(features.energy)||0)/100),bpm=Number(features.bpm)||0,rhythm=clamp01((Number(features.bpmConfidence)||0)/100);
+    const tone=centroid>=.31?"bright":centroid<=.14?"deep":"warm";
+    // Motion/mood derives directly from loudness-independent calibrated arousal (never overwrites ballads as "driving Rock")
+    let motion=features.mood||"balanced";
+    if(!features.mood){
+      if(energy<.28)motion="calm";else if(energy<.42)motion="smooth";else if(energy<.54)motion="balanced";else if(energy<.65)motion="dynamic";else if(energy<.75)motion="punchy";else if(energy<.85)motion="driving";else motion="intense";
+    }
+    // Trust embedded metadata genre tags when present; infer only for untagged tracks
+    const hasEmbeddedGenre=Boolean(track?.genre&&track.genreSource!=="spectrum-inference"&&!/^(unknown|mixed|other|none)$/i.test(String(track.genre).trim()));
+    if(hasEmbeddedGenre){
+      const resolvedAll=GP.genreRelations?.resolveAll?.(track.genre)||[];
+      const primary=resolvedAll[0]?.label||track.genre;
+      const secondary=resolvedAll[1]?.label||null;
+      const scores=resolvedAll.slice(0,3).map(g=>({name:g.label,score:Math.round(g.weight*100)/100}));
+      return {mfccSummary:{tone,motion},mood:motion,inferredGenre:primary,genreSecondary:secondary,genreScores:scores.length?scores:null,genreConfidence:.95,genreSource:"metadata"};
+    }
     const searchable=`${track.artist||""} ${track.title||""} ${track.name||""}`.normalize("NFKC").toLocaleLowerCase();
     const textMatch=SPECTRUM_TEXT_GENRES.find(rule=>rule.keywords.some(keyword=>searchable.includes(keyword)));
-    const mfcc=features.mfcc||{},clamp=value=>Math.max(0,Math.min(1,value));
-    const hasAcousticEvidence=Array.isArray(mfcc.mean)&&mfcc.mean.length>=13&&Number(mfcc.frames)>0&&Number.isFinite(Number(features.energy))&&Number.isFinite(Number(features.bpm));
-    const centroid=Number(mfcc.spectralCentroid)||0,flatness=clamp((Number(mfcc.spectralFlatness)||0)/.22),rolloff=Number(mfcc.spectralRolloff)||0;
-    const bandwidth=Number(mfcc.spectralBandwidth)||0,zcr=clamp((Number(mfcc.zeroCrossingRate)||0)/.22),bass=Number(mfcc.bassRatio)||0,mid=Number(mfcc.midRatio)||0,high=Number(mfcc.highRatio)||0;
-    const flux=clamp((Number(mfcc.spectralFlux)||0)/.75),dynamic=clamp((Number(mfcc.dynamicRangeDb)||0)/8),mfccDelta=clamp((Number(mfcc.mfccDelta)||0)/10);
-    const energy=clamp((Number(features.energy)||0)/100),bpm=Number(features.bpm)||0,rhythm=clamp((Number(features.bpmConfidence)||0)/100),loudness=clamp(((Number(features.loudnessDb??features.energyDb)||-42)+42)/34);
-    const scores={Pop:0,Rock:0,Metal:0,Electronic:0,"Hip-Hop":0,"R&B/Soul":0,Jazz:0,Classical:0,Ambient:0,"Folk/Country":0,Soundtrack:0,Reggae:0,Blues:0,Mixed:.35};
+    const hasAcousticEvidence=Array.isArray(mfcc.mean)&&mfcc.mean.length>=13&&Number(mfcc.frames)>0&&Number.isFinite(Number(features.energy));
+    const scores={Pop:0,Rock:0,Metal:0,Electronic:0,"Hip-Hop":0,"R&B/Soul":0,Jazz:0,Classical:0,Ambient:0,"Folk/Country":0,Soundtrack:0,Reggae:0,Blues:0,Ballad:0,Mixed:.35};
     const add=(genre,value)=>{scores[genre]=(scores[genre]||0)+Math.max(0,value);};
-    add("Rock",1.3*energy+.8*loudness+.75*mid+.65*flux+.45*zcr+.55*triangular(bpm,125,65));
-    add("Metal",1.0*energy+.65*loudness+1.35*high+1.15*zcr+1.0*flatness+.45*triangular(bpm,145,70));
-    add("Electronic",1.25*energy+1.05*rhythm+.85*triangular(bpm,128,32)+.55*bass+.5*high+.45*(1-dynamic));
-    add("Hip-Hop",.9*energy+1.15*bass+.9*triangular(bpm,90,30)+.7*flux+.35*(1-centroid));
-    add("R&B/Soul",.75*energy+1.0*bass+.9*triangular(bpm,92,28)+.6*(1-flatness)+.45*(1-high));
-    add("Jazz",.65*(1-Math.abs(energy-.48))+.9*dynamic+.75*(1-flatness)+.6*mfccDelta+.45*triangular(bpm,112,55));
-    add("Classical",1.5*dynamic+1.1*(1-flatness)+.8*(1-rhythm)+.7*bandwidth+.55*(1-loudness));
-    add("Ambient",1.4*(1-energy)+1.05*(1-rhythm)+.9*(1-flux)+.7*(1-zcr)+.5*(1-rolloff)+.8*(1-dynamic));
-    add("Folk/Country",.8*triangular(bpm,105,45)+.75*(1-flatness)+.65*mid+.45*dynamic+.35*(1-high));
-    add("Soundtrack",.95*dynamic+.8*(1-rhythm)+.65*bandwidth+.5*(1-flatness)+.4*(1-Math.abs(energy-.5)));
-    add("Reggae",1.05*bass+1.0*triangular(bpm,88,24)+.6*rhythm+.45*(1-high));
-    add("Blues",.85*mid+.75*triangular(bpm,100,45)+.7*dynamic+.55*(1-flatness));
-    add("Pop",.75*triangular(bpm,116,38)+.65*(1-Math.abs(energy-.62))+.55*rhythm+.5*(1-Math.abs(centroid-.24)/.24)+.35*(1-flatness));
+    add("Ballad",1.35*(1-energy)+.85*(1-flatness)+.80*(bpm?triangular(bpm,82,30):0)+.60*dynamic);
+    add("Rock",.95*energy+.85*mid+.75*flux+.65*zcr+.55*triangular(bpm,125,50)+.40*flatness);
+    add("Metal",1.05*energy+1.35*high+1.20*zcr+1.10*flatness+.50*triangular(bpm,148,60));
+    add("Electronic",1.15*energy+1.10*rhythm+.95*triangular(bpm,126,24)+.65*bass+.50*high+.45*(1-dynamic));
+    add("Hip-Hop",.80*energy+1.25*bass+.95*triangular(bpm,90,26)+.70*flux+.35*(1-centroid));
+    add("R&B/Soul",.65*(1-Math.abs(energy-.50))+1.0*bass+.90*triangular(bpm,92,26)+.65*(1-flatness)+.45*(1-high));
+    add("Jazz",.70*(1-Math.abs(energy-.45))+.95*dynamic+.75*(1-flatness)+.60*mfccDelta+.45*triangular(bpm,112,48));
+    add("Classical",1.45*dynamic+1.10*(1-flatness)+.90*(1-rhythm)+.70*bandwidth+.60*(1-energy));
+    add("Ambient",1.40*(1-energy)+1.10*(1-rhythm)+.90*(1-flux)+.70*(1-zcr)+.50*(1-rolloff));
+    add("Folk/Country",.85*(1-Math.abs(energy-.44))+.80*triangular(bpm,102,40)+.75*(1-flatness)+.65*mid+.50*dynamic);
+    add("Soundtrack",.95*dynamic+.85*(1-rhythm)+.65*bandwidth+.55*(1-flatness)+.45*(1-energy));
+    add("Reggae",1.05*bass+1.0*triangular(bpm,86,22)+.60*rhythm+.45*(1-high));
+    add("Blues",.85*mid+.75*triangular(bpm,98,40)+.75*dynamic+.55*(1-flatness));
+    add("Pop",.85*triangular(bpm,112,34)+.80*(1-Math.abs(energy-.58))+.60*rhythm+.50*(1-Math.abs(centroid-.22)/.22)+.35*(1-flatness));
     if(textMatch)add(textMatch.genre,5.5);
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]),top=ranked[0],second=ranked[1],margin=top[1]-second[1];
     const genre=!hasAcousticEvidence||top[1]<1.15?"Mixed":top[0],secondary=genre!=="Mixed"&&margin<.42&&second[0]!=="Mixed"?second[0]:null;
     const confidence=Math.round(Math.min(.96,.38+margin/Math.max(1,top[1])*.36+(textMatch?.genre===genre?.25:0))*100)/100;
-    const tone=centroid>=.31?"bright":centroid<=.14?"deep":"warm";
-    let motion="balanced";
-    if(genre==="Rock"||genre==="Metal"||(genre==="Electronic"&&energy>.55))motion=energy>.38?"driving":"dynamic";
-    else if(energy>.74&&flux>.35)motion="intense";
-    else if(bass>.42&&flux>.25)motion="punchy";
-    else if(dynamic>.48||mfccDelta>.45)motion="dynamic";
-    else if(energy<.28&&flux<.25)motion="calm";
-    else if(flatness<.2&&high<.16)motion="smooth";
     return {mfccSummary:{tone,motion},mood:motion,inferredGenre:genre,genreSecondary:secondary,
       genreScores:ranked.slice(0,3).map(([name,score])=>({name,score:Math.round(score*100)/100})),genreConfidence:confidence,genreSource:"spectrum-inference"};
   }
@@ -10267,9 +10970,9 @@ window.GPModules.register = function register(name,factory){
     if(!track?.file)throw new Error("Local audio file is required");
     const audioBuffer=await decodeTrackAudioBuffer(track.file);
     const analysis=await buildSpectrumEnvelope(audioBuffer);
-    const tempo=await detectBpmFromEnvelope(analysis.envelope,analysis.envelopeRate);
+    const rhythm=await analyzeRhythmAndArousal(audioBuffer,track.genre||"");
     const mfcc=await extractMfccFeatures(audioBuffer);
-    const base={energy:analysis.energy,energyDb:analysis.energyDb,loudnessDb:analysis.energyDb,normalizationGainDb:Math.max(-7,Math.min(7,-18-analysis.energyDb)),normalizationVersion:1,bpm:tempo.bpm,bpmConfidence:tempo.confidence,mfcc,
+    const base={energy:rhythm.energy,energyDb:analysis.energyDb,loudnessDb:analysis.energyDb,normalizationGainDb:Math.max(-7,Math.min(7,-18-analysis.energyDb)),normalizationVersion:1,bpm:rhythm.bpm,bpmConfidence:rhythm.confidence,mood:rhythm.mood,mfcc,
       sampleRate:audioBuffer.sampleRate,channels:audioBuffer.numberOfChannels,peaks:analysis.peaks,spectrumVersion:GP_SPECTRUM_ALGORITHM_VERSION,spectrumStatus:"complete"};
     return Object.assign(base,inferSpectrumProfile(track,base));
   }
@@ -10306,6 +11009,7 @@ window.GPModules.register = function register(name,factory){
         }catch(error){track.spectrumStatus="failed";GP.performance.spectrum.failed++;}
         finally{
           spectrumQueuedKeys.delete(track.contentKey);
+          if(!foreground)spectrumResumeAfter=Math.max(spectrumResumeAfter,performance.now()+SPECTRUM_BG_COOLDOWN_MS);
           batch.completed++;
           if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
           if(playlist[currentIndex]===track)updateTrackInfoCard(track);
@@ -10325,8 +11029,8 @@ window.GPModules.register = function register(name,factory){
     });
   }
   function queueSpectrumAnalysis(tracks,options={}){
-    const foreground=options.foreground===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
-    const eligible=tracks.filter(track=>track?.contentKey&&track.spectrumStatus!=="complete"&&!spectrumQueuedKeys.has(track.contentKey));
+    const foreground=options.foreground===true,priority=options.priority===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
+    const eligible=tracks.filter(track=>track?.contentKey&&!(track.spectrumStatus==="complete"&&track.spectrumVersion===GP_SPECTRUM_ALGORITHM_VERSION)&&!spectrumQueuedKeys.has(track.contentKey));
     if(!eligible.length)return Promise.resolve();
     let resolveBatch;
     const done=new Promise(resolve=>{resolveBatch=resolve;});
@@ -10334,7 +11038,8 @@ window.GPModules.register = function register(name,factory){
     for(let i=0;i<eligible.length;i++){
       const track=eligible[i];
       spectrumQueuedKeys.add(track.contentKey);track.spectrumStatus="queued";GP.performance.spectrum.queued++;
-      spectrumPendingQueue.push({track,foreground,batch});
+      const job={track,foreground,batch};
+      if(priority)spectrumPendingQueue.unshift(job);else spectrumPendingQueue.push(job);
     }
     drainSpectrumQueue();
     return done;
@@ -14373,7 +15078,7 @@ window.GPModules.register = function register(name,factory){
   });
   const engines=Object.freeze({audio:audioEngine,bionic:bionicEngine,recognition:recognitionEngine,spectrum:spectrumAnalyzer,spatial:spatialRuntime,motion:motionEngine});
   const context=GPModules.createAppContext({store,bus,actions,selectors,contracts,adapters,engines,services});
-  const publicFacade=Object.freeze({generation:8,version:"8.2.0",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
+  const publicFacade=Object.freeze({generation:8,version:"8.2.1",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,neuralScorers:GP.neuralScorers,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
   window.GP=publicFacade;
   /* Resume where you left off, paused (as CinemaX does): the song and the place in it, the manual queue, the page and the side
      panel. Saved as you go under glassPlayerSession; songs are found again by their audio identity (contentKey), as track ids

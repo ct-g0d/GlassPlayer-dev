@@ -1011,23 +1011,23 @@ function testLibraryPlayCountSortAndLiveSyncRefresh() {
   assert.match(historySrc, /async function ctNodeFlushOutbox/, "background 30m CT Node sync outbox must remain intact");
 }
 
-async function testLargeLibraryScaleGuardsAndVersion820() {
-  // 1. Active version stays on 8.2.0 (Gen 8) while Gen 9 CT Music lives in changelog only
+async function testLargeLibraryScaleGuardsAndVersion821() {
+  // 1. Active version stays on 8.2.1 (Gen 8) while Gen 9 CT Music lives in changelog only
   const mainSrc = source("src/bootstrap/main.js");
   const bionicSrc = source("src/engines/bionic-engine.js");
   const i18nSrc = source("src/data/i18n.js");
   const indexSrc = source("index.html");
   const releasesSrc = source("src/data/releases.js");
-  assert.match(mainSrc, /generation:8,version:"8\.2\.0"/, "main.js facade must report Gen 8 / 8.2.0");
-  assert.match(bionicSrc, /generation:8,\s*version:"8\.2\.0"/, "bionic-engine.js must report Gen 8 / 8.2.0");
-  assert.match(indexSrc, /版本 8\.2\.0/, "Settings About card must show 8.2.0");
-  assert.match(indexSrc, /当前版本 8\.2\.0 — LIGHTWEIGHT/, "Changelog badge must show 8.2.0 — LIGHTWEIGHT");
-  assert.match(indexSrc, /build\/app\.js\?v=8\.2\.0-r1/, "index.html must cache-bust build/app.js for 8.2.0");
-  assert.match(i18nSrc, /"当前版本 8\.2\.0 — LIGHTWEIGHT":"Current Version 8\.2\.0 — LIGHTWEIGHT"/, "i18n must translate 8.2.0 header");
-  assert.doesNotMatch(releasesSrc, /8\.1\.2 — CLEAN HISTORY|8\.1\.2 CLEAN HISTORY\.txt/, "stale 8.1.2 export labels must be updated to 8.2.0");
-  assert.match(releasesSrc, /const activeVersion=String\(window\.GP\?\.version\|\|"8\.2\.0"\)/, "renderChangelog must derive active selection from GP.version (8.2.0)");
-  assert.match(releasesSrc, /const activeIndex=releases\.findIndex\(r=>r\.version===activeVersion\);/, "renderChangelog must select 8.2.0 by default, not Gen 9");
-  for (const ver of ["9.0.0", "9.1.0", "9.2.0", "9.3.0", "9.4.0", "8.2.0"]) {
+  assert.match(mainSrc, /generation:8,version:"8\.2\.1"/, "main.js facade must report Gen 8 / 8.2.1");
+  assert.match(bionicSrc, /generation:8,\s*version:"8\.2\.1"/, "bionic-engine.js must report Gen 8 / 8.2.1");
+  assert.match(indexSrc, /版本 8\.2\.1/, "Settings About card must show 8.2.1");
+  assert.match(indexSrc, /当前版本 8\.2\.1 — PULSE ENGINE/, "Changelog badge must show 8.2.1 — PULSE ENGINE");
+  assert.match(indexSrc, /build\/app\.js\?v=8\.2\.1-r1/, "index.html must cache-bust build/app.js for 8.2.1");
+  assert.match(i18nSrc, /"当前版本 8\.2\.1 — PULSE ENGINE":"Current Version 8\.2\.1 — PULSE ENGINE"/, "i18n must translate 8.2.1 header");
+  assert.doesNotMatch(releasesSrc, /8\.1\.2 — CLEAN HISTORY|8\.1\.2 CLEAN HISTORY\.txt/, "stale 8.1.2 export labels must be updated");
+  assert.match(releasesSrc, /const activeVersion=String\(window\.GP\?\.version\|\|"8\.2\.1"\)/, "renderChangelog must derive active selection from GP.version (8.2.1)");
+  assert.match(releasesSrc, /const activeIndex=releases\.findIndex\(r=>r\.version===activeVersion\);/, "renderChangelog must select 8.2.1 by default, not Gen 9");
+  for (const ver of ["9.0.0", "9.1.0", "9.2.0", "9.3.0", "9.4.0", "8.2.1", "8.2.0"]) {
     assert.match(releasesSrc, new RegExp(`version:"${ver.replace(/\./g, "\\.")}"`), `releases.js must contain ${ver}`);
   }
   assert.match(releasesSrc, /Gen 9 · CT Music/, "changelog tree must label Gen 9 as CT Music");
@@ -1140,6 +1140,197 @@ async function testLargeLibraryScaleGuardsAndVersion820() {
   assert.ok(elapsedMs < 1500, `3,476-track history sync + play-count lookup must stay fast (took ${elapsedMs.toFixed(1)}ms)`);
 }
 
+async function testPulseEngine821BpmGenreFillerAndMultiPocketRadio() {
+  // 1. Spectrum Engine 3.0 synthetic BPM verification (house 124 BPM must not halve to 62; slow 74 BPM must not triple to 222)
+  const libSrc = source("src/services/library-runtime.js");
+  const specBlock = section(libSrc, "  const gpFftTableCache=new Map();", "\n  async function buildSpectrumEnvelope");
+  const specSandbox = {
+    Map, Math, Number, String, Array, Float32Array, Float64Array, Uint32Array, Object,
+    yieldSpectrumTask: async () => {}
+  };
+  vm.runInNewContext(`${specBlock}\nglobalThis.analyzeRhythm=analyzeRhythmAndArousal;`, specSandbox, { filename: "spectrum-30.js" });
+
+  function makeBeatBuffer(bpm, durationSec = 26, sr = 22050, percAmp = 0.85, padAmp = 0.15) {
+    const len = Math.floor(durationSec * sr);
+    const data = new Float32Array(len);
+    const period = sr * 60 / bpm;
+    for (let i = 0; i < len; i++) {
+      const phaseInBeat = i % period;
+      const env = phaseInBeat < sr * 0.06 ? Math.exp(-phaseInBeat / (sr * 0.015)) : 0;
+      const kick = Math.sin(2 * Math.PI * (65 + 90 * env) * (phaseInBeat / sr)) * env * percAmp;
+      const pad = Math.sin(2 * Math.PI * 220 * (i / sr)) * padAmp;
+      data[i] = kick + pad;
+    }
+    return { sampleRate: sr, numberOfChannels: 1, length: len, duration: durationSec, getChannelData: () => data };
+  }
+
+  const houseRes = await specSandbox.analyzeRhythm(makeBeatBuffer(124, 26, 22050, 0.9, 0.08), "Dance & DJ/House");
+  assert.ok(houseRes.bpm >= 122 && houseRes.bpm <= 126, `124 BPM house track must detect ~124 BPM, not half-time (got ${houseRes.bpm})`);
+  assert.ok(houseRes.confidence >= 40, `steady house beat must have solid confidence (got ${houseRes.confidence})`);
+
+  const balladRes = await specSandbox.analyzeRhythm(makeBeatBuffer(74, 26, 22050, 0.35, 0.40), "Mandopop / Ballad");
+  assert.ok(balladRes.bpm >= 71 && balladRes.bpm <= 77, `74 BPM ballad must detect ~74 BPM, never tripled to 200 (got ${balladRes.bpm})`);
+  assert.ok(balladRes.energy < houseRes.energy, `ballad energy (${balladRes.energy}) must stay lower than house energy (${houseRes.energy})`);
+
+  // 2. Multi-label genre relations + filler/seasonal role classifier + multi-pocket 45/35/20 radio
+  const genreSrc = source("src/data/genre-relations.js");
+  const neuralSrc = source("src/services/neural-runtime.js");
+  const nowTs = Date.now();
+
+  const playlist = [];
+  // 8 familiar Cantopop ballads (pocket 1)
+  for (let i = 0; i < 8; i++) {
+    playlist.push({ id: `fam-c-${i}`, spectrumId: `fam-c-${i}`, artist: `CantoArtist ${i}`, title: `Ballad ${i}`, album: `CAlbum ${i}`, genre: "Mandopop / Cantopop", bpm: 78, bpmConfidence: 80, energy: 32, mood: "smooth", duration: 240, playCount: 5, liked: true, mfcc: { mean: [-75, 8, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0], spectralCentroid: 0.10, bassRatio: 0.48, midRatio: 0.42, highRatio: 0.10, spectralFlux: 0.25, dynamicRangeDb: 6.5 } });
+  }
+  // 8 familiar House/Dance tracks (pocket 2)
+  for (let i = 0; i < 8; i++) {
+    playlist.push({ id: `fam-h-${i}`, spectrumId: `fam-h-${i}`, artist: `HouseDJ ${i}`, title: `Club ${i}`, album: `HAlbum ${i}`, genre: "Dance & DJ/House", bpm: 124, bpmConfidence: 95, energy: 78, mood: "driving", duration: 205, playCount: 4, liked: true, mfcc: { mean: [-55, 14, -4, 5, 2, 1, 0, 0, 0, 0, 0, 0, 0], spectralCentroid: 0.26, bassRatio: 0.58, midRatio: 0.22, highRatio: 0.20, spectralFlux: 0.58, dynamicRangeDb: 2.8 } });
+  }
+  // 12 unplayed taste-matched discoveries
+  for (let i = 0; i < 12; i++) {
+    playlist.push({ id: `disc-${i}`, spectrumId: `disc-${i}`, artist: `NewCanto ${i}`, title: `Unheard Ballad ${i}`, album: `NewAlb ${i}`, genre: "Mandopop / Ballad", bpm: 80, bpmConfidence: 76, energy: 34, mood: "smooth", duration: 235, playCount: 0, mfcc: { mean: [-74, 8, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0], spectralCentroid: 0.11, bassRatio: 0.47, midRatio: 0.43, highRatio: 0.10, spectralFlux: 0.24, dynamicRangeDb: 6.2 } });
+  }
+  // 8 unplayed frontier tracks
+  for (let i = 0; i < 8; i++) {
+    playlist.push({ id: `front-${i}`, spectrumId: `front-${i}`, artist: `IndieNew ${i}`, title: `Frontier ${i}`, album: `FAlb ${i}`, genre: "Indie Pop", bpm: 96, bpmConfidence: 70, energy: 46, mood: "balanced", duration: 220, playCount: 0, mfcc: { mean: [-66, 10, 1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0], spectralCentroid: 0.16, bassRatio: 0.40, midRatio: 0.45, highRatio: 0.15, spectralFlux: 0.34, dynamicRangeDb: 5.0 } });
+  }
+  // Album filler, short clip, demo, and Holiday tracks
+  const fillerTracks = [
+    { id: "fill-intro", spectrumId: "fill-intro", artist: "Alan Walker", title: "Intro", album: "DW", genre: "EDM", bpm: 120, energy: 30, duration: 95, playCount: 0 },
+    { id: "fill-short", spectrumId: "fill-short", artist: "Glass Animals", title: "((home movie: 1994))", album: "DL", genre: "Indie Pop", bpm: 90, energy: 25, duration: 14, playCount: 0 },
+    { id: "fill-demo", spectrumId: "fill-demo", artist: "AGA", title: "Wonderful U (Demo Version)", album: "G", genre: "Cantopop", bpm: 78, energy: 30, duration: 210, playCount: 0 },
+    { id: "fill-holiday", spectrumId: "fill-holiday", artist: "Mariah", title: "All I Want For Christmas", album: "Xmas", genre: "Holiday", bpm: 150, energy: 65, duration: 241, playCount: 0 },
+    { id: "fill-loved", spectrumId: "fill-loved", artist: "M83", title: "Intro", album: "HUWD", genre: "Electronic", bpm: 112, energy: 45, duration: 262, playCount: 4, liked: true }
+  ];
+  playlist.push(...fillerTracks);
+
+  // Build synthetic mature behavior history across 10 days for pockets 1 & 2
+  const behaviorEvents = [];
+  for (let d = 0; d < 10; d++) {
+    const ts = nowTs - d * 86400000 - 3600000;
+    for (let i = 0; i < 8; i++) {
+      behaviorEvents.push({ id: `ev-c-${d}-${i}`, type: "complete", timestamp: ts, spectrumId: `fam-c-${i}`, signal: 1.35, context: { selectionSource: "manual" } });
+      behaviorEvents.push({ id: `ev-h-${d}-${i}`, type: "complete", timestamp: ts + 60000, spectrumId: `fam-h-${i}`, signal: 1.35, context: { selectionSource: "manual" } });
+    }
+  }
+
+  const noopEl = { style: {}, innerHTML: "", addEventListener() {}, querySelectorAll: () => [] };
+  const sandbox = {
+    Array, Date, Map, Math, Number, Object, Set, String, Float64Array, Int32Array, Promise,
+    performance: { now: () => 0 },
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1,
+    console,
+    GP: { utils: { clamp: (v, a, b) => Math.max(a, Math.min(b, v)) } },
+    GPDatabase: {
+      addBehaviorEvent: async () => {},
+      getRecentBehaviorEvents: async () => behaviorEvents,
+      saveUserModel: async () => {},
+      getUserModel: async () => null,
+      saveRecommendations: async () => {}
+    },
+    yieldToInputPriority: async () => {},
+    playlist, currentIndex: 0, shuffleTimeline: [], shuffleTimelineCursor: -1,
+    playQueue: [], manualQueueActive: false, playingQueuedTrack: false, queueResumeIndex: null,
+    audio: { paused: true, ended: false, currentTime: 0, duration: 240, playbackRate: 1 },
+    $: () => noopEl, bindMicroMotion() {}, tr: (z) => z, showToast() {}, renderMiniQueue() {},
+    trackKey: t => t.id, trackRowHTML: () => "", wireRows() {}, incrementPlayCount() {},
+    takeNextQueuedIndex: () => null, beginQueuedPlayback() {}, loadTrack() {}
+  };
+  vm.runInNewContext(`${genreSrc}\n${neuralSrc}\nglobalThis.__n3={gr:GP.genreRelations,scorers:GP.neuralScorers,buildModel:buildUserPreferenceModel,setModel:m=>{neuralModel=m;},pick:weightedPickIndex,daily:generateDailyMix,anchor:anchorFlowSession,updateFlow:updateFlowSession,flowSession};`, sandbox, { filename: "neural-30.js" });
+
+  const n3 = sandbox.__n3;
+  // Multi-label genre check
+  const multi = n3.gr.resolveAll("Dance & DJ/House");
+  assert.equal(multi.length, 2, "Dance & DJ/House must preserve both canonical genres");
+  assert.equal(n3.gr.resolve("Holiday")?.id, "holiday", "Holiday must resolve cleanly");
+
+  const model = await n3.buildModel();
+  n3.setModel(model);
+  assert.equal(model.mature, true, "built model must reach maturity");
+  assert.ok(Array.isArray(model.preference.pockets) && model.preference.pockets.length >= 2, `multi-pocket clustering must separate distinct taste pockets (got ${model.preference.pockets?.length})`);
+  assert.ok(model.preference.genre.cpop > 0 && model.preference.genre.house > 0, "multi-label genre accumulation must populate canonical cpop and house buckets");
+
+  // Filler & seasonal classification (test in July so Holiday is out of season)
+  const july = new Date("2027-07-15T12:00:00Z");
+  assert.equal(n3.scorers.classifyTrackRole(fillerTracks[0], model, july).role, "filler", "Intro must classify as filler");
+  assert.equal(n3.scorers.classifyTrackRole(fillerTracks[1], model, july).role, "filler", "14s home movie must classify as filler");
+  assert.equal(n3.scorers.classifyTrackRole(fillerTracks[2], model, july).role, "alt_version", "Demo Version must classify as alt_version");
+  assert.equal(n3.scorers.classifyTrackRole(fillerTracks[3], model, july).role, "seasonal", "Holiday track in July must classify as seasonal");
+  assert.equal(n3.scorers.classifyTrackRole(fillerTracks[4], model, july).role, "standard", "Liked/replayed Intro must be auto-exempted");
+
+  // Daily Mix must exclude unloved fillers & Demos
+  const mix = n3.daily(10);
+  assert.equal(mix.length, 10, "Daily Mix must return 10 tracks");
+  const mixIds = new Set(mix.map(i => playlist[i].id));
+  assert.ok(!mixIds.has("fill-intro") && !mixIds.has("fill-short") && !mixIds.has("fill-demo"), "Daily Mix must exclude unloved fillers and demos");
+
+  // Modular surface scorers must return non-empty ranked outputs
+  const discovered = n3.scorers.scoreDiscoverNewTracks(10);
+  assert.ok(discovered.length >= 8 && discovered.every(x => !x.track.id.startsWith("fam-") && !x.track.id.startsWith("fill-")), "Discover New Tracks scorer must return unplayed non-filler songs");
+  assert.ok(n3.scorers.scoreRecommendedArtists(8).length >= 5, "Recommended Artists scorer must rank artists");
+
+  // Review regression checks: empty genre similarity === 0, Rhythm & Blues -> r&b, finiteNumber(null) preserves genre prior
+  assert.equal(n3.gr.similarity("", ""), 0, "empty genre similarity must be 0");
+  assert.equal(n3.gr.resolve("Rhythm & Blues")?.id, "r&b", "Rhythm & Blues must resolve to r&b, not blues");
+
+  // 3. 3,500-track scale speed guard (weightedPickIndex, generateDailyMix, and neuralScorers must stay sub-250ms)
+  const bigGenres = ["Mandopop", "Cantopop", "Pop", "Dance & DJ/House", "Indie Pop", "Alternative Rock", "Folk", "R&B", "Hip-Hop", "Soundtracks"];
+  const bigPlaylist = Array.from({ length: 3500 }, (_, i) => ({
+    id: `big-${i}`, spectrumId: `big-${i}`, artist: `Artist ${i % 400}`, title: i % 80 === 0 ? "Intro" : `Track ${i}`,
+    album: `Album ${i % 600}`, genre: bigGenres[i % bigGenres.length],
+    bpm: i < 700 ? 78 + (i % 60) : null, bpmConfidence: i < 700 ? 80 : null,
+    energy: i < 700 ? 30 + (i % 55) : null, mood: i < 700 ? "smooth" : null, duration: i % 80 === 0 ? 45 : 220,
+    mfcc: i < 700 ? { mean: [-70, 9, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0], spectralCentroid: 0.14, bassRatio: 0.45, midRatio: 0.40, highRatio: 0.15, spectralFlux: 0.3, dynamicRangeDb: 5.5 } : null
+  }));
+  const bigPlayCounts = new Map();
+  const likedIds = new Set(["big-0", "big-80"]); // big-80 is a liked Intro -> must be exempt
+  for (let i = 0; i < 600; i++) bigPlayCounts.set(`big-${i}`, 3);
+  const bigSandbox = {
+    Array, Date, Map, Math, Number, Object, Set, String, WeakMap, Float64Array, Int32Array, Promise,
+    performance: { now: () => performance.now() },
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1,
+    console,
+    GP: { utils: { clamp: (v, a, b) => Math.max(a, Math.min(b, v)) }, performance: { spectrum: { completed: 0 } } },
+    GP_SPECTRUM_ALGORITHM_VERSION: "3.0.0",
+    GPDatabase: { addBehaviorEvent: async () => {}, getRecentBehaviorEvents: async () => [], saveUserModel: async () => {}, getUserModel: async () => null, saveRecommendations: async () => {} },
+    yieldToInputPriority: async () => {},
+    isLikedTrack: t => likedIds.has(t.id),
+    getLibraryPlayCounts: () => bigPlayCounts,
+    playlist: bigPlaylist, currentIndex: 0, shuffleTimeline: [], shuffleTimelineCursor: -1,
+    playQueue: [], manualQueueActive: false, playingQueuedTrack: false, queueResumeIndex: null,
+    audio: { paused: true, ended: false, currentTime: 0, duration: 220, playbackRate: 1 },
+    $: () => noopEl, bindMicroMotion() {}, tr: (z) => z, showToast() {}, renderMiniQueue() {},
+    trackKey: t => t.id, trackRowHTML: () => "", wireRows() {}, incrementPlayCount() {},
+    takeNextQueuedIndex: () => null, beginQueuedPlayback() {}, loadTrack() {}
+  };
+  vm.runInNewContext(`${genreSrc}\n${neuralSrc}\nglobalThis.__big={setModel:m=>{neuralModel=m;},pick:weightedPickIndex,daily:generateDailyMix,anchor:anchorFlowSession,scorers:GP.neuralScorers,vibe:trackVibeProfile};`, bigSandbox, { filename: "neural-3500-scale.js" });
+  bigSandbox.__big.setModel(model);
+  bigSandbox.__big.anchor(bigPlaylist[0], "manual");
+  // Unanalyzed track (energy:null) must fall back to genre arousal prior (0.42..0.84), never 0
+  const unanalyzedVibe = bigSandbox.__big.vibe(bigPlaylist[2003]); // Dance & DJ/House, energy: null
+  assert.ok(unanalyzedVibe.arousal > 0.7, `unanalyzed Dance/House track must use genre arousal prior, not 0 (got ${unanalyzedVibe.arousal})`);
+  // Liked Intro via isLikedTrack must be auto-exempted even without track.liked field
+  assert.equal(bigSandbox.__big.scorers.classifyTrackRole(bigPlaylist[80], model, july, bigPlayCounts).role, "standard", "isLikedTrack must exempt liked Intro");
+  assert.equal(bigSandbox.__big.scorers.radioBucketForTrack(bigPlaylist[1], bigSandbox.__big.vibe(bigPlaylist[1]), model, "evening", { playCountsMap: bigPlayCounts }), "familiar", "getLibraryPlayCounts must classify played track as familiar");
+
+  const tPick0 = performance.now();
+  const pickedIdx = bigSandbox.__big.pick(0);
+  const pickMs = performance.now() - tPick0;
+  const tDaily0 = performance.now();
+  const bigMix = bigSandbox.__big.daily(10);
+  const dailyMs = performance.now() - tDaily0;
+  const tDisc0 = performance.now();
+  const bigDisc = bigSandbox.__big.scorers.scoreDiscoverNewTracks(20);
+  const discMs = performance.now() - tDisc0;
+  assert.ok(Number.isInteger(pickedIdx) && pickedIdx !== 0);
+  assert.equal(bigMix.length, 10);
+  assert.equal(bigDisc.length, 20);
+  assert.ok(pickMs < 350, `3,500-track weightedPickIndex must stay fast (took ${pickMs.toFixed(1)}ms)`);
+  assert.ok(dailyMs < 450, `3,500-track generateDailyMix must stay fast (took ${dailyMs.toFixed(1)}ms)`);
+  assert.ok(discMs < 300, `3,500-track scoreDiscoverNewTracks must stay fast (took ${discMs.toFixed(1)}ms)`);
+  console.log(`3,500-track Neural 3.0 timings: pick=${pickMs.toFixed(1)}ms, dailyMix=${dailyMs.toFixed(1)}ms, discover=${discMs.toFixed(1)}ms`);
+}
+
 (async () => {
   testCollectionConsumesSelectedTrackAndKeepsQueueMode();
   testLegacyUndatedSecondsStayInAllTimeTotals();
@@ -1155,7 +1346,8 @@ async function testLargeLibraryScaleGuardsAndVersion820() {
   await testStudyTrackCoverExtractionUpdatesUIOnce();
   testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime();
   testLibraryPlayCountSortAndLiveSyncRefresh();
-  await testLargeLibraryScaleGuardsAndVersion820();
+  await testLargeLibraryScaleGuardsAndVersion821();
+  await testPulseEngine821BpmGenreFillerAndMultiPocketRadio();
   console.log("PASS service regression tests");
 })().catch(error => {
   console.error(error.stack || error);

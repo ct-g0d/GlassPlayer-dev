@@ -1,24 +1,29 @@
-  /* ================= GP Neural Engine 2.2 — Listening DNA =================
-     Preference and recommendation are deliberately separate. Until the model
-     passes its evidence/confidence gate, shuffle and Daily Mix remain uniform. */
-  const NEURAL_MODEL_VERSION=4;
+  /* ================= GP Neural Engine 3.0 — Multi-Pocket Listening DNA & Radio =================
+     Preference and recommendation are deliberately separate. Uses multi-label genres,
+     multi-pocket taste clustering (K=2..5), album-filler suppression, and a 45/35/20
+     Familiar / Taste-Discovery / Frontier radio budget with modular surface scorers. */
+  const NEURAL_MODEL_VERSION=5;
   const NEURAL_HALF_LIFE_MS=45*86400000;
   const NEURAL_MIN_EVENTS=20;
   const NEURAL_MIN_DAYS=5;
   const NEURAL_MIN_CONFIDENCE=.70;
-  const GP_DAILY_MIX_COHERENCE_EXPONENT=3.4;
+  const GP_DAILY_MIX_COHERENCE_EXPONENT=2.8;
   const GP_DAILY_MIX_SHORTLIST_RATIO=.45;
+  const RADIO_TARGET_SHARES=Object.freeze({familiar:.45,taste_discovery:.35,frontier:.20});
+  const FILLER_TITLE_RE=/\b(intro|outro|interlude|skit|prologue|epilogue|prelude|overture|reprise|transition|monologue|dialogue|narration|hidden track|commentary|voice memo|home movie|voicemail)\b|(?:^|[\s(\[（【\-—])(?:序曲|序幕|前奏|间奏|尾声|引子|过场|独白|开场白)(?:$|[\s)\]）】\-—])/i;
+  const ALT_VERSION_TITLE_RE=/\b(demo|demo version|instrumental|karaoke|a\s?capella|acapella|minus one)\b|(?:^|[\s(\[（【\-—])(?:伴奏|纯音乐版|无声版)(?:$|[\s)\]）】\-—])/i;
+  const HOLIDAY_TITLE_RE=/\b(christmas|xmas|jingle bells|silent night|santa claus|merry christmas|all i want for christmas)\b|圣诞/i;
   const neuralSessionId=`session-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
   let neuralModel=null,neuralBuildTimer=0,lastNeuralBuildAt=0,neuralRefreshPromise=null,pendingSelectionSource="automatic";
   let behaviorRuntime={trackId:null,startedAt:0,lastWallAt:0,lastMediaAt:0,listened:0,checkpoint:0,source:"automatic"};
   const sessionPreference={signals:[],recentTrackIds:[],exploration:{}};
   const FLOW_ARC_SPAN=30;
-  const flowSession={anchor:null,repulsions:[],pocketStreak:0,skipStreak:0,arc:null,sessionPlayCounts:new Map(),temperature:.56,lastAnchorId:null};
-  const FLOW_MOOD_AROUSAL={calm:.16,smooth:.30,balanced:.50,dynamic:.62,punchy:.74,driving:.84,intense:.94};
-  const FLOW_GENRE_AROUSAL={ambient:.18,classical:.24,ballad:.28,soundtrack:.38,folk:.38,jazz:.40,cpop:.42,blues:.44,soul:.44,reggae:.48,"r&b":.50,"indie pop":.50,country:.52,pop:.56,latin:.62,"hip hop":.68,funk:.72,rock:.72,"dance pop":.82,house:.84,electronic:.84,trance:.86,techno:.88,"drum and bass":.90,punk:.88,metal:.92};
+  const flowSession={anchor:null,repulsions:[],pocketStreak:0,skipStreak:0,arc:null,sessionPlayCounts:new Map(),skippedArtists:new Map(),bucketHistory:[],temperature:.56,lastAnchorId:null};
+  const FLOW_MOOD_AROUSAL={calm:.16,smooth:.30,balanced:.48,dynamic:.60,punchy:.72,driving:.84,intense:.94};
+  const FLOW_GENRE_AROUSAL={ambient:.18,classical:.24,ballad:.28,soundtrack:.38,folk:.38,jazz:.40,cpop:.42,blues:.44,soul:.44,reggae:.48,"r&b":.50,"indie pop":.50,country:.52,holiday:.46,pop:.56,latin:.62,"hip hop":.68,funk:.72,rock:.72,"dance pop":.82,house:.84,electronic:.84,trance:.86,techno:.88,"drum and bass":.90,punk:.88,metal:.92};
   let flowLibraryCache={signature:"",ctx:null};
 
-  function finiteNumber(value,fallback=null){const n=Number(value);return Number.isFinite(n)?n:fallback;}
+  function finiteNumber(value,fallback=null){if(value===null||value===undefined||value==="")return fallback;const n=Number(value);return Number.isFinite(n)?n:fallback;}
   const clamp=(...args)=>GP.utils.clamp(...args);
   function listeningPeriodForHour(value){
     const hour=((Number(value)||0)%24+24)%24;
@@ -30,6 +35,7 @@
   }
   function neuralTrackId(track){return track?.spectrumId||track?.audioEssenceKey||track?.contentKey||track?.id||trackKey(track);}
   function neuralArtistKey(track){return String(track?.artist||"").trim().toLocaleLowerCase()||`track:${neuralTrackId(track)}`;}
+  function neuralAlbumKey(track){const a=String(track?.album||"").trim().toLocaleLowerCase();return a?`${neuralArtistKey(track)}::${a}`:"";}
   function cleanMfcc(track){
     const raw=Array.isArray(track?.mfcc?.mean)?track.mfcc.mean:Array.isArray(track?.mfcc)?track.mfcc:[];
     return raw.slice(0,13).map(value=>finiteNumber(value,0));
@@ -48,7 +54,43 @@
     const year=Number(match[1]);
     return year>=1920&&year<=2035?year:null;
   }
+  function isHolidaySeason(nowDate=new Date()){
+    const month=nowDate.getMonth(),day=nowDate.getDate();
+    return month===11||(month===10&&day>=20);
+  }
+  function getLivePlayCountsMap(){
+    try{return typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():null;}catch{return null;}
+  }
+  function isTrackLovedByUser(track,ev,playCount){
+    if(!track)return false;
+    if(track.liked||track.favorite)return true;
+    try{if(typeof isLikedTrack==="function"&&isLikedTrack(track))return true;}catch{}
+    return Boolean((ev&&ev.completes>=2&&ev.support>1.2)||playCount>=2);
+  }
+  function classifyTrackRole(track,model=neuralModel,nowDate=new Date(),playCountsMap=null){
+    if(!track)return {role:"standard",radioMultiplier:1,excludeFromDailyMix:false};
+    const id=neuralTrackId(track);
+    const ev=model?.trackEvidence?.[id];
+    const mapPlays=playCountsMap&&track.id!==undefined?(Number(playCountsMap.get(track.id))||0):0;
+    const playCount=Math.max(Number(track.playCount)||0,Number(ev?.completes)||0,mapPlays);
+    if(isTrackLovedByUser(track,ev,playCount))return {role:"standard",radioMultiplier:1,excludeFromDailyMix:false};
+    const title=String(track.title||track.name||"").trim();
+    const duration=finiteNumber(track.duration,0);
+    const genres=GP.genreRelations?.resolveAll?.(track.genre||"")||[];
+    const isHoliday=genres.some(g=>g.id==="holiday")||HOLIDAY_TITLE_RE.test(title);
+    if(isHoliday&&!isHolidaySeason(nowDate))return {role:"seasonal",radioMultiplier:.05,excludeFromDailyMix:true};
+    if((duration>0&&duration<75)||FILLER_TITLE_RE.test(title))return {role:"filler",radioMultiplier:.04,excludeFromDailyMix:true};
+    if(ALT_VERSION_TITLE_RE.test(title))return {role:"alt_version",radioMultiplier:.18,excludeFromDailyMix:true};
+    if(duration>600)return {role:"long_form",radioMultiplier:.35,excludeFromDailyMix:false};
+    return {role:"standard",radioMultiplier:1,excludeFromDailyMix:false};
+  }
   function genreArousalPrior(genre){
+    const all=GP.genreRelations?.resolveAll?.(genre)||[];
+    if(all.length){
+      let sum=0,w=0;
+      for(const g of all){if(Number.isFinite(FLOW_GENRE_AROUSAL[g.id])){sum+=FLOW_GENRE_AROUSAL[g.id]*g.weight;w+=g.weight;}}
+      if(w>0)return sum/w;
+    }
     const resolved=GP.genreRelations?.resolve(genre)?.id;
     if(resolved&&Number.isFinite(FLOW_GENRE_AROUSAL[resolved]))return FLOW_GENRE_AROUSAL[resolved];
     return null;
@@ -60,17 +102,15 @@
     const energy=Number.isFinite(rawEnergy)?clamp(rawEnergy>1?rawEnergy/100:rawEnergy,0,1):null;
     const fluxRaw=finiteNumber(mfccObj?.spectralFlux);
     const flux=Number.isFinite(fluxRaw)?clamp(fluxRaw/.75,0,1):null;
-    const loudRaw=finiteNumber(track.loudnessDb??track.energyDb);
-    const loudness=Number.isFinite(loudRaw)?clamp((loudRaw+42)/34,0,1):null;
     const dynRaw=finiteNumber(mfccObj?.dynamicRangeDb);
     const compression=Number.isFinite(dynRaw)?clamp(1-dynRaw/8,0,1):null;
     const moodArousal=FLOW_MOOD_AROUSAL[String(track.mood||"").toLowerCase()]??null;
     let arousalSum=0,arousalW=0;
-    if(energy!==null){arousalSum+=energy*.46;arousalW+=.46;}
-    if(flux!==null){arousalSum+=flux*.24;arousalW+=.24;}
-    if(loudness!==null){arousalSum+=loudness*.14;arousalW+=.14;}
-    if(compression!==null){arousalSum+=compression*.16;arousalW+=.16;}
-    if(moodArousal!==null){const mw=arousalW>0?.14:.55;arousalSum+=moodArousal*mw;arousalW+=mw;}
+    // Spectrum 3.0 energy is already loudness-independent; combine gently with mood/flux/compression
+    if(energy!==null){arousalSum+=energy*.52;arousalW+=.52;}
+    if(moodArousal!==null){const mw=arousalW>0?.22:.55;arousalSum+=moodArousal*mw;arousalW+=mw;}
+    if(flux!==null){arousalSum+=flux*.14;arousalW+=.14;}
+    if(compression!==null){arousalSum+=compression*.12;arousalW+=.12;}
     const tagGenre=track.genre||"";
     const inferredGenre=track.inferredGenre||null;
     const genre=tagGenre||inferredGenre||"Unknown";
@@ -87,10 +127,14 @@
     const bpm=finiteNumber(track.bpm);
     const logBpm=Number.isFinite(bpm)&&bpm>0?Math.log2(clamp(bpm,45,220)):null;
     const rawBpmConf=finiteNumber(track.bpmConfidence);
-    const tempoConf=logBpm!==null?(Number.isFinite(rawBpmConf)?clamp(rawBpmConf/100,.25,1):.72):0;
+    // Honest confidence gating: weak/unreliable BPM detections drop smoothly to 0 instead of a 0.25 floor
+    const tempoConf=logBpm!==null?(Number.isFinite(rawBpmConf)?(rawBpmConf<18?0:clamp((rawBpmConf-15)/60,0,1)):.65):0;
+    const resolvedGenres=GP.genreRelations?.resolveAll?.(genre)||[];
+    const resolvedInferred=inferredGenre?(GP.genreRelations?.resolveAll?.(inferredGenre)||[]):[];
     return {
       id:neuralTrackId(track),
       artistKey:neuralArtistKey(track),
+      albumKey:neuralAlbumKey(track),
       arousal,arousalConf,logBpm,tempoConf,
       mfcc:cleanMfcc(track),
       centroid:finiteNumber(mfccObj?.spectralCentroid),
@@ -98,18 +142,27 @@
       mid:finiteNumber(mfccObj?.midRatio),
       high:finiteNumber(mfccObj?.highRatio),
       genre,inferredGenre,genreSecondary:track.genreSecondary||null,
-      resolvedGenreId:GP.genreRelations?.resolve(genre)?.id||null,
-      resolvedInferredId:inferredGenre?(GP.genreRelations?.resolve(inferredGenre)?.id||null):null,
+      resolvedGenreId:resolvedGenres[0]?.id||null,
+      resolvedGenres,
+      resolvedInferredId:resolvedInferred[0]?.id||null,
       lang:detectTrackLanguage(track),
-      year:extractTrackYear(track)
+      year:extractTrackYear(track),
+      duration:finiteNumber(track.duration,0)
     };
   }
   function getLibraryVibeContext(){
     const len=playlist.length;
-    let analyzed=0;
-    for(let i=0;i<len;i++){const t=playlist[i];if(t&&Number.isFinite(Number(t.energy)))analyzed++;}
+    let analyzed=0,v3Analyzed=0;
+    const targetVer=typeof GP_SPECTRUM_ALGORITHM_VERSION==="string"?GP_SPECTRUM_ALGORITHM_VERSION:"";
+    for(let i=0;i<len;i++){
+      const t=playlist[i];
+      if(!t)continue;
+      if(finiteNumber(t.energy)!==null)analyzed++;
+      if(t.spectrumStatus==="complete"&&(!targetVer||t.spectrumVersion===targetVer))v3Analyzed++;
+    }
+    const specDone=GP?.performance?.spectrum?.completed||0;
     const firstId=len?neuralTrackId(playlist[0]):"",midId=len>2?neuralTrackId(playlist[len>>1]):"",lastId=len>1?neuralTrackId(playlist[len-1]):"";
-    const signature=`${len}|${analyzed}|${firstId}|${midId}|${lastId}`;
+    const signature=`${len}|${analyzed}|${v3Analyzed}|${specDone}|${firstId}|${midId}|${lastId}`;
     if(flowLibraryCache.signature===signature&&flowLibraryCache.ctx)return flowLibraryCache.ctx;
     const vibes=new Array(len);
     const artistCounts=new Map();
@@ -126,7 +179,7 @@
       artistCounts.set(v.artistKey,(artistCounts.get(v.artistKey)||0)+1);
       sum+=v.arousal*v.arousalConf;sumSq+=v.arousal*v.arousal*v.arousalConf;wSum+=v.arousalConf;
       const gid=v.resolvedGenreId||v.resolvedInferredId;
-      if(gid){
+      if(gid&&gid!=="holiday"){
         const entry=genreAgg.get(gid)||{count:0,arousalSum:0};
         entry.count++;entry.arousalSum+=v.arousal;
         genreAgg.set(gid,entry);
@@ -155,17 +208,15 @@
   }
   function effectiveGenreSimilarity(a,b){
     if(!a||!b)return 0;
-    const aResolved=a.resolvedGenreId!==undefined?a.resolvedGenreId:(GP.genreRelations?.resolve(a.genre)?.id||null);
-    const bResolved=b.resolvedGenreId!==undefined?b.resolvedGenreId:(GP.genreRelations?.resolve(b.genre)?.id||null);
-    const tagSim=aResolved&&bResolved?(aResolved===bResolved?1:genreSimilarity(aResolved,bResolved)):genreSimilarity(a.genre,b.genre);
-    const tagMissing=!aResolved||!bResolved;
-    const aContradicts=a.inferredGenre&&aResolved==="dance pop"&&a.arousalConf>=.5&&a.arousal<.42;
-    const bContradicts=b.inferredGenre&&bResolved==="dance pop"&&b.arousalConf>=.5&&b.arousal<.42;
-    if((tagMissing||aContradicts||bContradicts)&&(a.inferredGenre||b.inferredGenre)){
-      const aInf=a.resolvedInferredId||aResolved||a.inferredGenre||a.genre;
-      const bInf=b.resolvedInferredId||bResolved||b.inferredGenre||b.genre;
-      const infSim=aInf===bInf?1:genreSimilarity(aInf,bInf);
-      return tagMissing?infSim:tagSim*.45+infSim*.55;
+    const aGenre=a.genre||a.resolvedGenreId||"";
+    const bGenre=b.genre||b.resolvedGenreId||"";
+    const tagSim=genreSimilarity(aGenre,bGenre);
+    const aMissing=!a.resolvedGenreId;
+    const bMissing=!b.resolvedGenreId;
+    if((aMissing||bMissing)&&(a.inferredGenre||b.inferredGenre)){
+      const aInf=a.resolvedGenreId?aGenre:(a.inferredGenre||aGenre);
+      const bInf=b.resolvedGenreId?bGenre:(b.inferredGenre||bGenre);
+      return genreSimilarity(aInf,bInf);
     }
     return tagSim;
   }
@@ -182,7 +233,7 @@
     const arousalWeight=Math.sqrt(fromVibe.arousalConf*toVibe.arousalConf);
     const dArousal=(Math.abs(fromVibe.arousal-toVibe.arousal)/ctx.arousalStd)*arousalWeight;
     let dTempo=0,tempoWeight=0;
-    if(Number.isFinite(fromVibe.logBpm)&&Number.isFinite(toVibe.logBpm)){
+    if(Number.isFinite(fromVibe.logBpm)&&Number.isFinite(toVibe.logBpm)&&fromVibe.tempoConf>0&&toVibe.tempoConf>0){
       tempoWeight=Math.sqrt(fromVibe.tempoConf*toVibe.tempoConf);
       const rawDiff=Math.abs(fromVibe.logBpm-toVibe.logBpm);
       const octaveDiff=dArousal<.75?Math.min(rawDiff,Math.abs(rawDiff-1)):rawDiff;
@@ -196,9 +247,9 @@
     const genreSim=effectiveGenreSimilarity(fromVibe,toVibe);
     const eraSim=Number.isFinite(fromVibe.year)&&Number.isFinite(toVibe.year)?Math.exp(-Math.abs(fromVibe.year-toVibe.year)/14):null;
     const langSwitch=fromVibe.lang!=="other"&&toVibe.lang!=="other"&&fromVibe.lang!==toVibe.lang?1:0;
-    let flowSum=arousalMatch*.38+genreSim*.20,flowW=.58;
+    let flowSum=arousalMatch*.38+genreSim*.22,flowW=.60;
     if(tempoMatch!==null){flowSum+=tempoMatch*.16;flowW+=.16;}
-    if(timbreSim!==null){flowSum+=timbreSim*.20;flowW+=.20;}
+    if(timbreSim!==null){flowSum+=timbreSim*.18;flowW+=.18;}
     if(eraSim!==null){flowSum+=eraSim*.06;flowW+=.06;}
     const flowSim=clamp(flowSum/flowW,0,1);
     const excessArousal=Math.max(0,dArousal-.65);
@@ -213,8 +264,8 @@
     const startGenreId=fromVibe.resolvedGenreId||fromVibe.resolvedInferredId||null;
     const goUp=startArousal<=ctx.arousalMid;
     const targetArousal=goUp?Math.max(ctx.arousalHigh,Math.min(.92,startArousal+.36)):Math.min(ctx.arousalLow,Math.max(.18,startArousal-.36));
-    const pool=ctx.genreCenters.filter(g=>g.id!==startGenreId&&g.id!==previousTargetGenreId&&g.count>=4);
-    const candidates=pool.length?pool:ctx.genreCenters.filter(g=>g.id!==startGenreId);
+    const pool=ctx.genreCenters.filter(g=>g.id!==startGenreId&&g.id!==previousTargetGenreId&&g.id!=="holiday"&&g.count>=4);
+    const candidates=pool.length?pool:ctx.genreCenters.filter(g=>g.id!==startGenreId&&g.id!=="holiday");
     let targetGenreId=null;
     if(candidates.length){
       const weights=candidates.map(g=>{
@@ -243,6 +294,7 @@
     flowSession.anchor={
       id:vibe.id,
       artistKey:vibe.artistKey,
+      albumKey:vibe.albumKey,
       arousal:flowSession.anchor.arousal*(1-alpha)+vibe.arousal*alpha,
       arousalConf:Math.max(flowSession.anchor.arousalConf,vibe.arousalConf),
       logBpm:blendNullable(flowSession.anchor.logBpm,vibe.logBpm,alpha),
@@ -256,6 +308,7 @@
       inferredGenre:vibe.inferredGenre,
       genreSecondary:vibe.genreSecondary,
       resolvedGenreId:vibe.resolvedGenreId,
+      resolvedGenres:vibe.resolvedGenres,
       resolvedInferredId:vibe.resolvedInferredId,
       lang:vibe.lang,
       year:blendNullable(flowSession.anchor.year,vibe.year,alpha)
@@ -280,6 +333,8 @@
     }
     if(type==="complete"){
       anchorFlowSession(track,"complete");
+      const aKey=neuralArtistKey(track);
+      if(flowSession.skippedArtists.has(aKey))flowSession.skippedArtists.delete(aKey);
       return;
     }
     if(type==="skip"){
@@ -288,7 +343,10 @@
         const vibe=trackVibeProfile(track);
         if(vibe){
           flowSession.repulsions.push({vibe,strength:ratio<.08?1.0:.65,timestamp:Date.now()});
-          if(flowSession.repulsions.length>4)flowSession.repulsions.shift();
+          if(flowSession.repulsions.length>5)flowSession.repulsions.shift();
+          const nowSkip=Date.now(),prevSkip=flowSession.skippedArtists.get(vibe.artistKey);
+          const prevCount=prevSkip&&(nowSkip-prevSkip.at<45*60000)?prevSkip.count:0;
+          flowSession.skippedArtists.set(vibe.artistKey,{count:prevCount+1,at:nowSkip});
         }
         if(flowSession.arc)flowSession.arc.step=Math.min(flowSession.arc.span-1,flowSession.arc.step+2);
         flowSession.skipStreak=Math.min(6,flowSession.skipStreak+1);
@@ -299,15 +357,13 @@
   function trackFeatureSnapshot(track){
     if(!track)return null;
     const rawEnergy=finiteNumber(track.energy),energy=Number.isFinite(rawEnergy)?(rawEnergy>1?rawEnergy/100:rawEnergy):null;
-    return {spectrumId:neuralTrackId(track),artist:track.artist||"",album:track.album||"",genre:track.genre||track.inferredGenre||"Unknown",genreSecondary:track.genreSecondary||null,bpm:finiteNumber(track.bpm),energy,mfcc:cleanMfcc(track)};
+    return {spectrumId:neuralTrackId(track),artist:track.artist||"",album:track.album||"",genre:track.genre||track.inferredGenre||"Unknown",genreSecondary:track.genreSecondary||null,bpm:finiteNumber(track.bpm),bpmConfidence:finiteNumber(track.bpmConfidence),energy,mfcc:cleanMfcc(track)};
   }
   function behaviorSignal(type,context={}){
     if(type==="search_select")return 2.8;
     if(type==="manual_select")return 2.4;
     if(type==="queue_add")return 2.6;
     if(type==="replay")return 2.5;
-    // 7.4.0: an explicit like outweighs passive signals; unliking only flips
-    // stored state (signal 0 persists without touching the model).
     if(type==="like")return context?.liked===false?0:3.0;
     if(type==="complete")return 1.35;
     if(type==="listen_duration")return clamp((finiteNumber(context.actualPlaybackSeconds,0)/180)*.65,0,.65);
@@ -336,10 +392,102 @@
     if(event.signal) scheduleUserModelRefresh(type==="listen_duration"?300000:60000);return event;
   }
   function mapAdd(map,key,value){if(!key)return;map[key]=(map[key]||0)+value;}
+  function addMultiLabelGenre(map,rawGenre,signal){
+    if(!rawGenre||!signal)return;
+    const resolved=GP.genreRelations?.resolveAll?.(rawGenre)||[];
+    if(resolved.length){
+      for(const g of resolved)mapAdd(map,g.id,signal*g.weight);
+    }else{
+      mapAdd(map,rawGenre,signal);
+    }
+  }
   function weightedMeanAdd(acc,value,weight){if(!Number.isFinite(value)||weight===0)return;acc.sum+=value*weight;acc.weight+=Math.abs(weight);}
   function modelConfidence(effectiveEvents,activeDays,featureEvents,acousticEvents){
     const evidence=clamp(effectiveEvents/45,0,1),days=clamp(activeDays/10,0,1),features=featureEvents?clamp(acousticEvents/featureEvents,0,1):0;
     return clamp(evidence*.52+days*.28+features*.20,0,1);
+  }
+  function buildTastePockets(trackSamples){
+    // Deterministic lightweight K-means (K=2..5) over positively evidenced tracks
+    if(!Array.isArray(trackSamples)||trackSamples.length<6)return [];
+    const sorted=trackSamples.slice().sort((a,b)=>b.weight-a.weight).slice(0,240);
+    const k=Math.min(5,Math.max(2,Math.floor(Math.sqrt(sorted.length/10))));
+    const toVec=s=>[
+      clamp(s.arousal??.5,0,1),
+      Number.isFinite(s.logBpm)?clamp((s.logBpm-Math.log2(55))/(Math.log2(185)-Math.log2(55)),0,1):.5,
+      Number.isFinite(s.centroid)?clamp(s.centroid/.35,0,1):.45,
+      Number.isFinite(s.bass)?clamp(s.bass/.75,0,1):.45,
+      s.lang==="cjk"?.9:s.lang==="jpkr"?.5:0,
+      s.lang==="latin"?.9:0
+    ];
+    const distSq=(a,b)=>{let d=0;for(let i=0;i<a.length;i++){const x=a[i]-b[i];d+=x*x;}return d;};
+    const vecs=sorted.map(toVec);
+    // Deterministic farthest-first seeding starting from highest-weight track
+    const centers=[vecs[0].slice()];
+    while(centers.length<k){
+      let bestIdx=0,bestD=-1;
+      for(let i=0;i<vecs.length;i++){
+        let minD=Infinity;
+        for(const c of centers){const d=distSq(vecs[i],c);if(d<minD)minD=d;}
+        const score=minD*Math.sqrt(sorted[i].weight);
+        if(score>bestD){bestD=score;bestIdx=i;}
+      }
+      centers.push(vecs[bestIdx].slice());
+    }
+    const assign=new Int32Array(vecs.length);
+    for(let iter=0;iter<6;iter++){
+      const sums=Array.from({length:k},()=>new Float64Array(6));
+      const wSums=new Float64Array(k);
+      for(let i=0;i<vecs.length;i++){
+        let bestC=0,bestD=Infinity;
+        for(let c=0;c<k;c++){const d=distSq(vecs[i],centers[c]);if(d<bestD){bestD=d;bestC=c;}}
+        assign[i]=bestC;
+        const w=sorted[i].weight;
+        wSums[bestC]+=w;
+        for(let j=0;j<6;j++)sums[bestC][j]+=vecs[i][j]*w;
+      }
+      for(let c=0;c<k;c++){
+        if(wSums[c]>0)for(let j=0;j<6;j++)centers[c][j]=sums[c][j]/wSums[c];
+      }
+    }
+    const totalWeight=sorted.reduce((s,x)=>s+x.weight,0)||1;
+    const pockets=[];
+    for(let c=0;c<k;c++){
+      let wSum=0,arSum=0,bpmSum=0,bpmW=0,cenSum=0,cenW=0,bassSum=0,bassW=0,mfccW=0;
+      const mfccSum=new Array(13).fill(0),genres={},lang={cjk:0,latin:0,jpkr:0,other:0},timeWeights={morning:0,noon:0,afternoon:0,evening:0,late:0};
+      let count=0;
+      for(let i=0;i<sorted.length;i++){
+        if(assign[i]!==c)continue;
+        const s=sorted[i],w=s.weight;
+        count++;wSum+=w;arSum+=(s.arousal??.5)*w;
+        if(Number.isFinite(s.logBpm)&&s.tempoConf>.2){bpmSum+=s.logBpm*w*s.tempoConf;bpmW+=w*s.tempoConf;}
+        if(Number.isFinite(s.centroid)){cenSum+=s.centroid*w;cenW+=w;}
+        if(Number.isFinite(s.bass)){bassSum+=s.bass*w;bassW+=w;}
+        if(s.mfcc?.length>=13){for(let m=0;m<13;m++)mfccSum[m]+=(s.mfcc[m]||0)*w;mfccW+=w;}
+        for(const g of (s.resolvedGenres||[]))mapAdd(genres,g.id,w*g.weight);
+        lang[s.lang||"other"]=(lang[s.lang||"other"]||0)+w;
+        for(const [slot,tw] of Object.entries(s.timeSlots||{}))timeWeights[slot]=(timeWeights[slot]||0)+tw;
+      }
+      if(count<2||wSum<=0)continue;
+      const gMax=Math.max(1e-6,...Object.values(genres));
+      const normGenres={};for(const [gid,gv] of Object.entries(genres))normGenres[gid]=Math.round((gv/gMax)*1000)/1000;
+      const normLang={};for(const [lk,lv] of Object.entries(lang))if(lv>0)normLang[lk]=Math.round((lv/wSum)*1000)/1000;
+      const tSum=Object.values(timeWeights).reduce((a,b)=>a+b,0)||1;
+      const normTime={};for(const [tk,tv] of Object.entries(timeWeights))normTime[tk]=Math.round((tv/tSum)*1000)/1000;
+      pockets.push({
+        weight:Math.round((wSum/totalWeight)*1000)/1000,
+        count,
+        arousal:Math.round((arSum/wSum)*1000)/1000,
+        logBpm:bpmW>0?Math.round((bpmSum/bpmW)*1000)/1000:null,
+        centroid:cenW>0?Math.round((cenSum/cenW)*1000)/1000:null,
+        bass:bassW>0?Math.round((bassSum/bassW)*1000)/1000:null,
+        mfcc:mfccW>0?mfccSum.map(v=>Math.round((v/mfccW)*1000)/1000):[],
+        genres:normGenres,
+        lang:normLang,
+        timeWeights:normTime
+      });
+    }
+    pockets.sort((a,b)=>b.weight-a.weight);
+    return pockets;
   }
   async function buildUserPreferenceModel(){
     const cutoff=Date.now()-270*86400000;
@@ -349,13 +497,14 @@
         ? (await GPDatabase.getRecentBehaviorEvents(cutoff,12000)||[])
         : (await GPDatabase.getBehaviorEvents()||[]).filter(event=>Date.now()-finiteNumber(event.timestamp,Date.now())<=270*86400000).sort((a,b)=>a.timestamp-b.timestamp).slice(-12000);
     }catch(error){return neuralModel;}
-    const now=Date.now(),artist={},album={},genre={},timeGenre={},lastPlayed={},trackEvidence={};
+    const now=Date.now(),artist={},album={},genre={},timeGenre={},lastPlayed={},trackEvidence={},artistSkips={};
     const bpm={sum:0,weight:0},energy={sum:0,weight:0},mfcc={sum:Array(13).fill(0),weight:0};
     const days=new Set(),explorationFeedback={};let effectiveEvents=0,featureEvents=0,acousticEvents=0;
     const byId=new Map();
     playlist.forEach(track=>{
       [neuralTrackId(track),track?.spectrumId,track?.audioEssenceKey,track?.contentKey,...(track?.legacyContentKeys||[])].forEach(id=>{if(id&&!byId.has(id))byId.set(id,track);});
     });
+    const trackTimeSlots=new Map();
     let neuralEventsProcessed=0;
     for(const event of events){
       if(neuralEventsProcessed>0&&neuralEventsProcessed%32===0)await yieldToInputPriority();
@@ -375,19 +524,44 @@
         explorationFeedback[genreKey].skipped++;
       }
       effectiveEvents+=Math.min(1,Math.abs(signal));featureEvents++;days.add(new Date(event.timestamp).toISOString().slice(0,10));
-      mapAdd(artist,features.artist,signal);mapAdd(album,features.album,signal);mapAdd(genre,features.genre,signal);
+      mapAdd(artist,features.artist,signal);mapAdd(album,features.album,signal);
+      addMultiLabelGenre(genre,features.genre,signal);
       const slot=listeningPeriodForHour(new Date(event.timestamp).getHours());
-      timeGenre[slot]=timeGenre[slot]||{};mapAdd(timeGenre[slot],features.genre,signal);
+      timeGenre[slot]=timeGenre[slot]||{};
+      addMultiLabelGenre(timeGenre[slot],features.genre,signal);
+      if(event.type==="skip"&&finiteNumber(event.context?.progressRatio,1)<.30&&features.artist){
+        const aKey=String(features.artist).trim().toLocaleLowerCase();
+        mapAdd(artistSkips,aKey,decay);
+      }
       if(signal>0){
-        weightedMeanAdd(bpm,features.bpm,signal);weightedMeanAdd(energy,features.energy,signal);
+        if(!Number.isFinite(features.bpmConfidence)||features.bpmConfidence>=20)weightedMeanAdd(bpm,features.bpm,signal);
+        weightedMeanAdd(energy,features.energy,signal);
         if(features.mfcc?.length){for(let i=0;i<13;i++)mfcc.sum[i]+=(features.mfcc[i]||0)*signal;mfcc.weight+=signal;acousticEvents++;}
       }
       const id=features.spectrumId;trackEvidence[id]=trackEvidence[id]||{support:0,skips:0,completes:0};trackEvidence[id].support+=signal;
       if(event.type==="skip")trackEvidence[id].skips++;if(event.type==="complete")trackEvidence[id].completes++;
       if(["complete","skip","listen_duration"].includes(event.type))lastPlayed[id]=Math.max(lastPlayed[id]||0,event.timestamp);
+      if(signal>0){
+        let slotMap=trackTimeSlots.get(id);
+        if(!slotMap){slotMap={};trackTimeSlots.set(id,slotMap);}
+        slotMap[slot]=(slotMap[slot]||0)+signal;
+      }
     }
+    // Build multi-pocket Taste DNA clusters from positively evidenced tracks
+    const pocketSamples=[];
+    for(const [id,ev] of Object.entries(trackEvidence)){
+      if(!(ev.support>.25))continue;
+      const track=byId.get(id);if(!track)continue;
+      const vibe=trackVibeProfile(track);if(!vibe)continue;
+      pocketSamples.push({
+        weight:ev.support,arousal:vibe.arousal,logBpm:vibe.logBpm,tempoConf:vibe.tempoConf,
+        centroid:vibe.centroid,bass:vibe.bass,mfcc:vibe.mfcc,resolvedGenres:vibe.resolvedGenres,
+        lang:vibe.lang,timeSlots:trackTimeSlots.get(id)||{}
+      });
+    }
+    const pockets=buildTastePockets(pocketSamples);
     const confidence=modelConfidence(effectiveEvents,days.size,featureEvents,acousticEvents);
-    const model={id:"default",version:NEURAL_MODEL_VERSION,updatedAt:now,confidence,effectiveEvidence:effectiveEvents,activeDays:days.size,mature:effectiveEvents>=NEURAL_MIN_EVENTS&&days.size>=NEURAL_MIN_DAYS&&confidence>=NEURAL_MIN_CONFIDENCE,preference:{artist,album,genre,bpm:bpm.weight?bpm.sum/bpm.weight:null,energy:energy.weight?energy.sum/energy.weight:null,mfcc:mfcc.weight?mfcc.sum.map(v=>v/mfcc.weight):[],timeGenre},lastPlayed,trackEvidence};
+    const model={id:"default",version:NEURAL_MODEL_VERSION,updatedAt:now,confidence,effectiveEvidence:effectiveEvents,activeDays:days.size,mature:effectiveEvents>=NEURAL_MIN_EVENTS&&days.size>=NEURAL_MIN_DAYS&&confidence>=NEURAL_MIN_CONFIDENCE,preference:{artist,album,genre,bpm:bpm.weight?bpm.sum/bpm.weight:null,energy:energy.weight?energy.sum/energy.weight:null,mfcc:mfcc.weight?mfcc.sum.map(v=>v/mfcc.weight):[],timeGenre,pockets,artistSkips},lastPlayed,trackEvidence};
     try{await GPDatabase.saveUserModel(model);}catch(error){console.warn("User model persistence failed",error);}return model;
   }
   function refreshUserModel(){
@@ -401,12 +575,87 @@
     })().finally(()=>{neuralRefreshPromise=null;});
     return neuralRefreshPromise;
   }
+  const mapMaxCache=new WeakMap();
   function normalizedMapScore(map,key){
-    if(!map||!key)return 0;const values=Object.values(map).map(Math.abs),max=Math.max(1,...values);return clamp((map[key]||0)/max,-1,1);
+    if(!map||!key)return 0;
+    const raw=map[key];if(!raw)return 0;
+    let max=mapMaxCache.get(map);
+    if(max===undefined){
+      max=1;
+      for(const k in map){const a=Math.abs(Number(map[k])||0);if(a>max)max=a;}
+      mapMaxCache.set(map,max);
+    }
+    return clamp(raw/max,-1,1);
   }
   function genrePreferenceScore(map,key){return GP.genreRelations?.relatedScore(map,key)??normalizedMapScore(map,key);}
   function genreSimilarity(a,b){return GP.genreRelations?.similarity(a,b)??(a&&b&&a===b?1:0);}
   function mfccSimilarity(a,b){if(!a?.length||!b?.length)return 0;let distance=0;for(let i=0;i<Math.min(a.length,b.length);i++){const scale=Math.max(8,Math.abs(b[i]||0));distance+=Math.abs((a[i]||0)-(b[i]||0))/scale;}return Math.exp(-distance/Math.min(a.length,b.length));}
+  function pocketAffinity(vibe,model=neuralModel,slot=listeningPeriodForHour(new Date().getHours())){
+    const pockets=model?.preference?.pockets;
+    if(!vibe||!Array.isArray(pockets)||!pockets.length)return null;
+    let best=0;
+    for(const p of pockets){
+      const arMatch=Math.exp(-.5*Math.pow((vibe.arousal-p.arousal)/.24,2));
+      let gMatch=.45;
+      if(vibe.resolvedGenres?.length&&p.genres&&Object.keys(p.genres).length){
+        let gs=0,gw=0;
+        for(const g of vibe.resolvedGenres){
+          let topSim=0;
+          for(const [pg,pw] of Object.entries(p.genres)){
+            const s=genreSimilarity(g.id,pg)*pw;
+            if(s>topSim)topSim=s;
+          }
+          gs+=topSim*g.weight;gw+=g.weight;
+        }
+        gMatch=gw>0?clamp(gs/gw,0,1):.45;
+      }
+      const bpmMatch=(Number.isFinite(vibe.logBpm)&&Number.isFinite(p.logBpm)&&vibe.tempoConf>0)
+        ? Math.exp(-.5*Math.pow(Math.min(Math.abs(vibe.logBpm-p.logBpm),Math.abs(Math.abs(vibe.logBpm-p.logBpm)-1))/.34,2))
+        : null;
+      const timMatch=vibe.mfcc?.length&&p.mfcc?.length?mfccSimilarity(vibe.mfcc,p.mfcc):null;
+      const langBoost=p.lang?.[vibe.lang]?(.78+.22*p.lang[vibe.lang]):.78;
+      let sum=arMatch*.36+gMatch*.36,w=.72;
+      if(bpmMatch!==null){sum+=bpmMatch*.14;w+=.14;}
+      if(timMatch!==null){sum+=timMatch*.14;w+=.14;}
+      const slotShare=Number.isFinite(p.timeWeights?.[slot])?p.timeWeights[slot]:.2;
+      const timeFactor=.86+.28*slotShare;
+      const weightFactor=.78+.22*Math.sqrt(clamp(p.weight,0,1));
+      const score=clamp((sum/w)*langBoost*timeFactor*weightFactor,0,1);
+      if(score>best)best=score;
+    }
+    return best;
+  }
+  function artistSkipPenalty(artistKey,model=neuralModel){
+    let pen=0;
+    const sess=flowSession.skippedArtists.get(artistKey);
+    if(sess&&Date.now()-sess.at<45*60000)pen+=Math.min(2.2,sess.count*.85);
+    const hist=Number(model?.preference?.artistSkips?.[artistKey])||0;
+    if(hist>=1.6)pen+=Math.min(1.3,(hist-1.2)*.42);
+    return pen;
+  }
+  function radioBucketForTrack(track,vibe,model=neuralModel,slot=listeningPeriodForHour(new Date().getHours()),hints=null){
+    const id=vibe?.id||neuralTrackId(track);
+    const ev=model?.trackEvidence?.[id];
+    const mapPlays=hints?.playCountsMap&&track?.id!==undefined?(Number(hints.playCountsMap.get(track.id))||0):0;
+    const playCount=Math.max(Number(track?.playCount)||0,Number(ev?.completes)||0,mapPlays);
+    let liked=Boolean(track?.liked||track?.favorite);
+    if(!liked){try{if(typeof isLikedTrack==="function"&&isLikedTrack(track))liked=true;}catch{}}
+    if(liked||playCount>=1||(ev&&ev.support>.35&&ev.skips<=ev.completes+1))return "familiar";
+    const pAff=hints&&hints.pocketAff!==undefined?hints.pocketAff:pocketAffinity(vibe,model,slot);
+    const aScore=hints&&hints.artistScore!==undefined?hints.artistScore:normalizedMapScore(model?.preference?.artist,track?.artist||"");
+    const gScore=hints&&hints.genreScore!==undefined?hints.genreScore:genrePreferenceScore(model?.preference?.genre,vibe?.genre||track?.genre||"");
+    if((pAff!==null&&pAff>=.50)||aScore>.06||gScore>.18)return "taste_discovery";
+    return "frontier";
+  }
+  function radioBucketDeficitBoost(bucket){
+    const hist=flowSession.bucketHistory;
+    if(!hist.length)return bucket==="taste_discovery"?.14:0;
+    let count=0;
+    for(let i=0;i<hist.length;i++)if(hist[i]===bucket)count++;
+    const actual=count/hist.length;
+    const target=RADIO_TARGET_SHARES[bucket]??.25;
+    return clamp(target-actual,-.35,.45)*1.45;
+  }
   function currentSessionScore(features){
     const now=Date.now();let total=0,weight=0;
     for(const item of sessionPreference.signals){const age=now-item.timestamp,decay=Math.exp(-age/(45*60000));if(decay<.02)continue;let sim=0;if(item.features.artist===features.artist)sim+=.3;if(item.features.album===features.album)sim+=.18;sim+=genreSimilarity(item.features.genre,features.genre)*.25;sim+=mfccSimilarity(features.mfcc,item.features.mfcc)*.27;total+=item.signal*decay*sim;weight+=decay;}
@@ -414,23 +663,29 @@
   }
   function recommendationScore(track,context={}){
     const model=neuralModel,features=context.features||trackFeatureSnapshot(track);if(!model?.mature||!features)return{score:1,parts:{fallback:"uniform"}};
-    const p=model.preference,longTerm=normalizedMapScore(p.artist,features.artist)*.30+normalizedMapScore(p.album,features.album)*.13+genrePreferenceScore(p.genre,features.genre)*.25;
-    const bpmMatch=Number.isFinite(features.bpm)&&Number.isFinite(p.bpm)?Math.exp(-Math.abs(features.bpm-p.bpm)/35):0;
-    const energyMatch=Number.isFinite(features.energy)&&Number.isFinite(p.energy)?Math.exp(-Math.abs(features.energy-p.energy)/.3):0;
-    const acoustic=mfccSimilarity(features.mfcc,p.mfcc);const slot=listeningPeriodForHour(new Date().getHours());
+    const p=model.preference,vibe=context.vibe||trackVibeProfile(track),slot=context.slot||listeningPeriodForHour(new Date().getHours());
+    const artistScore=normalizedMapScore(p.artist,features.artist),genreScore=genrePreferenceScore(p.genre,features.genre);
+    const longTerm=artistScore*.26+normalizedMapScore(p.album,features.album)*.11+genreScore*.24;
+    const pAff=context.pocketAff!==undefined?context.pocketAff:pocketAffinity(vibe,model,slot);
+    const bpmMatch=pAff!==null?0:(Number.isFinite(features.bpm)&&Number.isFinite(p.bpm)&&(!Number.isFinite(features.bpmConfidence)||features.bpmConfidence>=20)?Math.exp(-Math.abs(features.bpm-p.bpm)/35):0);
+    const energyMatch=pAff!==null?0:(Number.isFinite(features.energy)&&Number.isFinite(p.energy)?Math.exp(-Math.abs(features.energy-p.energy)/.3):0);
+    const acoustic=pAff!==null?(pAff-.45)*.55:mfccSimilarity(features.mfcc,p.mfcc)*.14;
     const time=genrePreferenceScore(p.timeGenre?.[slot],features.genre)*model.confidence;
     const session=currentSessionScore(features),last=model.lastPlayed?.[features.spectrumId]||0,ageHours=(Date.now()-last)/3600000;
     const freshness=last?clamp((ageHours-8)/72,-1,.7):.7;
-    const recent=sessionPreference.recentTrackIds.slice(-5).map(id=>playlist.find(t=>neuralTrackId(t)===id)).filter(Boolean);
-    const diversity=recent.reduce((penalty,t)=>penalty+(t.artist===features.artist ? .15 : 0)+genreSimilarity(t.genre||t.inferredGenre,features.genre)*.08,0);
-    const exploration=model.trackEvidence?.[features.spectrumId]?.support?0:.12;
-    const raw=longTerm+acoustic*.12+bpmMatch*.08+energyMatch*.07+time*.12+session*.34+freshness*.20+exploration-diversity;
-    return{score:clamp(Math.exp(raw),.35,3.4),parts:{longTerm,acoustic,bpmMatch,energyMatch,time,session,freshness,diversity,exploration}};
+    const recentTracks=context.recentTracks||(()=>{const byId=getLibraryVibeContext().byId;return sessionPreference.recentTrackIds.slice(-5).map(id=>byId.get(id)).filter(Boolean);})();
+    let diversity=0;
+    for(let i=0;i<recentTracks.length;i++){const t=recentTracks[i];diversity+=(t.artist===features.artist?.18:0)+genreSimilarity(t.genre||t.inferredGenre,features.genre)*.08;}
+    const exploration=model.trackEvidence?.[features.spectrumId]?.support?0:.18;
+    const roleInfo=context.roleInfo||classifyTrackRole(track,model,context.nowDate,context.playCountsMap);
+    const skipPen=artistSkipPenalty(neuralArtistKey(track),model)*.35;
+    const raw=longTerm+acoustic+bpmMatch*.08+energyMatch*.07+time*.12+session*.32+freshness*.20+exploration-diversity-skipPen+Math.log(Math.max(.02,roleInfo.radioMultiplier))*.65;
+    return{score:clamp(Math.exp(raw),.05,3.4),parts:{longTerm,acoustic,pocketAffinity:pAff,bpmMatch,energyMatch,time,session,freshness,diversity,exploration,role:roleInfo.role}};
   }
   function uniformPick(candidates){return candidates[Math.floor(Math.random()*candidates.length)];}
   function weightedRandom(candidates,weights){const total=weights.reduce((a,b)=>a+b,0);if(!(total>0))return uniformPick(candidates);let r=Math.random()*total;for(let i=0;i<candidates.length;i++){r-=weights[i];if(r<=0)return candidates[i];}return uniformPick(candidates);}
   function recentRecommendationIdSet({includeLastMix=false,poolSize=playlist.length}={}){
-    const baseLimit=Math.min(45,Math.max(12,Math.ceil(poolSize*.08)));
+    const baseLimit=Math.min(60,Math.max(12,Math.ceil(poolSize*.08)));
     const limit=poolSize>1?Math.min(baseLimit,Math.max(1,poolSize-2)):baseLimit;
     const ids=sessionPreference.recentTrackIds.slice(-limit);
     shuffleTimeline.slice(Math.max(0,shuffleTimelineCursor-limit+1),shuffleTimelineCursor+1).forEach(index=>{if(playlist[index])ids.push(neuralTrackId(playlist[index]));});
@@ -444,20 +699,30 @@
     ids.forEach(id=>{const track=lookup.get(id);if(track)artists.add(neuralArtistKey(track));});
     return artists;
   }
-  function continuousDnaUtility(track,vibe){
+  function recentRecommendationAlbumSet(limit=2,byId=null){
+    const ids=sessionPreference.recentTrackIds.slice(-limit),albums=new Set();
+    shuffleTimeline.slice(Math.max(0,shuffleTimelineCursor-limit+1),shuffleTimelineCursor+1).forEach(index=>{if(playlist[index])ids.push(neuralTrackId(playlist[index]));});
+    const lookup=byId||getLibraryVibeContext().byId;
+    ids.forEach(id=>{const track=lookup.get(id);const ak=track?neuralAlbumKey(track):"";if(ak)albums.add(ak);});
+    return albums;
+  }
+  function continuousDnaUtility(track,vibe,slot=listeningPeriodForHour(new Date().getHours())){
     const model=neuralModel;
-    if(!model||!model.preference)return {dna:0,freshness:0};
+    if(!model||!model.preference)return {dna:0,freshness:0,pocketAff:null,artistScore:0,genreScore:0};
     const p=model.preference,id=vibe.id;
     const confidence=clamp(finiteNumber(model.confidence,0),0,1);
     const blend=clamp(confidence/NEURAL_MIN_CONFIDENCE,0,1)*(model.mature?1:.55);
     const last=model.lastPlayed?.[id]||0,ageHours=(Date.now()-last)/3600000;
     const freshness=last?clamp((ageHours-8)/72,-1,.7):.7;
-    if(!(blend>0))return {dna:0,freshness};
-    const longTerm=normalizedMapScore(p.artist,track.artist||"")*.30+normalizedMapScore(p.album,track.album||"")*.13+genrePreferenceScore(p.genre,vibe.genre)*.25;
-    const slot=listeningPeriodForHour(new Date().getHours());
+    if(!(blend>0))return {dna:0,freshness,pocketAff:null,artistScore:0,genreScore:0};
+    const artistScore=normalizedMapScore(p.artist,track.artist||"");
+    const genreScore=genrePreferenceScore(p.genre,vibe.genre);
+    const longTerm=artistScore*.24+normalizedMapScore(p.album,track.album||"")*.10+genreScore*.22;
+    const pocketAff=pocketAffinity(vibe,model,slot);
+    const pocketBoost=pocketAff!==null?(pocketAff-.42)*.55:0;
     const time=genrePreferenceScore(p.timeGenre?.[slot],vibe.genre)*confidence;
-    const exploration=model.trackEvidence?.[id]?.support?0:.12;
-    return {dna:blend*(longTerm+time*.14+exploration),freshness};
+    const exploration=model.trackEvidence?.[id]?.support?0:.18;
+    return {dna:blend*(longTerm+pocketBoost+time*.14+exploration),freshness,pocketAff,artistScore,genreScore};
   }
   function flowRepulsionPenalty(candidateVibe,ctx,now){
     if(!flowSession.repulsions.length)return 0;
@@ -480,15 +745,18 @@
     const recent=recentRecommendationIdSet({poolSize:rawPool.length});
     const fresh=candidates.filter(index=>!recent.has(neuralTrackId(playlist[index])));
     if(fresh.length)candidates=fresh;
-    const artistCooldown=Math.min(4,Math.max(2,Math.floor(ctx.uniqueArtists/15)));
+    const artistCooldown=Math.min(7,Math.max(2,Math.floor(ctx.uniqueArtists/35)));
     const recentArtists=recentRecommendationArtistSet(artistCooldown,ctx.byId);
     const alternateArtists=candidates.filter(index=>!recentArtists.has(neuralArtistKey(playlist[index])));
     if(alternateArtists.length)candidates=alternateArtists;
+    const recentAlbums=recentRecommendationAlbumSet(2,ctx.byId);
+    const alternateAlbums=candidates.filter(index=>{const ak=neuralAlbumKey(playlist[index]);return !ak||!recentAlbums.has(ak);});
+    if(alternateAlbums.length>=3)candidates=alternateAlbums;
     if(candidates.length===1)return candidates[0];
     const prevVibe=excludeIdx>=0&&excludeIdx<playlist.length?(ctx.vibes[excludeIdx]||trackVibeProfile(playlist[excludeIdx])):null;
     const anchorVibe=flowSession.anchor||prevVibe;
     if(!prevVibe&&!anchorVibe)return uniformPick(candidates);
-    const now=Date.now();
+    const now=Date.now(),nowDate=new Date(now),slot=listeningPeriodForHour(nowDate.getHours());
     const driftBoost=Math.min(.95,Math.max(0,flowSession.pocketStreak-2)*.22)+Math.min(.70,flowSession.skipStreak*.28);
     const sigmaArousal=.85+driftBoost,sigmaTempo=.32+driftBoost*.28;
     if(!flowSession.arc&&(prevVibe||anchorVibe))flowSession.arc=createFlowArc(prevVibe||anchorVibe,ctx);
@@ -499,6 +767,8 @@
     const arcPull=arc?(.40+.95*Math.sin(Math.PI*Math.min(1,arcProgress*.90+.05))):0;
     const arcStartStub=arc?.startGenreId?{genre:arc.startGenreId,resolvedGenreId:arc.startGenreId}:null;
     const arcTargetStub=arc?.targetGenreId?{genre:arc.targetGenreId,resolvedGenreId:arc.targetGenreId}:null;
+    const useBuckets=Boolean(neuralModel&&neuralModel.confidence>=.35&&candidates.length>=8);
+    const playCountsMap=getLivePlayCountsMap();
     const scored=new Array(candidates.length);
     for(let i=0;i<candidates.length;i++){
       const idx=candidates[i],track=playlist[idx],vibe=ctx.vibes[idx]||trackVibeProfile(track);
@@ -514,14 +784,20 @@
         const arcGenreMatch=(1-arcEase)*startGSim+arcEase*targetGSim;
         arcUtility=(arcArousalMatch*.65+arcGenreMatch*.35)*arcPull;
       }
-      const {dna,freshness}=continuousDnaUtility(track,vibe);
+      const {dna,freshness,pocketAff,artistScore,genreScore}=continuousDnaUtility(track,vibe,slot);
       const repulsion=flowRepulsionPenalty(vibe,ctx,now);
       const artistCount=ctx.artistCounts.get(vibe.artistKey)||1;
-      const catalogFairness=-.07*Math.log(Math.max(1,artistCount));
+      // Stronger catalog fairness so 150-track discographies never flood smaller artists
+      const catalogFairness=-.22*Math.log(Math.max(1,artistCount));
       const sessionPlays=flowSession.sessionPlayCounts.get(vibe.id)||0;
       const repeatBagPenalty=sessionPlays*.85;
-      const utility=flowSim*2.05+arcUtility+dna*.95+freshness*.28+catalogFairness-whiplash-repulsion-repeatBagPenalty;
-      scored[i]={index:idx,vibe,utility};
+      const roleInfo=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);
+      const rolePenalty=roleInfo.radioMultiplier<1?Math.log(Math.max(.02,roleInfo.radioMultiplier)):0;
+      const skipArtistPen=artistSkipPenalty(vibe.artistKey,neuralModel);
+      const bucket=useBuckets?radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff,artistScore,genreScore,playCountsMap}):null;
+      const bucketBoost=bucket?radioBucketDeficitBoost(bucket):0;
+      const utility=flowSim*2.05+arcUtility+dna*.95+freshness*.28+catalogFairness+bucketBoost+rolePenalty-whiplash-repulsion-repeatBagPenalty-skipArtistPen;
+      scored[i]={index:idx,vibe,bucket,utility};
     }
     scored.sort((a,b)=>b.utility-a.utility);
     const lookK=Math.min(16,scored.length),peerM=Math.min(20,scored.length);
@@ -557,7 +833,12 @@
       if(i+1>=minNucleus&&cum>=topP){cutoff=i+1;break;}
     }
     const nucleus=scored.slice(0,cutoff),nucleusWeights=weights.slice(0,cutoff);
-    return weightedRandom(nucleus,nucleusWeights).index;
+    const chosen=weightedRandom(nucleus,nucleusWeights);
+    if(chosen?.bucket){
+      flowSession.bucketHistory.push(chosen.bucket);
+      if(flowSession.bucketHistory.length>20)flowSession.bucketHistory.shift();
+    }
+    return chosen.index;
   }
   function dailyGenreTokens(features){
     return [features?.genre,features?.genreSecondary].filter(Boolean).flatMap(value=>String(value).toLowerCase().split(/[\/,;&+|]+/)).map(value=>GP.genreRelations?.resolve(value)?.id||value.trim()).filter(value=>value&&value!=="unknown"&&value!=="mixed");
@@ -565,15 +846,39 @@
   function dailyFeatureCompleteness(features){return (features?.spectrumId?1:0)+(features?.mfcc?.length>=8?2:0)+(dailyGenreTokens(features).length?1.5:0)+(Number.isFinite(features?.bpm)?.6:0)+(Number.isFinite(features?.energy)?.4:0);}
   function dailyFeatureSimilarity(anchor,candidate){
     if(!anchor||!candidate)return 0;
-    // 7.3.2: pure local similarity from cached features only.
     const timbre=mfccSimilarity(anchor.mfcc,candidate.mfcc);
     const genre=genreSimilarity(anchor.genre,candidate.genre);
-    const tempo=(Number.isFinite(anchor.bpm)&&Number.isFinite(candidate.bpm))?Math.exp(-Math.abs(anchor.bpm-candidate.bpm)/35):.5;
-    return clamp(timbre*.55+genre*.25+tempo*.20,0,1);
+    const aTempoOk=Number.isFinite(anchor.bpm)&&(!Number.isFinite(anchor.bpmConfidence)||anchor.bpmConfidence>=20);
+    const bTempoOk=Number.isFinite(candidate.bpm)&&(!Number.isFinite(candidate.bpmConfidence)||candidate.bpmConfidence>=20);
+    let tempo=.5;
+    if(aTempoOk&&bTempoOk){
+      const raw=Math.abs(Math.log2(clamp(anchor.bpm,45,220))-Math.log2(clamp(candidate.bpm,45,220)));
+      const oct=Math.min(raw,Math.abs(raw-1));
+      tempo=Math.exp(-oct/.32);
+    }
+    return clamp(timbre*.48+genre*.32+tempo*.20,0,1);
+  }
+  function dailyBucketTargets(total){
+    const familiar=Math.round(total*RADIO_TARGET_SHARES.familiar);
+    const discovery=Math.round(total*RADIO_TARGET_SHARES.taste_discovery);
+    const frontier=Math.max(0,total-familiar-discovery);
+    return {familiar,taste_discovery:discovery,frontier};
   }
   function generateDailyMix(count){
-    let remaining=playlist.map((track,index)=>{const features=trackFeatureSnapshot(track);return{index,features,completeness:dailyFeatureCompleteness(features)};}).filter(item=>item.index!==currentIndex),picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();
-    const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features}).score;preferenceScores.set(item.index,score);return score;};
+    const nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),ctx=getLibraryVibeContext(),playCountsMap=getLivePlayCountsMap();
+    const recentTracks=sessionPreference.recentTrackIds.slice(-5).map(id=>ctx.byId.get(id)).filter(Boolean);
+    let remaining=[];
+    for(let index=0;index<playlist.length;index++){
+      if(index===currentIndex)continue;
+      const track=playlist[index],features=trackFeatureSnapshot(track),vibe=ctx.vibes[index]||trackVibeProfile(track),roleInfo=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);
+      const pAff=neuralModel?.mature?pocketAffinity(vibe,neuralModel,slot):null;
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap});
+      remaining.push({index,features,vibe,roleInfo,pAff,bucket,completeness:dailyFeatureCompleteness(features)});
+    }
+    let picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();
+    const nonFiller=remaining.filter(item=>!item.roleInfo.excludeFromDailyMix);
+    if(nonFiller.length>=Math.min(count,remaining.length))remaining=nonFiller;
+    const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features,vibe:item.vibe,slot,nowDate,playCountsMap,roleInfo:item.roleInfo,pocketAff:item.pAff,recentTracks}).score;preferenceScores.set(item.index,score);return score;};
     const recent=recentRecommendationIdSet({includeLastMix:true}),fresh=remaining.filter(item=>!recent.has(item.features?.spectrumId));
     if(fresh.length>=Math.min(count,remaining.length))remaining=fresh;
     if(!remaining.length)return picked;
@@ -585,43 +890,144 @@
       anchor=anchorItem.features;
     }
     const targetCount=Math.min(count,remaining.length);
+    const quotas=dailyBucketTargets(targetCount);
+    const bucketCounts={familiar:0,taste_discovery:0,frontier:0};
+    const useQuotas=Boolean(neuralModel?.mature&&remaining.length>=targetCount*2);
+    // Precompute anchorScore and preference once (O(N)) and update cluster sum incrementally (O(N) per pick instead of O(N*K^2))
+    const itemMeta=remaining.map(item=>({item,anchorScore:dailyFeatureSimilarity(anchor,item.features),clusterSum:0,preference:preferenceScoreFor(item),artist:neuralArtistKey(playlist[item.index])}));
     while(picked.length<targetCount){
-      const scored=remaining.map(item=>{
-        const anchorScore=dailyFeatureSimilarity(anchor,item.features);
-        const clusterScore=pickedFeatures.length?pickedFeatures.reduce((sum,features)=>sum+dailyFeatureSimilarity(features,item.features),0)/pickedFeatures.length:anchorScore;
-        const coherence=anchorScore*.76+clusterScore*.24,preference=preferenceScoreFor(item),artist=neuralArtistKey(playlist[item.index]),artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.48,artistRepeat);
-        return{item,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty};
-      }).sort((a,b)=>b.coherence-a.coherence);
-      const shortlist=scored.slice(0,Math.max(3,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(entry=>entry.weight));
-      picked.push(choice.item.index);pickedFeatures.push(choice.item.features);const artist=neuralArtistKey(playlist[choice.item.index]);artistCounts.set(artist,(artistCounts.get(artist)||0)+1);remaining.splice(remaining.indexOf(choice.item),1);
+      const pickedLen=pickedFeatures.length;
+      const scored=itemMeta.map(entry=>{
+        const {item,anchorScore,clusterSum,preference,artist}=entry;
+        const clusterScore=pickedLen?clusterSum/pickedLen:anchorScore;
+        const coherence=anchorScore*.74+clusterScore*.26,artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.42,artistRepeat);
+        const quotaOpen=!useQuotas||(bucketCounts[item.bucket]<(quotas[item.bucket]||0));
+        const quotaMult=quotaOpen?1.65:.35;
+        return{entry,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty*quotaMult*item.roleInfo.radioMultiplier};
+      }).sort((a,b)=>b.weight-a.weight);
+      const shortlist=scored.slice(0,Math.max(4,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(e=>e.weight));
+      const chosen=choice.entry;
+      picked.push(chosen.item.index);pickedFeatures.push(chosen.item.features);bucketCounts[chosen.item.bucket]=(bucketCounts[chosen.item.bucket]||0)+1;
+      artistCounts.set(chosen.artist,(artistCounts.get(chosen.artist)||0)+1);
+      itemMeta.splice(itemMeta.indexOf(chosen),1);
+      if(picked.length<targetCount){
+        for(let i=0;i<itemMeta.length;i++)itemMeta[i].clusterSum+=dailyFeatureSimilarity(chosen.item.features,itemMeta[i].item.features);
+      }
     }
-    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"feature-clustered",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
+    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"multi-pocket-45-35-20",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
   }
   async function generateDailyMixForImport(count){
+    const nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),ctx=getLibraryVibeContext(),playCountsMap=getLivePlayCountsMap();
+    const recentTracks=sessionPreference.recentTrackIds.slice(-5).map(id=>ctx.byId.get(id)).filter(Boolean);
     const remaining=[];
     for(let index=0;index<playlist.length;index++){
-      if(index!==currentIndex){const features=trackFeatureSnapshot(playlist[index]);remaining.push({index,features,completeness:dailyFeatureCompleteness(features)});}
+      if(index!==currentIndex){
+        const track=playlist[index],features=trackFeatureSnapshot(track),vibe=ctx.vibes[index]||trackVibeProfile(track),roleInfo=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);
+        const pAff=neuralModel?.mature?pocketAffinity(vibe,neuralModel,slot):null;
+        remaining.push({index,features,vibe,roleInfo,pAff,bucket:radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap}),completeness:dailyFeatureCompleteness(features)});
+      }
       if(index&&index%48===0)await yieldToInputPriority();
     }
-    let pool=remaining,picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features}).score;preferenceScores.set(item.index,score);return score;};const recent=recentRecommendationIdSet({includeLastMix:true}),fresh=pool.filter(item=>!recent.has(item.features?.spectrumId));
+    let pool=remaining,picked=[],pickedFeatures=[],artistCounts=new Map(),preferenceScores=new Map();
+    const nonFiller=pool.filter(item=>!item.roleInfo.excludeFromDailyMix);
+    if(nonFiller.length>=Math.min(count,pool.length))pool=nonFiller;
+    const preferenceScoreFor=item=>{if(!neuralModel?.mature)return 1;if(preferenceScores.has(item.index))return preferenceScores.get(item.index);const score=recommendationScore(playlist[item.index],{surface:"daily",features:item.features,vibe:item.vibe,slot,nowDate,playCountsMap,roleInfo:item.roleInfo,pocketAff:item.pAff,recentTracks}).score;preferenceScores.set(item.index,score);return score;};
+    const recent=recentRecommendationIdSet({includeLastMix:true}),fresh=pool.filter(item=>!recent.has(item.features?.spectrumId));
     if(fresh.length>=Math.min(count,pool.length))pool=fresh;if(!pool.length)return picked;
     const currentFeatures=currentIndex>=0?trackFeatureSnapshot(playlist[currentIndex]):null;let anchor=currentFeatures&&dailyFeatureCompleteness(currentFeatures)>=3?currentFeatures:null;
     if(!anchor){const anchorPool=pool.filter(item=>item.completeness>=2.5),choices=anchorPool.length?anchorPool:pool;anchor=weightedRandom(choices,choices.map(item=>Math.max(.1,item.completeness)*preferenceScoreFor(item))).features;}
     const targetCount=Math.min(count,pool.length);
+    const quotas=dailyBucketTargets(targetCount);
+    const bucketCounts={familiar:0,taste_discovery:0,frontier:0};
+    const useQuotas=Boolean(neuralModel?.mature&&pool.length>=targetCount*2);
+    const itemMeta=[];
+    let prepSlice=performance.now();
+    for(const item of pool){
+      itemMeta.push({item,anchorScore:dailyFeatureSimilarity(anchor,item.features),clusterSum:0,preference:preferenceScoreFor(item),artist:neuralArtistKey(playlist[item.index])});
+      if(performance.now()-prepSlice>=8){await yieldToInputPriority();prepSlice=performance.now();}
+    }
     while(picked.length<targetCount){
-      const scored=[];let scoreSliceStarted=performance.now();
-      for(const item of pool){
-        const anchorScore=dailyFeatureSimilarity(anchor,item.features),clusterScore=pickedFeatures.length?pickedFeatures.reduce((sum,features)=>sum+dailyFeatureSimilarity(features,item.features),0)/pickedFeatures.length:anchorScore,coherence=anchorScore*.76+clusterScore*.24,preference=preferenceScoreFor(item);
-        const artist=neuralArtistKey(playlist[item.index]),artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.48,artistRepeat);
-        scored.push({item,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty});
+      const pickedLen=pickedFeatures.length,scored=[];let scoreSliceStarted=performance.now();
+      for(const entry of itemMeta){
+        const {item,anchorScore,clusterSum,preference,artist}=entry;
+        const clusterScore=pickedLen?clusterSum/pickedLen:anchorScore,coherence=anchorScore*.74+clusterScore*.26;
+        const artistRepeat=artistCounts.get(artist)||0,diversityPenalty=Math.pow(.42,artistRepeat);
+        const quotaOpen=!useQuotas||(bucketCounts[item.bucket]<(quotas[item.bucket]||0));
+        const quotaMult=quotaOpen?1.65:.35;
+        scored.push({entry,coherence,weight:Math.pow(Math.max(.025,coherence),GP_DAILY_MIX_COHERENCE_EXPONENT)*Math.sqrt(preference)*Math.max(.65,item.completeness/4.5)*diversityPenalty*quotaMult*item.roleInfo.radioMultiplier});
         if(performance.now()-scoreSliceStarted>=8){await yieldToInputPriority();scoreSliceStarted=performance.now();}
       }
-      scored.sort((a,b)=>b.coherence-a.coherence);
-      const shortlist=scored.slice(0,Math.max(3,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(entry=>entry.weight));picked.push(choice.item.index);pickedFeatures.push(choice.item.features);const artist=neuralArtistKey(playlist[choice.item.index]);artistCounts.set(artist,(artistCounts.get(artist)||0)+1);pool.splice(pool.indexOf(choice.item),1);
+      scored.sort((a,b)=>b.weight-a.weight);
+      const shortlist=scored.slice(0,Math.max(4,Math.ceil(scored.length*GP_DAILY_MIX_SHORTLIST_RATIO))),choice=weightedRandom(shortlist,shortlist.map(e=>e.weight));
+      const chosen=choice.entry;
+      picked.push(chosen.item.index);pickedFeatures.push(chosen.item.features);bucketCounts[chosen.item.bucket]=(bucketCounts[chosen.item.bucket]||0)+1;
+      artistCounts.set(chosen.artist,(artistCounts.get(chosen.artist)||0)+1);
+      itemMeta.splice(itemMeta.indexOf(chosen),1);
+      if(picked.length<targetCount){
+        for(let i=0;i<itemMeta.length;i++)itemMeta[i].clusterSum+=dailyFeatureSimilarity(chosen.item.features,itemMeta[i].item.features);
+      }
       await yieldToInputPriority();
     }
-    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"feature-clustered",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
+    recommendationPersistPromise=GPDatabase.saveRecommendations({id:"daily",generatedAt:Date.now(),modelConfidence:neuralModel?.confidence||0,mode:"multi-pocket-45-35-20",anchorSpectrumId:anchor?.spectrumId||null,tracks:picked.map(i=>neuralTrackId(playlist[i]))}).then(()=>true).catch(()=>false);return picked;
   }
+  /* Modular surface scorers: cleanly separated for Daily Mix, Discover New Tracks, Albums & Artists */
+  function scoreDiscoverNewTracks(limit=20){
+    const ctx=getLibraryVibeContext(),nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),playCountsMap=getLivePlayCountsMap(),scored=[];
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i],vibe=ctx.vibes[i];if(!track||!vibe)continue;
+      const role=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);if(role.excludeFromDailyMix)continue;
+      const pAff=pocketAffinity(vibe,neuralModel,slot);
+      const gScore=genrePreferenceScore(neuralModel?.preference?.genre,vibe.genre);
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,genreScore:gScore,playCountsMap});
+      if(bucket==="familiar")continue;
+      const artistCount=ctx.artistCounts.get(vibe.artistKey)||1;
+      const skipPen=artistSkipPenalty(vibe.artistKey,neuralModel);
+      const score=(pAff??.45)*1.6+gScore*.55-.18*Math.log(Math.max(1,artistCount))-skipPen+(bucket==="taste_discovery"?.35:0);
+      scored.push({index:i,track,bucket,score});
+    }
+    scored.sort((a,b)=>b.score-a.score);
+    const out=[],seenArtists=new Set();
+    for(const item of scored){
+      const ak=neuralArtistKey(item.track);
+      if(seenArtists.has(ak))continue;
+      seenArtists.add(ak);out.push(item);
+      if(out.length>=limit)break;
+    }
+    return out;
+  }
+  function scoreRecommendedAlbums(limit=12){
+    const ctx=getLibraryVibeContext(),nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),playCountsMap=getLivePlayCountsMap(),albums=new Map();
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i],vibe=ctx.vibes[i];if(!track||!vibe||!vibe.albumKey)continue;
+      const role=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);if(role.excludeFromDailyMix)continue;
+      const entry=albums.get(vibe.albumKey)||{album:track.album,artist:track.artist,albumKey:vibe.albumKey,tracks:0,unplayed:0,scoreSum:0};
+      const pAff=pocketAffinity(vibe,neuralModel,slot);
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap});
+      entry.tracks++;if(bucket!=="familiar")entry.unplayed++;
+      entry.scoreSum+=(pAff??.45)+(bucket==="taste_discovery"?.25:0);
+      albums.set(vibe.albumKey,entry);
+    }
+    return [...albums.values()].filter(a=>a.tracks>=3).map(a=>({
+      ...a,score:(a.scoreSum/a.tracks)+Math.min(.4,(a.unplayed/a.tracks)*.4)-artistSkipPenalty(String(a.artist||"").trim().toLocaleLowerCase(),neuralModel)*.5
+    })).sort((a,b)=>b.score-a.score).slice(0,limit);
+  }
+  function scoreRecommendedArtists(limit=12){
+    const ctx=getLibraryVibeContext(),nowDate=new Date(),slot=listeningPeriodForHour(nowDate.getHours()),playCountsMap=getLivePlayCountsMap(),artists=new Map();
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i],vibe=ctx.vibes[i];if(!track||!vibe)continue;
+      const role=classifyTrackRole(track,neuralModel,nowDate,playCountsMap);if(role.excludeFromDailyMix)continue;
+      const entry=artists.get(vibe.artistKey)||{artist:track.artist,artistKey:vibe.artistKey,tracks:0,unplayed:0,scoreSum:0};
+      const pAff=pocketAffinity(vibe,neuralModel,slot);
+      const bucket=radioBucketForTrack(track,vibe,neuralModel,slot,{pocketAff:pAff,playCountsMap});
+      entry.tracks++;if(bucket!=="familiar")entry.unplayed++;
+      entry.scoreSum+=(pAff??.45);
+      artists.set(vibe.artistKey,entry);
+    }
+    return [...artists.values()].map(a=>({
+      ...a,score:(a.scoreSum/Math.max(1,a.tracks))+(a.unplayed>0?.20:0)-artistSkipPenalty(a.artistKey,neuralModel)*.6
+    })).sort((a,b)=>b.score-a.score).slice(0,limit);
+  }
+  GP.neuralScorers=Object.freeze({classifyTrackRole,pocketAffinity,radioBucketForTrack,scoreDiscoverNewTracks,scoreRecommendedAlbums,scoreRecommendedArtists});
   function settleBehaviorProgress(){
     if(!behaviorRuntime.trackId||!audio||(audio.paused&&!audio.ended))return;const now=performance.now(),media=finiteNumber(audio.currentTime,behaviorRuntime.lastMediaAt),mediaDelta=media-behaviorRuntime.lastMediaAt,wallDelta=(now-behaviorRuntime.lastWallAt)/1000,rate=Math.max(.5,finiteNumber(audio.playbackRate,1));
     if(mediaDelta>0&&mediaDelta<=Math.max(5,wallDelta*rate+1.5))behaviorRuntime.listened+=mediaDelta;behaviorRuntime.lastWallAt=now;behaviorRuntime.lastMediaAt=media;
