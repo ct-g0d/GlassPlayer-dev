@@ -85,7 +85,12 @@
   }
   function trackNormalizationDb(track){
     const loudness=Number.isFinite(track?.loudnessDb)?track.loudnessDb:(Number.isFinite(track?.energyDb)?track.energyDb:null);
-    const reference=Math.max(...playlist.map(item=>Number.isFinite(item?.loudnessDb)?item.loudnessDb:(Number.isFinite(item?.energyDb)?item.energyDb:-Infinity)));
+    let reference=-Infinity;
+    for(let i=0;i<playlist.length;i++){
+      const item=playlist[i];
+      const value=Number.isFinite(item?.loudnessDb)?item.loudnessDb:(Number.isFinite(item?.energyDb)?item.energyDb:-Infinity);
+      if(value>reference)reference=value;
+    }
     const requested=Number.isFinite(loudness)&&Number.isFinite(reference)?Math.max(0,reference-loudness):0;
     if(requested<=.15)return 0;
     return Math.max(0,Math.min(7,requested));

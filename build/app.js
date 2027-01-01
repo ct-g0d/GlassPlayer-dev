@@ -113,7 +113,12 @@ window.GPModules.register = function register(name,factory){
   }
   function trackNormalizationDb(track){
     const loudness=Number.isFinite(track?.loudnessDb)?track.loudnessDb:(Number.isFinite(track?.energyDb)?track.energyDb:null);
-    const reference=Math.max(...playlist.map(item=>Number.isFinite(item?.loudnessDb)?item.loudnessDb:(Number.isFinite(item?.energyDb)?item.energyDb:-Infinity)));
+    let reference=-Infinity;
+    for(let i=0;i<playlist.length;i++){
+      const item=playlist[i];
+      const value=Number.isFinite(item?.loudnessDb)?item.loudnessDb:(Number.isFinite(item?.energyDb)?item.energyDb:-Infinity);
+      if(value>reference)reference=value;
+    }
     const requested=Number.isFinite(loudness)&&Number.isFinite(reference)?Math.max(0,reference-loudness):0;
     if(requested<=.15)return 0;
     return Math.max(0,Math.min(7,requested));
@@ -370,7 +375,33 @@ window.GPModules.register = function register(name,factory){
     }
     get(storeName,key){return this.run(storeName,"readonly",store=>store.get(key));}
     getByIndex(storeName,indexName,key){return this.run(storeName,"readonly",store=>store.index(indexName).get(key));}
+    getAllByIndex(storeName,indexName,key){return this.run(storeName,"readonly",store=>store.index(indexName).getAll(key));}
     getAll(storeName){return this.run(storeName,"readonly",store=>store.getAll());}
+    getAllKeys(storeName){return this.run(storeName,"readonly",store=>store.getAllKeys());}
+    count(storeName){return this.run(storeName,"readonly",store=>store.count());}
+    async iterate(storeName,mode,onRow,options={}){
+      const db=await this.open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction(storeName,mode);
+        const store=transaction.objectStore(storeName);
+        const source=options.indexName?store.index(options.indexName):store;
+        const limit=Number.isFinite(options.limit)&&options.limit>0?options.limit:Infinity;
+        let seen=0,settled=false;
+        const finish=()=>{if(!settled){settled=true;resolve(seen);}};
+        const request=source.openCursor(options.range??null,options.direction||"next");
+        request.onsuccess=()=>{
+          const cursor=request.result;
+          if(!cursor){finish();return;}
+          let keepGoing;
+          try{keepGoing=onRow(cursor.value,cursor.key,cursor.primaryKey);}catch(error){transaction.abort();if(!settled){settled=true;reject(error);}return;}
+          seen++;
+          if(keepGoing===false||seen>=limit){finish();return;}
+          cursor.continue();
+        };
+        request.onerror=()=>{if(!settled){settled=true;reject(request.error||new Error("IndexedDB cursor failed"));}};
+        transaction.onabort=()=>{if(!settled){settled=true;reject(transaction.error||new Error("IndexedDB transaction aborted"));}};
+      });
+    }
     async putMany(storeName,rows){
       const db=await this.open();
       return new Promise((resolve,reject)=>{
@@ -393,7 +424,8 @@ window.GPModules.register = function register(name,factory){
     getTrackFeatures(contentKey){return this.requireAdapter().get("trackFeatures",contentKey);},
     saveTrackFeatures(record){return this.requireAdapter().put("trackFeatures",record);},
     deleteTrackFeatures(contentKey){return this.requireAdapter().delete("trackFeatures",contentKey);},
-    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},getAllTrackCaches(){return this.requireAdapter().getAll("trackCache");},getAllTrackFeatures(){return this.requireAdapter().getAll("trackFeatures");},
+    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},getAllTrackCaches(){return this.requireAdapter().getAll("trackCache");},getAllTrackCacheKeys(){return this.requireAdapter().getAllKeys("trackCache");},iterateTrackCaches(onRow){return this.requireAdapter().iterate("trackCache","readonly",onRow);},getAllTrackFeatures(){return this.requireAdapter().getAll("trackFeatures");},
+    countStore(storeName){return this.requireAdapter().count(storeName);},
     getTrackCacheByFileIdentity(fileIdentity){return this.requireAdapter().getByIndex("trackCache","fileIdentity",fileIdentity);},
     getTrackCacheByEssenceKey(audioEssenceKey){return this.requireAdapter().getByIndex("trackCache","audioEssenceKey",audioEssenceKey);},
     getTrackCacheBySpectrumId(spectrumId){return this.requireAdapter().getByIndex("trackCache","spectrumId",spectrumId);},
@@ -402,6 +434,21 @@ window.GPModules.register = function register(name,factory){
     saveTrackCache(record){return this.requireAdapter().put("trackCache",record);},
     addBehaviorEvent(event){return this.requireAdapter().put("behaviorEvents",event);},
     getBehaviorEvents(){return this.requireAdapter().getAll("behaviorEvents");},
+    getBehaviorEventsByType(type){return this.requireAdapter().getAllByIndex("behaviorEvents","type",type);},
+    async getRecentBehaviorEvents(minTimestamp=0,limit=12000){
+      const ad=this.requireAdapter();
+      if(typeof ad.iterate!=="function"){
+        const all=await ad.getAll("behaviorEvents")||[];
+        return all.filter(ev=>(Number(ev?.timestamp)||0)>=minTimestamp).sort((a,b)=>(Number(a?.timestamp)||0)-(Number(b?.timestamp)||0)).slice(-limit);
+      }
+      const range=(typeof IDBKeyRange!=="undefined"&&minTimestamp>0)?IDBKeyRange.lowerBound(minTimestamp):null;
+      const rows=[];
+      await ad.iterate("behaviorEvents","readonly",value=>{
+        if(value&&(Number(value.timestamp)||0)>=minTimestamp)rows.push(value);
+      },{indexName:"timestamp",range,direction:"prev",limit});
+      rows.reverse();
+      return rows;
+    },
     saveUserModel(model){return this.requireAdapter().put("userModel",model);},
     getUserModel(id){return this.requireAdapter().get("userModel",id||"default");},
     saveRecommendations(record){return this.requireAdapter().put("recommendations",record);},
@@ -590,7 +637,14 @@ window.GPModules.register = function register(name,factory){
       return{
         async add(row,size=0){
           if(row.folderHandle)return;   // a folder's permission belongs to the browser it was granted in
-          local??=new Map((await adapter().getAll(store)).map(item=>[item[keyPath],stamp(item)]));
+          if(!local){
+            local=new Map();
+            if(typeof adapter().iterate==="function"){
+              await adapter().iterate(store,"readonly",item=>{if(item)local.set(item[keyPath],stamp(item));});
+            }else{
+              (await adapter().getAll(store)).forEach(item=>local.set(item[keyPath],stamp(item)));
+            }
+          }
           const known=local.get(row[keyPath]);
           if(!replace&&known!==undefined&&known>=stamp(row))return;
           batch.push(row);bytes+=size;
@@ -600,9 +654,12 @@ window.GPModules.register = function register(name,factory){
       };
     }
     async function localIsEmpty(){
-      const [tracks,events]=await Promise.all([adapter().getAll("trackCache"),adapter().getAll("behaviorEvents")]);
+      const ad=adapter();
+      const [trackCount,eventCount]=typeof ad.count==="function"
+        ? await Promise.all([ad.count("trackCache"),ad.count("behaviorEvents")])
+        : await Promise.all([ad.getAll("trackCache").then(r=>r.length),ad.getAll("behaviorEvents").then(r=>r.length)]);
       const history=parseLocal(HISTORY);
-      return !tracks.length&&!events.length&&!Object.keys(history?.songs||{}).length;
+      return !trackCount&&!eventCount&&!Object.keys(history?.songs||{}).length;
     }
     async function pullFromDisk(manifest,replace){
       const total=weigh(manifest.counts||{});
@@ -622,8 +679,11 @@ window.GPModules.register = function register(name,factory){
     }
     // What came back, for the message once the page has reloaded
     async function summary(){
-      const [tracks,events]=await Promise.all([adapter().getAll("trackCache"),adapter().getAll("behaviorEvents")]);
-      return{tracks:tracks.length,events:events.length,songs:Object.keys(parseLocal(HISTORY)?.songs||{}).length};
+      const ad=adapter();
+      const [trackCount,eventCount]=typeof ad.count==="function"
+        ? await Promise.all([ad.count("trackCache"),ad.count("behaviorEvents")])
+        : await Promise.all([ad.getAll("trackCache").then(r=>r.length),ad.getAll("behaviorEvents").then(r=>r.length)]);
+      return{tracks:trackCount,events:eventCount,songs:Object.keys(parseLocal(HISTORY)?.songs||{}).length};
     }
     async function markFinished(){sessionStorage.setItem(FINISHED,JSON.stringify(await summary()));}
     function takeFinished(){
@@ -657,28 +717,44 @@ window.GPModules.register = function register(name,factory){
       }else if(base&&base!==knownRevision()){setState("conflict");return false;}
       if(!base&&await localIsEmpty())return false;
       if(!coverRefs)await loadCoverRefs();
-      const docs={},counts={};
+      const counts={},files={};
+      const encoder=new TextEncoder();
+      let changed=!base;
+      const flushDoc=async(name,text)=>{
+        files[name]=await hashOf(encoder.encode(text));
+        if(files[name]===manifest?.files?.[name])return;
+        await writeDisk(name,text);
+        changed=true;
+      };
+      const ad=adapter();
       for(const store of Object.keys(STORES)){
-        const rows=(await adapter().getAll(store)).filter(row=>!row.folderHandle);
+        if(store==="trackCache"&&typeof ad.getAllKeys==="function"){
+          const keys=await ad.getAllKeys(store),parts=[];
+          for(let index=0;index<keys.length;index++){
+            const row=await ad.get(store,keys[index]);
+            if(!row||row.folderHandle)continue;
+            row.coverBlob=await coverRef(row,"coverBlob");row.thumbBlob=await coverRef(row,"thumbBlob");
+            parts.push(JSON.stringify(row));
+            if(!(index%10))progress(index/Math.max(1,keys.length)*100,"disk",index,keys.length);
+          }
+          counts[store]=parts.length;
+          await flushDoc(`${store}.json`,`[\n${parts.join(",\n")}\n]`);
+          parts.length=0;
+          continue;
+        }
+        const rows=(await ad.getAll(store)).filter(row=>!row.folderHandle);
         if(store==="trackCache")for(let index=0;index<rows.length;index++){
           const row=rows[index];
           row.coverBlob=await coverRef(row,"coverBlob");row.thumbBlob=await coverRef(row,"thumbBlob");
           if(!(index%10))progress(index/rows.length*100,"disk",index,rows.length);
         }
-        docs[`${store}.json`]=docText(rows);counts[store]=rows.length;
+        counts[store]=rows.length;
+        await flushDoc(`${store}.json`,docText(rows));
       }
       if(!diskLocal&&base)diskLocal=await readDisk("local.json").catch(()=>null);
       const localPayload={...(diskLocal&&typeof diskLocal==="object"?diskLocal:{}),[HISTORY]:GPBrowserStorage.getLocal(HISTORY),[PREFS]:GPBrowserStorage.getLocal(PREFS),[SIDEBAR]:GPBrowserStorage.getLocal(SIDEBAR)};
       for(const key of [PLAYLISTS,FAVORITES]){const val=GPBrowserStorage.getLocal(key);if(val!=null)localPayload[key]=val;}
-      docs["local.json"]=JSON.stringify(localPayload);
-      const files={};
-      let changed=!base;
-      for(const [name,text] of Object.entries(docs)){
-        files[name]=await hashOf(new TextEncoder().encode(text));
-        if(files[name]===manifest?.files?.[name])continue;
-        await writeDisk(name,text);
-        changed=true;
-      }
+      await flushDoc("local.json",JSON.stringify(localPayload));
       if(!changed)return false;
       const next={format:1,revision:base+1,savedAt:Date.now(),files,counts};
       try{
@@ -749,22 +825,35 @@ window.GPModules.register = function register(name,factory){
     }
     // One record to a line, in parts, so the size of a library never hits the limit on one string. It's still ordinary JSON
     async function exportFile(onProgress){
-      const local={};
-      const rowsByStore={};
-      for(const store of Object.keys(STORES))rowsByStore[store]=await adapter().getAll(store);
-      const total=weigh(Object.fromEntries(Object.entries(rowsByStore).map(([store,rows])=>[store,rows.length])));
-      const rowTotal=Object.values(rowsByStore).reduce((sum,rows)=>sum+rows.length,0);
+      const local={},ad=adapter();
+      const storeNames=Object.keys(STORES);
+      const countMap={};
+      for(const store of storeNames){
+        countMap[store]=typeof ad.count==="function"?await ad.count(store):(await ad.getAll(store)).length;
+      }
+      const total=weigh(countMap);
+      const rowTotal=Object.values(countMap).reduce((sum,len)=>sum+len,0);
       let done=0,count=0;
       for(const key of [HISTORY,PREFS,SIDEBAR]){const value=GPBrowserStorage.getLocal(key);if(value!=null)local[key]=value;}
       const parts=[`{"format":"${FORMAT}","version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"localStorage":${JSON.stringify(local)},"indexedDB":{"${DB_NAME}":{"version":${DB_VERSION},"stores":{\n`];
       let firstStore=true;
-      for(const store of Object.keys(STORES)){
+      for(const store of storeNames){
         parts.push(`${firstStore?"":",\n"}"${store}":[\n`);firstStore=false;
-        const rows=rowsByStore[store];
-        for(let index=0;index<rows.length;index++){
-          parts.push(`${index?",\n":""}${JSON.stringify(await encode(rows[index]))}`);
-          done+=rowWeight(store);count++;
-          if(!(count%10)){onProgress?.({percent:done/total*100,phase:"export",completed:count,total:rowTotal});await nextPaint();}
+        if(typeof ad.getAllKeys==="function"){
+          const keys=await ad.getAllKeys(store);
+          for(let index=0;index<keys.length;index++){
+            const row=await ad.get(store,keys[index]);
+            parts.push(`${index?",\n":""}${JSON.stringify(await encode(row))}`);
+            done+=rowWeight(store);count++;
+            if(!(count%10)){onProgress?.({percent:done/total*100,phase:"export",completed:count,total:rowTotal});await nextPaint();}
+          }
+        }else{
+          const rows=await ad.getAll(store);
+          for(let index=0;index<rows.length;index++){
+            parts.push(`${index?",\n":""}${JSON.stringify(await encode(rows[index]))}`);
+            done+=rowWeight(store);count++;
+            if(!(count%10)){onProgress?.({percent:done/total*100,phase:"export",completed:count,total:rowTotal});await nextPaint();}
+          }
         }
         parts.push("\n]");
       }
@@ -934,7 +1023,7 @@ window.GPModules.register = function register(name,factory){
   GPDatabase.use(gpIndexedDB);
   const GP=window.GP={
     generation:8,
-    version:"8.1.3",
+    version:"8.2.0",
     architecture:"Peregrine Lake",
     engines:{core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,recognition:"GP Bionic ID 1.0",neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`},
     paths:{core:["audio.js","database.js","analyzer.js","recognition.js"],ui:["timeline.js"],storage:["indexeddb.js"]},
@@ -1118,6 +1207,7 @@ window.GPModules.register = function register(name,factory){
   
 
 
+  Object.assign(UI_EN,{"版本 8.2.0":"Ver. 8.2.0","当前版本 8.2.0 — LIGHTWEIGHT":"Current Version 8.2.0 — LIGHTWEIGHT","版本 8.2.0 — LIGHTWEIGHT":"Ver. 8.2.0 — LIGHTWEIGHT","LIGHTWEIGHT":"LIGHTWEIGHT"});
   Object.assign(UI_EN,{"版本 8.1.3":"Ver. 8.1.3","当前版本 8.1.3 — ONE NAME":"Current Version 8.1.3 — ONE NAME","版本 8.1.3 — ONE NAME":"Ver. 8.1.3 — ONE NAME","ONE NAME":"ONE NAME"});
   Object.assign(UI_EN,{"版本 8.1.1":"Ver. 8.1.1","当前版本 8.1.1 — LIVE INDEX":"Current Version 8.1.1 — LIVE INDEX","版本 8.1.1 — LIVE INDEX":"Ver. 8.1.1 — LIVE INDEX","LIVE INDEX":"LIVE INDEX"});
   Object.assign(UI_EN,{"版本 8.1.0":"Ver. 8.1.0","当前版本 8.1.0 — QUIET HOURS":"Current Version 8.1.0 — QUIET HOURS","版本 8.1.0 — QUIET HOURS":"Ver. 8.1.0 — QUIET HOURS","QUIET HOURS":"QUIET HOURS","SIGNAL LOCK":"SIGNAL LOCK","KEYSTROKE":"KEYSTROKE","CLEAR GLASS":"CLEAR GLASS"});
@@ -1182,17 +1272,186 @@ window.GPModules.register = function register(name,factory){
   const RELEASES = [
     {
       version:"Unreleased", date:"待定", kind:"ideas",
-      summary:"GP Gen 8–9+ 产品路线：继续完善基于缓存声学特征的推荐体验；Electron Lake 与 EXE 迁移正式顺延至 Gen 9+。",
+      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.0），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划聚焦独立打包 Glass Player ↔ CinemaX、逐词歌词精修与更稳定的跨端同步。",
       sections:[
-        {title:"Gen 8 — Recommendation Quality",items:[
-          "继续用缓存的 MFCC、BPM 与离线风格关系优化每日推荐与随机播放的连贯性，同时保留新鲜度、多样性与随机性。",
-          "MFCC、BPM 与分析结果继续写入 IndexedDB，歌曲未变化时不重复分析。"
+        {title:"Gen 8 — Desktop Stability & Scale",items:[
+          "持续以 8.2.0 LIGHTWEIGHT 为桌面端稳定基线，跟踪 3,000+ 至 10,000+ 曲库下的内存峰值、滚动流畅度与推荐质量。",
+          "结合缓存的 MFCC、BPM 与离线风格关系优化每日推荐与随机播放连贯性，保留新鲜度与多样性。"
         ]},
-        {title:"Gen 9+ — Electron Lake",items:[
-          "Electron Lake、SQLite和从单文件HTML迁移为桌面EXE的计划由原Gen 5+正式推迟至Gen 9及以后。",
-          "届时仍保持 Core / UI / Storage 边界，以 storage/sqlite.js 替换 storage/indexeddb.js，避免重写播放器界面、Neural模型和上层业务。"
+        {title:"Standalone Packaging & Future",items:[
+          "规划将 Glass Player 与 CinemaX 精简为独立启动体验，逐步退役其余 Nexus 桌面模块，同时保留现有数据目录与 CT Node 同步兼容。",
+          "继续完善逐词/Enhanced LRC 歌词同步、离线听歌统计归并与多设备无感同步。"
         ]}
-      ]
+      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.0), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: standalone Glass Player / CinemaX packaging, word-level lyrics refinement, and tighter multi-device sync.",sections:[
+        {title:"Gen 8 — Desktop Stability & Scale",items:[
+          "Maintain 8.2.0 LIGHTWEIGHT as the desktop baseline, tracking peak RAM, scrolling smoothness, and recommendation quality at 3,000–10,000+ tracks.",
+          "Keep improving Daily Mix and shuffle continuity using cached MFCC, BPM, and offline genre relations without sacrificing variety."
+        ]},
+        {title:"Standalone Packaging & Future",items:[
+          "Graduate Glass Player and CinemaX into a lean standalone shell and retire the rest of Nexus while preserving existing data directories and CT Node sync.",
+          "Refine Enhanced LRC / word-level lyrics sync, offline listening-history unification, and seamless multi-device playback sync."
+        ]}
+      ]}
+    },
+    {
+      version:"9.4.0", date:"2026-12-31", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：新增 D 盘零裁剪永久归档与非阻塞后台回填，实现繁简与中英文艺人别名自动统一及 SQLite play_events 对账，并修复 Enhanced LRC 逐词时间戳显示。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"永久归档与后台回填（ctnode #107, #108）",items:[
+          "在 D:\\ctnode\\data\\ctnode-archive.sqlite 建立 WAL 模式永久归档库，移除所有破坏性的历史数量/天数截断上限。",
+          "将历史数据回填改为带水位线的非阻塞后台任务，避免启动时全表扫描拖慢服务。"
+        ]},
+        {title:"历史记录统一与歌词解析（ctnode #110, #111, #112）",items:[
+          "新增共享繁简转换与中英文艺人别名归一化模块，启动、同步和重扫时自动合并旧别名并事务级对账 SQLite play_events。",
+          "规范化扫描回退文件艺人名并在 resolver 中优先匹配已入库曲目，解决如 Jay Chou 与 周杰伦 拆分的问题。",
+          "在 parseLyricsText() 中清理 Enhanced LRC 内嵌 <mm:ss.xx> 逐词时间戳，恢复正常逐行同步歌词显示。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Adds zero-prune permanent archiving on D: with non-blocking worker backfill, Traditional/English artist-alias auto-unification with SQLite play_events reconciliation, and Enhanced LRC timestamp cleanup. (Desktop stays on 8.2.0.)",sections:[
+        {title:"Permanent Archive & Backfill (ctnode #107, #108)",items:[
+          "Added WAL-mode permanent SQLite archiving at D:\\ctnode\\data\\ctnode-archive.sqlite and removed destructive age/count pruning caps.",
+          "Moved historical backfill onto a watermarked non-blocking worker so restarts never stall the HTTP event loop."
+        ]},
+        {title:"History Unification & Lyrics (ctnode #110, #111, #112)",items:[
+          "Added shared Traditional-to-Simplified and English/Chinese artist alias normalization across glassplayer-state.json, music-accounts.sqlite, and per-user stores with transactional play_events reconciliation.",
+          "Canonicalized scanned fallback artists and preferred cataloged tracks inside buildTrackResolver(), eliminating splits such as Jay Chou vs 周杰伦.",
+          "Stripped inline Enhanced LRC <mm:ss.xx> word/syllable timestamps in parseLyricsText() so synced lyrics render cleanly."
+        ]}
+      ]}
+    },
+    {
+      version:"9.3.0", date:"2026-12-29", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：PC 网页版全面升级，新增低/高/FLAC 三档音质切换、Spotify 风格样条均衡器、液体填充音量胶囊、RAM-LRU 并发音频流缓存与全端视觉对比度打磨。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"PC 网页体验与音质档位（ctnode #84, #86, #87, #89, #93）",items:[
+          "独立 /music 网页端支持 Low（192 kbps AAC）、High（320 kbps AAC）与 FLAC 原生无损三档实时切换，并统一归并 pre-sync 历史至 Nexus Desktop。",
+          "新增 iOS 控制中心风格液体填充竖向音量胶囊、HiDPI 直接拖拽样条均衡器（20Hz–20kHz）以及自适应无限播放 Personal Radio。",
+          "修复 Cloudflare CDN 缓存旧 HTML 问题，并完善设备吊销与邀请码重新启用等后台管理能力。"
+        ]},
+        {title:"性能、安全与跨端打磨（ctnode #77–#83, #85, #94, #95, #98–#101）",items:[
+          "新增 RAM-LRU 音频流缓存降低多设备并发读取 HDD 抖动；修复子目录库缓存失效、封面 CDN 隐私缓存头与异步歌词压缩。",
+          "将 /musicmobile 接入真实 Apple WebKit 27.2 视觉校验，统一修复 Light/Dark/Dimmed 主题对比度、英雄页侧栏停靠与缺曲列表简体中文匹配。",
+          "在多艺人合作标签与歌名调整后保留完整播放历史归属。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Full PC web overhaul with Low/High/FLAC quality switching, Spotify-style spline EQ, liquid-fill volume capsule, RAM-LRU streaming cache, and cross-viewport visual polish. (Desktop stays on 8.2.0.)",sections:[
+        {title:"PC Web & Quality Tiers (ctnode #84, #86, #87, #89, #93)",items:[
+          "Standalone /music web player with live Low (192 kbps AAC), High (320 kbps AAC), and lossless FLAC quality switching, plus pre-sync history rolled cleanly into Nexus Desktop.",
+          "Added an enlarging iOS Control Center-style liquid-fill volume capsule, a HiDPI direct-drag spline EQ (20Hz–20kHz), and adaptive endless Personal Radio.",
+          "Fixed stale CDN-cached HTML delivery and added device revocation plus invite re-activation controls."
+        ]},
+        {title:"Performance, Security & Cross-Viewport Polish (ctnode #77–#83, #85, #94, #95, #98–#101)",items:[
+          "Added RAM-LRU audio streaming cache for concurrent listeners, subfolder library cache invalidation, cover CDN privacy headers, and async lyrics compression.",
+          "Wired real Apple WebKit 27.2 checks into /musicmobile and fixed Light/Dark/Dimmed contrast, flush hero-rail docking, and Simplified Chinese Missing Tracks matching.",
+          "Preserved play history across multi-artist tag updates and title normalizations."
+        ]}
+      ]}
+    },
+    {
+      version:"9.2.0", date:"2026-12-27", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：上线独立 SQLite 账号隔离、10 人上限与邮箱验证邀请注册，推出定制 C+圆盘图标、iOS 26/27 毛玻璃动效、Apple Music 风格全出血页面、162 组动态歌单与 /musicmobile 模拟器。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"账号隔离与多设备同步（ctnode #54–#56, #58–#62）",items:[
+          "为每位非管理员成员分配独立 SQLite 数据库（data/music-users/<accountId>.sqlite），严格隔离歌单、喜欢与历史，实施原子 10 人账号上限与 HttpOnly 会话鉴权。",
+          "上线邀请制注册与可选 6 位邮箱验证码校验，定制 C+黑胶圆盘 CT Music 图标及双色调欢迎页图标。"
+        ]},
+        {title:"Apple Music 页面、双语与 iOS PWA（ctnode #53, #63–#76）",items:[
+          "重构 /musicmobile 为真实 WebKit 已安装 PWA 模拟环境，修复 iOS 主屏底部黑条与后台音频中断。",
+          "引入 iOS 26/27 浮动毛玻璃底栏与 120fps 纯合成器动效（移除高开销 SVG 折射滤镜），上线全出血专辑/歌单/艺人页。",
+          "新增实时 English/中文 切换、162 组动态推荐歌单、多设备听歌统计与地区商店缺曲查询回退。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Launches per-user SQLite isolation, a 10-account cap, invite-gated email verification, custom C+disk branding, iOS 26/27 Liquid Glass motion, Apple Music-style hero pages, 162 mixes, and /musicmobile emulation. (Desktop stays on 8.2.0.)",sections:[
+        {title:"Accounts & Multi-Device Sync (ctnode #54–#56, #58–#62)",items:[
+          "Isolated each member into its own WAL SQLite database (data/music-users/<accountId>.sqlite) with an atomic 10-user cap and HttpOnly session auth.",
+          "Added invite-gated onboarding with optional 6-digit email verification plus the custom C+vinyl disk CT Music logo and duotone glyphs."
+        ]},
+        {title:"Apple Music Pages, Bilingual UI & iOS PWA (ctnode #53, #63–#76)",items:[
+          "Upgraded /musicmobile to true WebKit installed PWA emulation and fixed iOS Home Screen bottom gaps and background audio.",
+          "Shipped the floating frosted-glass dock refined to 120fps compositor-only motion alongside full-bleed Album, Playlist, and Artist pages.",
+          "Added a live English/中文 switch, 162 dynamic Home mixes, multi-device listening attribution, and regional storefront lookup fallbacks."
+        ]}
+      ]}
+    },
+    {
+      version:"9.1.0", date:"2026-12-26", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：采用 YesPlayMusic v3 灵感界面与黑胶书架，接入 320k/48kHz 串流、实时滚动歌词、专辑缺曲 API、原生 iPhone 播放体验与渐进式封面网格。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"界面重构与串流音质（ctnode #40, #45–#48）",items:[
+          "落地 YesPlayMusic v3 风格界面：Slim 侧栏、Home Bento 卡片、黑胶书脊书架、双栏专辑详情与 60fps 虚拟化曲库。",
+          "升级 320 kbps / 48 kHz AAC 音频流与原始发行年份元数据，新增专辑缺曲对比 API 与高速封面缓存。"
+        ]},
+        {title:"实时歌词与移动端体验（ctnode #49, #50）",items:[
+          "上线内嵌实时同步歌词播放、独立 standalone 模式与原生 iPhone 滑动迷你播放器。",
+          "改为渐进式专辑网格加载以消除连接池拥堵，大幅降低冷启动 TTFB。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Brings a YesPlayMusic v3-inspired frontend with Vinyl Spine Bookshelf, 320k/48kHz streaming, live synced lyrics, album missing-tracks API, native iPhone standalone mode, and progressive grids. (Desktop stays on 8.2.0.)",sections:[
+        {title:"UI Redesign & Streaming (ctnode #40, #45–#48)",items:[
+          "Shipped the YesPlayMusic v3-inspired layout with slim rail, Home bento, Vinyl Spine Bookshelf, 2-column Album Detail, and 60fps virtualized Library.",
+          "Upgraded to 320 kbps / 48 kHz AAC streaming with original release-year metadata, missing-tracks API, and instant cover caching."
+        ]},
+        {title:"Synced Lyrics & Mobile (ctnode #49, #50)",items:[
+          "Added live embedded synced lyrics, standalone mode, and native iPhone swipe mini-player ergonomics.",
+          "Switched to progressive album grids to prevent connection-pool saturation and cut cold TTFB significantly."
+        ]}
+      ]}
+    },
+    {
+      version:"9.0.0", date:"2026-12-25", kind:"major",
+      summary:"CT Music（CT Node 网页端 Gen 9）正式发布：将 Glass Player 音乐库接入公网 /music 与 38472 Primer 主服务，并锁定 Vault 写入鉴权、防止听歌历史重复计数。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"公网发布与 Primer 主服务（ctnode #33, #35–#38）",items:[
+          "上线公网 /music 入口与高速缩略图服务，接入 Glass Player 曲库并挂载 Vault 接口。",
+          "将 Primer UI 晋升为 38472 官方主服务，大幅加快页面加载并降低后台 CPU/RAM 占用。"
+        ]},
+        {title:"数据安全与一致性（ctnode #39）",items:[
+          "收紧 GP Vault PUT 写入鉴权，防止未授权请求伪造或覆盖桌面端数据。",
+          "修复听歌历史重复计数并安全合并跨端歌单与喜欢状态。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9) debuts public /music backed by Glass Player's library on the official 38472 Primer server, locking down Vault PUT authentication and preventing history double-counting. (Desktop stays on 8.2.0.)",sections:[
+        {title:"Launch & Primer Server (ctnode #33, #35–#38)",items:[
+          "Launched public /music with fast thumbnails, Glass Player library integration, and Vault proxy endpoints.",
+          "Promoted the Primer UI to the official 38472 server with faster loads and lower CPU/RAM usage."
+        ]},
+        {title:"Security & Data Integrity (ctnode #39)",items:[
+          "Locked down GP Vault PUT authentication so unauthenticated requests cannot tamper with desktop data.",
+          "Eliminated listening-history double-counting and safely merged playlists and likes."
+        ]}
+      ]}
+    },
+    {
+      version:"8.2.0", date:"2027-01-01", kind:"minor",
+      summary:"LIGHTWEIGHT：针对 3,000+ 曲库全面根治内存暴涨（9 GB 峰值）与 CPU 占用飙升。音乐库与队列改为可视区域虚拟滚动，封面与缩略图改为有界 LRU 按需加载，启动改为游标读取并消除历史统计 O(N²) 扫描与后台分析长链；所有视觉布局、样式、动效与交互保持原样。",
+      sections:[
+        {title:"封面与内存释放",items:[
+          "移除导入阶段对全部曲目原图与缩略图的强制预解码（preloadTrackArtwork），不再一次性将数千张高分辨率位图塞入渲染进程内存。",
+          "建立有界 LRU 按需封面缓存（缩略图 180 张 / 封面 48 张），播放曲目、可视列表/网格与历史榜单按需从 IndexedDB 读取并在淘汰时自动回收 Blob URL。",
+          "文件探测分块缓存（fileProbeChunkCache）限制前缀上限 512 KB 并在识别/扫描结束后立即释放；缩略图 canvas 完成后即时清零释放显存。"
+        ]},
+        {title:"虚拟滚动与启动瘦身",items:[
+          "音乐库列表/网格视图与右侧「歌单顺序」队列启用可视区域虚拟滚动，保留原有网格列数、间距、动画、滚轮与滚动条表现，将 3,400+ 行 DOM 节点降至仅渲染当前视口。",
+          "启动水合改为 IndexedDB 游标流式扫描并在内存中立即丢弃 coverBlob/thumbBlob；导入改为每批 40 首、并发 3，并改用扁平队列执行频谱分析。",
+          "GPDataVault 磁盘保存、导出与空库检测改用 count() 与逐条键读取，不再同时把全部 5 个仓库的 JSON 与封面常驻内存。"
+        ]},
+        {title:"CPU 热点与索引查询",items:[
+          "refreshLikedKeys() 改用 IndexedDB type 索引查询喜欢事件，不再全量读取 36,000+ 条行为日志；buildUserPreferenceModel() 改用 timestamp 索引反向游标读取近 270 天最多 12,000 条。",
+          "为历史记录建立按修订号缓存的索引，将 syncHistoryMetadataForPlaylist() 与 getLibraryPlayCounts() 从 O(N²) 降至接近 O(N)，并消除响度归一化的巨型数组展开。",
+          "更新日志新增 CT Node Gen 9（9.0–9.4，CT Music 网页线）记录；桌面端当前版本保持为 8.2.0 LIGHTWEIGHT，默认打开 8.2.0。"
+        ]}
+      ],english:{summary:"LIGHTWEIGHT eliminates the 9 GB RAM spike and CPU thrash on 3,000+-track libraries via virtualized Library and Queue rendering, bounded LRU on-demand artwork, cursor-based startup/vault I/O, indexed behavior queries, and O(N) history lookups—while preserving the exact visual layout, styling, motion, and UX.",sections:[
+        {title:"Artwork & Memory Release",items:[
+          "Stopped eagerly decoding full-res artwork and thumbnails for every imported track inside addFiles().",
+          "Added a bounded LRU on-demand artwork cache (180 thumbnails / 48 full covers) that loads from IndexedDB only for visible rows, History Top 50, and the active track, revoking evicted Blob URLs safely.",
+          "Capped fileProbeChunkCache prefix retention at 512 KB, released file probe caches right after recognition/rescan, and zeroed temporary thumbnail canvases immediately after export."
+        ]},
+        {title:"Virtual Scrolling & Lean Startup",items:[
+          "Virtualized both Library list/grid views and the default Library Order queue with exact geometry, spacing, scrollbars, and animations—cutting 3,400+ rows down to the visible viewport window.",
+          "Switched hydrateStartupLibrary() to a synchronous IndexedDB cursor that strips coverBlob/thumbBlob immediately, batched addFiles() (40/batch, concurrency 3), and replaced the recursive spectrum promise chain with a flat drain queue.",
+          "Updated GPDataVault empty/summary checks to count() and streamed saveToDisk()/exportFile() one store/row at a time instead of buffering all stores in RAM simultaneously."
+        ]},
+        {title:"CPU Hotspots & Indexed Queries",items:[
+          "Scoped refreshLikedKeys() to the IndexedDB type index and buildUserPreferenceModel() to a bounded reverse timestamp cursor (270d, max 12,000 rows) instead of reading all 36,000+ behaviorEvents.",
+          "Cached an inverted history lookup index per revision so syncHistoryMetadataForPlaylist() and getLibraryPlayCounts() run in ~O(N) instead of O(N²), and replaced Math.max(...playlist.map(...)) in trackNormalizationDb() with a loop.",
+          "Added CT Node Gen 9 (9.0–9.4, CT Music web line) to the changelog tree while keeping desktop Glass Player on 8.2.0 LIGHTWEIGHT and selected by default."
+        ]}
+      ]}
     },
     {
       version:"8.1.3", date:"2026-12-31", kind:"patch",
@@ -3995,7 +4254,14 @@ window.GPModules.register = function register(name,factory){
   ];
 
   const RELEASE_EN={
-    "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "Unreleased":"Desktop stays on Gen 8 (8.2.0) while Gen 9 (9.0–9.4) ships CT Music on CT Node; next up are standalone Glass Player / CinemaX packaging, word-level lyrics refinement, and tighter multi-device sync.",
+    "9.4.0":"CT Music (CT Node Web Gen 9): zero-prune permanent archive on D: with non-blocking backfill, Traditional/English artist-alias unification with SQLite play_events reconciliation, and Enhanced LRC cleanup.",
+    "9.3.0":"CT Music (CT Node Web Gen 9): PC web overhaul with Low/High/FLAC quality picker, Spotify-style spline EQ, liquid-fill volume capsule, RAM-LRU streaming cache, and cross-viewport contrast fixes.",
+    "9.2.0":"CT Music (CT Node Web Gen 9): isolated per-user SQLite accounts (10-user cap), invite-gated email verification, custom C+disk logo, iOS 26/27 frosted-glass motion, Apple Music hero pages, 162 mixes, and /musicmobile.",
+    "9.1.0":"CT Music (CT Node Web Gen 9): YesPlayMusic v3-inspired UI with Vinyl Spine Bookshelf, 320k/48kHz streaming, live synced lyrics, album missing-tracks API, and native iPhone standalone mode.",
+    "9.0.0":"CT Music (CT Node Web Gen 9): launches public /music on the 38472 Primer server with fast thumbnails, locked-down Vault PUT auth, and history double-count prevention.",
+    "8.2.0":"LIGHTWEIGHT fixes the 9 GB RAM spike and CPU thrash on 3,000+-track libraries with virtualized Library/Queue rendering, bounded LRU on-demand artwork, cursor startup/vault I/O, indexed behavior queries, and O(N) history lookups.",
+    "8.1.3":"ONE NAME adds Traditional-to-Simplified CJK normalization and English/Chinese artist-alias unification so renamed or re-tagged songs automatically merge their listening history.",
     "8.1.2":"CLEAN HISTORY removes the Listening by Device / Recent Synced Plays card from Listening History while keeping silent 30-minute background multi-device sync intact.",
     "8.1.1":"LIVE INDEX adds Date Added and Play Count (High–Low / Low–High) Library sorting with persistence, and keeps Library play counts updated live across local plays and cross-device syncs without restarting.",
     "8.1.0":"QUIET HOURS adds an isolated Study Mode with lazy cover art, Inter as the default font, dark-cover History contrast fixes, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",
@@ -5453,15 +5719,21 @@ window.GPModules.register = function register(name,factory){
       if(!generations.has(generation))generations.set(generation,new Map());
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
+    const activeVersion=String(window.GP?.version||"8.2.0");
+    const activeMatch=/^(\d+)\.(\d+)\.(\d+)$/.exec(activeVersion);
+    const activeGen=activeMatch?activeMatch[1]:"8";
+    const activeMinor=activeMatch?`${activeMatch[1]}.${activeMatch[2]}`:"8.2";
     const releaseButton=({release,i})=>`<button class="release-button ripple-target" data-release-index="${i}"><strong>${escapeHTML(release.version)}</strong></button>`;
-    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="8"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="8.1"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
+    const genLabel=generation=>generation==="9"?"Gen 9 · CT Music":`Gen ${generation}`;
+    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation===activeGen?"open":""}><summary>${escapeHTML(genLabel(generation))}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor===activeMinor?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
     index.innerHTML = `<div class="release-index-label">${tr("选择版本","Select Version")}</div>${direct.map(releaseButton).join("")}${tree}`;
     if(!index.dataset.wired){index.addEventListener("click", e => {const summary=e.target.closest("summary");if(summary&&index.contains(summary)){e.preventDefault();toggleReleaseBranch(summary.parentElement);return;}const button = e.target.closest(".release-button");if(button)selectRelease(Number(button.dataset.releaseIndex),true);});index.dataset.wired="1";}
-    selectRelease(1,false);
+    const activeIndex=releases.findIndex(r=>r.version===activeVersion);
+    selectRelease(activeIndex>=0?activeIndex:1,false);
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.2 — CLEAN HISTORY`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.0 — LIGHTWEIGHT`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -5476,7 +5748,7 @@ window.GPModules.register = function register(name,factory){
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.1.2 CLEAN HISTORY.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.2.0 LIGHTWEIGHT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
@@ -6902,8 +7174,13 @@ window.GPModules.register = function register(name,factory){
     return clamp(evidence*.52+days*.28+features*.20,0,1);
   }
   async function buildUserPreferenceModel(){
-    let events=[];try{events=await GPDatabase.getBehaviorEvents()||[];}catch(error){return neuralModel;}
-    events=events.filter(event=>Date.now()-finiteNumber(event.timestamp,Date.now())<=270*86400000).sort((a,b)=>a.timestamp-b.timestamp).slice(-12000);
+    const cutoff=Date.now()-270*86400000;
+    let events=[];
+    try{
+      events=typeof GPDatabase.getRecentBehaviorEvents==="function"
+        ? (await GPDatabase.getRecentBehaviorEvents(cutoff,12000)||[])
+        : (await GPDatabase.getBehaviorEvents()||[]).filter(event=>Date.now()-finiteNumber(event.timestamp,Date.now())<=270*86400000).sort((a,b)=>a.timestamp-b.timestamp).slice(-12000);
+    }catch(error){return neuralModel;}
     const now=Date.now(),artist={},album={},genre={},timeGenre={},lastPlayed={},trackEvidence={};
     const bpm={sum:0,weight:0},energy={sum:0,weight:0},mfcc={sum:Array(13).fill(0),weight:0};
     const days=new Set(),explorationFeedback={};let effectiveEvents=0,featureEvents=0,acousticEvents=0;
@@ -8062,9 +8339,12 @@ window.GPModules.register = function register(name,factory){
   let libraryGridView=false;
   function trackRowHTML(t, idx,options={}){
     const rowClass=options.rowClass?` ${options.rowClass}`:"";
-    const thumb=libraryGridView&&!options.compact?(t.coverUrl||t.thumbUrl):(t.thumbUrl||t.coverUrl);
+    const wantCover=libraryGridView&&!options.compact;
+    const artKind=wantCover?"cover":"thumb";
+    const thumb=wantCover?(t.coverUrl||t.thumbUrl):(t.thumbUrl||t.coverUrl);
+    const artAttr=!thumb&&(t.hasThumb||t.hasCover)?` data-art-idx="${idx}" data-art-kind="${artKind}"`:"";
     const cover = thumb ? `<img src="${thumb}" class="track-thumb" loading="lazy" decoding="async">` :
-      `<div class="track-thumb"><svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg></div>`;
+      `<div class="track-thumb"${artAttr}><svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg></div>`;
     if(options.compact===true)return `<div class="track-item ripple-target${idx===currentIndex?' playing':''}${rowClass}" data-idx="${idx}">${cover}<div class="track-info"><div class="t-title">${escapeHtml(t.title)}</div><div class="t-artist">${escapeHtml(t.artist)}</div></div><div class="track-dur">${t.duration ? fmtTime(t.duration) : "--:--"}</div></div>`;
     const playCount=Number.isFinite(Number(options.playCount))?Number(options.playCount):0;
     return `
@@ -8260,7 +8540,9 @@ window.GPModules.register = function register(name,factory){
   }
   async function refreshLikedKeys(){
     try{
-      const events=await GPDatabase.getBehaviorEvents()||[],latest=new Map();
+      const events=(typeof GPDatabase.getBehaviorEventsByType==="function"
+        ? await GPDatabase.getBehaviorEventsByType("like")
+        : await GPDatabase.getBehaviorEvents())||[],latest=new Map();
       events.forEach(event=>{
         if(event?.type!=="like")return;
         const key=event.spectrumId!==null&&event.spectrumId!==undefined?event.spectrumId:event.features?.spectrumId;
@@ -8546,6 +8828,7 @@ window.GPModules.register = function register(name,factory){
       return true;
     }
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
+    if(typeof libraryVirtualState!=="undefined"&&libraryVirtualState)libraryVirtualState.playCounts=playCounts;
     rows.forEach(row=>{
       const track=playlist[+row.dataset.idx];
       if(!track)return;
@@ -8555,39 +8838,146 @@ window.GPModules.register = function register(name,factory){
     libraryRenderedHistoryRevision=currentRev;
     return true;
   }
+  const LIB_VIRTUAL_OVERSCAN_ROWS=10,LIB_GRID_OVERSCAN_ROWS=3,QUEUE_VIRTUAL_OVERSCAN_ROWS=10;
+  const libraryVirtualState={indices:[],playCounts:new Map(),playlistRemove:false,start:-1,end:-1,columns:1,rowHeight:56,gridHeight:220,gridGap:12,frame:0,wired:false};
+  const miniQueueVirtualState={start:-1,end:-1,rowHeight:56,frame:0,wired:false};
+  let libraryResizeObserver=null,miniQueueResizeObserver=null;
+  function gpZoomScale(){
+    const shell=$("#appShell");
+    const zoom=shell?Number.parseFloat(getComputedStyle(shell).zoom)||1:1;
+    return zoom>0?zoom:1;
+  }
+  function libraryGridColumns(listEl){
+    if(!libraryGridView)return 1;
+    try{
+      const tpl=getComputedStyle(listEl).gridTemplateColumns||"";
+      const count=tpl.trim()?tpl.trim().split(/\s+/).length:0;
+      if(count>=1)return count;
+    }catch(error){}
+    const w=window.innerWidth||1440;
+    if(w<=760)return 4;
+    if(w<=1040)return 5;
+    if(w<=1200)return 6;
+    return 7;
+  }
+  function ensureVirtualSpacers(host){
+    let top=host.querySelector(":scope>.gp-vspacer[data-vspacer='top']");
+    let bottom=host.querySelector(":scope>.gp-vspacer[data-vspacer='bottom']");
+    if(!top){top=document.createElement("div");top.className="gp-vspacer";top.dataset.vspacer="top";top.setAttribute("aria-hidden","true");host.prepend(top);}
+    if(!bottom){bottom=document.createElement("div");bottom.className="gp-vspacer";bottom.dataset.vspacer="bottom";bottom.setAttribute("aria-hidden","true");host.append(bottom);}
+    return {top,bottom};
+  }
+  function applySpacerHeight(el,px){
+    const h=Math.max(0,Math.round(px));
+    el.style.display=h>0?"block":"none";
+    el.style.height=`${h}px`;
+  }
+  function paintLibraryWindow(force=false){
+    const listEl=$("#trackList");if(!listEl)return;
+    const indices=libraryVirtualState.indices,total=indices.length;
+    if(!total){
+      listEl.querySelectorAll(".track-item,.gp-vspacer").forEach(n=>n.remove());
+      libraryVirtualState.start=0;libraryVirtualState.end=0;
+      return;
+    }
+    const cols=libraryGridColumns(listEl);
+    const gap=libraryGridView?(parseFloat(getComputedStyle(listEl).rowGap)||12):0;
+    const rowHeight=Math.max(32,libraryGridView?libraryVirtualState.gridHeight:libraryVirtualState.rowHeight);
+    const stride=rowHeight+gap;
+    const totalRows=Math.ceil(total/cols);
+    const viewportH=listEl.clientHeight||(window.innerHeight||900);
+    const scrollTop=Math.max(0,listEl.scrollTop||0);
+    const overscan=libraryGridView?LIB_GRID_OVERSCAN_ROWS:LIB_VIRTUAL_OVERSCAN_ROWS;
+    const maxStartRow=Math.max(0,totalRows-Math.max(1,Math.ceil(viewportH/stride)));
+    const startRow=Math.max(0,Math.min(maxStartRow,Math.floor(scrollTop/stride)-overscan));
+    const visibleRows=Math.max(1,Math.ceil(viewportH/stride)+overscan*2);
+    const endRow=Math.min(totalRows,startRow+visibleRows);
+    const start=startRow*cols,end=Math.min(total,endRow*cols);
+    if(!force&&start===libraryVirtualState.start&&end===libraryVirtualState.end&&cols===libraryVirtualState.columns)return;
+    libraryVirtualState.start=start;libraryVirtualState.end=end;libraryVirtualState.columns=cols;libraryVirtualState.gridGap=gap;
+    const {top,bottom}=ensureVirtualSpacers(listEl);
+    listEl.querySelectorAll(".track-item").forEach(n=>n.remove());
+    const topPx=startRow>0?Math.max(0,startRow*stride-gap):0;
+    const bottomPx=endRow<totalRows?Math.max(0,(totalRows-endRow)*stride-gap):0;
+    applySpacerHeight(top,topPx);
+    applySpacerHeight(bottom,bottomPx);
+    const playCounts=libraryVirtualState.playCounts,playlistRemove=libraryVirtualState.playlistRemove;
+    const html=[];
+    for(let rank=start;rank<end;rank++){
+      const idx=indices[rank],track=playlist[idx];
+      if(track)html.push(trackRowHTML(track,idx,{rank:rank+1,playCount:playCounts.get(track.id)||0,playlistRemove}));
+    }
+    if(html.length)top.insertAdjacentHTML("afterend",html.join(""));
+    const sample=listEl.querySelector(".library-row");
+    if(sample){
+      const measured=sample.getBoundingClientRect().height/gpZoomScale();
+      if(measured>=32&&Number.isFinite(measured)){
+        const prev=libraryGridView?libraryVirtualState.gridHeight:libraryVirtualState.rowHeight;
+        if(Math.abs(measured-prev)>1.5){
+          if(libraryGridView)libraryVirtualState.gridHeight=measured;else libraryVirtualState.rowHeight=measured;
+          const nextStride=measured+gap;
+          const nextTop=startRow>0?Math.max(0,startRow*nextStride-gap):0;
+          const nextBottom=endRow<totalRows?Math.max(0,(totalRows-endRow)*nextStride-gap):0;
+          applySpacerHeight(top,nextTop);
+          applySpacerHeight(bottom,nextBottom);
+        }
+      }
+    }
+    if(typeof scheduleVisibleArtworkHydration==="function")scheduleVisibleArtworkHydration(listEl);
+  }
+  function wireLibraryVirtualScroller(listEl){
+    if(!listEl||libraryVirtualState.wired)return;
+    libraryVirtualState.wired=true;
+    listEl.addEventListener("scroll",()=>{
+      if(libraryVirtualState.frame)return;
+      libraryVirtualState.frame=requestAnimationFrame(()=>{libraryVirtualState.frame=0;paintLibraryWindow(false);});
+    },{passive:true});
+    if(typeof ResizeObserver!=="undefined"&&!libraryResizeObserver){
+      libraryResizeObserver=new ResizeObserver(()=>{
+        if(libraryVirtualState.frame)return;
+        libraryVirtualState.frame=requestAnimationFrame(()=>{libraryVirtualState.frame=0;paintLibraryWindow(true);});
+      });
+      libraryResizeObserver.observe(listEl);
+    }
+  }
   function render(filterText){
     libraryRenderCommits++;
     GP.performance.libraryRenderCommits=libraryRenderCommits;
     const q = (filterText||"").trim();
     const listEl = $("#trackList"), emptyState = $("#emptyState"), panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
-    listEl.querySelectorAll(".track-item").forEach(n => n.remove());
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
     const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices(),playCounts);
     syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
-    const result=rankedLibrarySearch(visibleIndices,q),rows=result.indices.map((idx,rank)=>trackRowHTML(playlist[idx],idx,{rank:rank+1,playCount:playCounts.get(playlist[idx].id)||0,playlistRemove:activePlaylistId()!==null}));
+    const result=rankedLibrarySearch(visibleIndices,q);
     updateSearchFeedback(result.similar,q,result.empty);
-    if(rows.length)listEl.insertAdjacentHTML("beforeend",rows.join(""));
+    libraryVirtualState.indices=result.indices;
+    libraryVirtualState.playCounts=playCounts;
+    libraryVirtualState.playlistRemove=activePlaylistId()!==null;
+    libraryVirtualState.start=-1;libraryVirtualState.end=-1;
+    wireLibraryVirtualScroller(listEl);
+    paintLibraryWindow(true);
     wireRows(listEl);
     libraryRenderedHistoryRevision=typeof historyStoreRevision==="number"?historyStoreRevision:0;
     syncPlaylistUI(true);
     renderMiniQueue();
   }
-  async function renderLibraryIncrementally(filterText,chunkSize=12){
+  async function renderLibraryIncrementally(filterText){
     libraryRenderCommits++;GP.performance.libraryRenderCommits=libraryRenderCommits;
     const q=(filterText||"").trim(),listEl=$("#trackList"),emptyState=$("#emptyState"),panel=$(".library-panel");
     panel?.classList.toggle("library-grid",libraryGridView);
-    listEl.querySelectorAll(".track-item").forEach(node=>node.remove());
     const renderHistoryRev=typeof historyStoreRevision==="number"?historyStoreRevision:0;
     const playCounts=typeof getLibraryPlayCounts==="function"?getLibraryPlayCounts():new Map();
     const visibleIndices=sortVisibleTrackIndices(collectionTrackIndices(),playCounts);
     syncLibraryEmptyState(emptyState,visibleIndices.length,q.length>0);
-    const result=rankedLibrarySearch(visibleIndices,q),filtered=result.indices;updateSearchFeedback(result.similar,q,result.empty);
-    for(let offset=0;offset<filtered.length;offset+=chunkSize){
-      const rows=filtered.slice(offset,offset+chunkSize).map((idx,rank)=>trackRowHTML(playlist[idx],idx,{rank:offset+rank+1,playCount:playCounts.get(playlist[idx].id)||0,playlistRemove:activePlaylistId()!==null}));
-      if(rows.length)listEl.insertAdjacentHTML("beforeend",rows.join(""));
-      await new Promise(resolve=>requestAnimationFrame(resolve));
-    }
+    const result=rankedLibrarySearch(visibleIndices,q);updateSearchFeedback(result.similar,q,result.empty);
+    libraryVirtualState.indices=result.indices;
+    libraryVirtualState.playCounts=playCounts;
+    libraryVirtualState.playlistRemove=activePlaylistId()!==null;
+    libraryVirtualState.start=-1;libraryVirtualState.end=-1;
+    wireLibraryVirtualScroller(listEl);
+    paintLibraryWindow(true);
+    await new Promise(resolve=>requestAnimationFrame(resolve));
     wireRows(listEl);
     libraryRenderedHistoryRevision=renderHistoryRev;
     syncPlaylistUI(true);
@@ -8629,17 +9019,95 @@ window.GPModules.register = function register(name,factory){
     const scaleY=body.offsetHeight>0?bodyRect.height/body.offsetHeight:1;
     return body.scrollTop+(listRect.top-bodyRect.top)/Math.max(.01,scaleY);
   }
+  function computeMiniQueueSignature(inStudy){
+    let h=2166136261>>>0;
+    const mix=str=>{for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}};
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i];
+      h^=(Number(track.id)||i)&0xffff;h=Math.imul(h,16777619)>>>0;
+      mix(String(track.title||""));
+      mix(String(track.artist||""));
+      h^=(Math.round(Number(track.duration)||0))&0xffff;h=Math.imul(h,16777619)>>>0;
+    }
+    return `${inStudy?"study":"music"}:${uiLanguage}:${playlist.length}:${h.toString(36)}`;
+  }
+  function paintMiniQueueWindow(force=false){
+    if(manualQueueActive)return;
+    const el=$("#miniQueueList"),body=$("#queueBody");
+    if(!el||!body)return;
+    const total=playlist.length;
+    if(!total)return;
+    const rowHeight=Math.max(36,miniQueueVirtualState.rowHeight);
+    const listTop=(body.offsetHeight>0)?queueListTop(body,el):0;
+    const effectiveScrollTop=Math.max(0,(body.scrollTop||0)-listTop);
+    const viewportH=body.clientHeight||(window.innerHeight||720);
+    const maxStart=Math.max(0,total-Math.max(1,Math.ceil(viewportH/rowHeight)));
+    const start=Math.max(0,Math.min(maxStart,Math.floor(effectiveScrollTop/rowHeight)-QUEUE_VIRTUAL_OVERSCAN_ROWS));
+    const visibleCount=Math.max(1,Math.ceil(viewportH/rowHeight)+QUEUE_VIRTUAL_OVERSCAN_ROWS*2);
+    const end=Math.min(total,start+visibleCount);
+    if(!force&&start===miniQueueVirtualState.start&&end===miniQueueVirtualState.end)return;
+    miniQueueVirtualState.start=start;miniQueueVirtualState.end=end;
+    const {top,bottom}=ensureVirtualSpacers(el);
+    el.querySelectorAll(".queue-default-item").forEach(n=>n.remove());
+    applySpacerHeight(top,start*rowHeight);
+    applySpacerHeight(bottom,Math.max(0,(total-end)*rowHeight));
+    const defaultRows=[];
+    for(let idx=start;idx<end;idx++){
+      const t=playlist[idx];
+      const thumb=t.thumbUrl||t.coverUrl;
+      const artAttr=!thumb&&(t.hasThumb||t.hasCover)?` data-art-idx="${idx}" data-art-kind="thumb"`:"";
+      const cover=thumb?`<img src="${thumb}" class="track-thumb" loading="lazy" decoding="async">`:`<div class="track-thumb"${artAttr}><svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg></div>`;
+      defaultRows.push(`<div class="track-item queue-default-item ripple-target${idx===currentIndex?' playing':''}" data-idx="${idx}">${cover}<div class="track-info"><div class="t-title">${escapeHtml(t.title)}</div><div class="t-artist">${escapeHtml(t.artist)}</div></div><div class="track-dur">${t.duration?fmtTime(t.duration):"--:--"}</div></div>`);
+    }
+    if(defaultRows.length)top.insertAdjacentHTML("afterend",defaultRows.join(""));
+    const sample=el.querySelector(".queue-default-item");
+    if(sample){
+      const measured=sample.getBoundingClientRect().height/gpZoomScale();
+      if(measured>=36&&Number.isFinite(measured)&&Math.abs(measured-miniQueueVirtualState.rowHeight)>1.5){
+        miniQueueVirtualState.rowHeight=measured;
+        applySpacerHeight(top,start*measured);
+        applySpacerHeight(bottom,Math.max(0,(total-end)*measured));
+      }
+    }
+    if(typeof scheduleVisibleArtworkHydration==="function")scheduleVisibleArtworkHydration(el);
+  }
+  function wireMiniQueueVirtualScroller(){
+    const body=$("#queueBody");
+    if(!body||miniQueueVirtualState.wired)return;
+    miniQueueVirtualState.wired=true;
+    body.addEventListener("scroll",()=>{
+      if(manualQueueActive||miniQueueVirtualState.frame)return;
+      miniQueueVirtualState.frame=requestAnimationFrame(()=>{miniQueueVirtualState.frame=0;paintMiniQueueWindow(false);});
+    },{passive:true});
+    if(typeof ResizeObserver!=="undefined"&&!miniQueueResizeObserver){
+      miniQueueResizeObserver=new ResizeObserver(()=>{
+        if(manualQueueActive||miniQueueVirtualState.frame)return;
+        miniQueueVirtualState.frame=requestAnimationFrame(()=>{miniQueueVirtualState.frame=0;paintMiniQueueWindow(true);});
+      });
+      miniQueueResizeObserver.observe(body);
+    }
+  }
   function positionCurrentQueueRow(instantPosition=false,attempt=0,requestToken=0){
     if(currentIndex<0)return;
     if(attempt===0)requestToken=++queuePositionRequestToken;
     requestAnimationFrame(()=>{
       if(requestToken!==queuePositionRequestToken)return;
-      const body=$("#queueBody"),list=$("#miniQueueList"),row=list?.querySelector(`.queue-default-item[data-idx="${currentIndex}"]`);
-      if(!body)return;
-      if(!row){queuePositionPending=true;if(attempt<40)setTimeout(()=>positionCurrentQueueRow(instantPosition,attempt+1,requestToken),50);return;}
+      const body=$("#queueBody"),list=$("#miniQueueList");
+      if(!body||!list)return;
       if(body.style.display==="none"||body.offsetParent===null){queuePositionPending=true;return;}
+      if(!manualQueueActive&&playlist.length>0){
+        const rowHeight=Math.max(36,miniQueueVirtualState.rowHeight);
+        const listTop=queueListTop(body,list);
+        const rowTop=listTop+currentIndex*rowHeight;
+        animateQueuePosition(body,Math.max(0,rowTop-rowHeight),instantPosition);
+        paintMiniQueueWindow(true);
+        queuePositionPending=false;queueAlignOnNextPlayback=false;
+        return;
+      }
+      const row=list.querySelector(`.queue-default-item[data-idx="${currentIndex}"]`);
+      if(!row){queuePositionPending=true;if(attempt<40)setTimeout(()=>positionCurrentQueueRow(instantPosition,attempt+1,requestToken),50);return;}
       const bodyRect=body.getBoundingClientRect(),rowRect=row.getBoundingClientRect(),scaleY=body.offsetHeight>0?bodyRect.height/body.offsetHeight:1;
-      const rowHeight=Math.max(1,rowRect.height/Math.max(.01,scaleY)),rowTop=body.scrollTop+(rowRect.top-bodyRect.top)/Math.max(.01,scaleY),targetTop=Math.max(0,rowTop-rowHeight);
+      const measuredH=Math.max(1,rowRect.height/Math.max(.01,scaleY)),rowTop=body.scrollTop+(rowRect.top-bodyRect.top)/Math.max(.01,scaleY),targetTop=Math.max(0,rowTop-measuredH);
       animateQueuePosition(body,targetTop,instantPosition);
       queuePositionPending=false;queueAlignOnNextPlayback=false;
     });
@@ -8658,9 +9126,10 @@ window.GPModules.register = function register(name,factory){
       summaryTitle.textContent=inStudy?tr("学习音频","Study Audio"):tr("歌单顺序","Library Order");
       $("#queueCount").textContent=inStudy?tr(`${playlist.length} 个音频`,`${playlist.length} audio files`):tr(`${playlist.length} 首歌`,`${playlist.length} songs`);
       $("#clearQueueBtn").style.display="none";
-      const signature=`${inStudy?"study":"music"}:${uiLanguage}:${playlist.length}:${hashString(playlist.map(track=>`${track.id}|${track.title}|${track.artist}|${track.duration||0}`).join("\u0001"))}`;
-      const existingRows=el.querySelectorAll(".queue-default-item");
-      if(miniQueueDefaultSignature===signature&&existingRows.length===playlist.length){
+      wireMiniQueueVirtualScroller();
+      const signature=computeMiniQueueSignature(inStudy);
+      const hasVirtualContent=el.querySelector(".gp-vspacer")!==null;
+      if(miniQueueDefaultSignature===signature&&(playlist.length===0||hasVirtualContent)){
         if(miniQueuePlayingIndex!==currentIndex){
           el.querySelector(`.queue-default-item[data-idx="${miniQueuePlayingIndex}"]`)?.classList.remove("playing");
           el.querySelector(`.queue-default-item[data-idx="${currentIndex}"]`)?.classList.add("playing");
@@ -8669,6 +9138,7 @@ window.GPModules.register = function register(name,factory){
         positionCurrentQueueRow(instantPosition);return;
       }
       el.innerHTML="";miniQueueDefaultSignature=signature;miniQueuePlayingIndex=currentIndex;
+      miniQueueVirtualState.start=-1;miniQueueVirtualState.end=-1;
       if(el.dataset.defaultQueueWired!=="1"){el.dataset.defaultQueueWired="1";el.addEventListener("click",event=>{const studyBtn=event.target.closest("#inlineStudyFolderBtn");if(studyBtn){window.GP?.commands?.chooseDefaultStudyFolder?.();return;}const item=event.target.closest(".queue-default-item");if(item&&el.contains(item))playAt(+item.dataset.idx);});}
       if(playlist.length===0){
         el.innerHTML=inStudy
@@ -8676,25 +9146,7 @@ window.GPModules.register = function register(name,factory){
           :`<div class="empty-state" style="padding:24px 10px;"><p>${tr("歌单是空的，先去「歌单」页导入音乐吧","Your library is empty. Import music from Library.")}</p></div>`;
         return;
       }
-      const defaultRows=[];
-      for(let idx=0;idx<playlist.length;idx++){
-        const t=playlist[idx];
-        const thumb=t.thumbUrl||t.coverUrl;
-        const cover=thumb?`<img src="${thumb}" class="track-thumb" loading="lazy" decoding="async">`:`<div class="track-thumb"><svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg></div>`;
-        defaultRows.push(`<div class="track-item queue-default-item ripple-target${idx===currentIndex?' playing':''}" data-idx="${idx}">${cover}<div class="track-info"><div class="t-title">${escapeHtml(t.title)}</div><div class="t-artist">${escapeHtml(t.artist)}</div></div><div class="track-dur">${t.duration?fmtTime(t.duration):"--:--"}</div></div>`);
-      }
-      if(options.incremental===true){
-        const expectedSignature=signature;
-        return (async()=>{
-          for(let offset=0;offset<defaultRows.length;offset+=16){
-            if(miniQueueDefaultSignature!==expectedSignature)return;
-            el.insertAdjacentHTML("beforeend",defaultRows.slice(offset,offset+16).join(""));
-            await new Promise(resolve=>requestAnimationFrame(resolve));
-          }
-          positionCurrentQueueRow(instantPosition);
-        })();
-      }
-      el.insertAdjacentHTML("beforeend",defaultRows.join(""));
+      paintMiniQueueWindow(true);
       positionCurrentQueueRow(instantPosition);return;
     }
     miniQueueDefaultSignature="";miniQueuePlayingIndex=-1;el.innerHTML="";
@@ -8707,8 +9159,9 @@ window.GPModules.register = function register(name,factory){
       if(idx === -1) return;
       const t = playlist[idx];
       const thumb=t.thumbUrl||t.coverUrl;
+      const artAttr=!thumb&&(t.hasThumb||t.hasCover)?` data-art-idx="${idx}" data-art-kind="thumb"`:"";
       const cover = thumb ? `<img src="${thumb}" class="track-thumb" loading="lazy" decoding="async">` :
-        `<div class="track-thumb"><svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg></div>`;
+        `<div class="track-thumb"${artAttr}><svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg></div>`;
       el.insertAdjacentHTML("beforeend", `
         <div class="track-item queue-item${queueCanReorder?"":" queue-shuffle-item"}" data-qpos="${queuePos}" data-track-id="${trackId}" data-idx="${idx}">
           ${cover}
@@ -8718,6 +9171,7 @@ window.GPModules.register = function register(name,factory){
           <button class="queue-drag-handle" data-qpos="${queuePos}" title="拖拽排序" aria-label="拖拽排序" ${queueCanReorder?"":'disabled aria-hidden="true"'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="drag-line drag-line-top" d="M5 8h14"/><path class="drag-line drag-line-middle" d="M5 12h14"/><path class="drag-line drag-line-bottom" d="M5 16h14"/></svg></button>
         </div>`);
     });
+    if(typeof scheduleVisibleArtworkHydration==="function")scheduleVisibleArtworkHydration(el);
     el.querySelectorAll(".queue-item").forEach(item => {
       item.addEventListener("click", e => { if(queueSuppressClick || e.target.closest("button")) return; playQueuedAt(+item.dataset.qpos); });
     });
@@ -8943,6 +9397,7 @@ window.GPModules.register = function register(name,factory){
     }
     reservedSongIdentities.delete(songIdentity(removedTrack.artist,removedTrack.title));
     if(removedTrack.contentKey)reservedAudioFingerprints.delete(removedTrack.contentKey);
+    if(removedTrack.contentKey&&typeof releaseTrackArtworkCache==="function")releaseTrackArtworkCache(removedTrack);
     if(removedTrack.coverUrl) URL.revokeObjectURL(removedTrack.coverUrl);
     if(removedTrack.thumbUrl) URL.revokeObjectURL(removedTrack.thumbUrl);
     URL.revokeObjectURL(removedTrack.url);
@@ -9048,14 +9503,18 @@ window.GPModules.register = function register(name,factory){
     return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));
   }
   const FILE_PROBE_CHUNK_BYTES=256*1024;
+  const FILE_PROBE_PREFIX_CACHE_MAX=512*1024;
   const fileProbeChunkCache=new WeakMap();
+  function releaseFileProbeCache(file){if(file)fileProbeChunkCache.delete(file);}
   function getFileProbeCache(file){
     let cache=fileProbeChunkCache.get(file);
     if(!cache){cache={prefix:null,prefixPromise:null,prefixLength:0,chunks:new Map()};fileProbeChunkCache.set(file,cache);}
     return cache;
   }
   async function readFilePrefix(file,length){
-    const safeLength=Math.max(0,Math.min(file.size,Math.floor(length)||0)),cache=getFileProbeCache(file);
+    const safeLength=Math.max(0,Math.min(file.size,Math.floor(length)||0));
+    if(safeLength>FILE_PROBE_PREFIX_CACHE_MAX)return new Uint8Array(await file.slice(0,safeLength).arrayBuffer());
+    const cache=getFileProbeCache(file);
     if(cache.prefix&&cache.prefix.length>=safeLength)return cache.prefix.slice(0,safeLength);
     if(cache.prefixPromise&&cache.prefixLength>=safeLength)return (await cache.prefixPromise).slice(0,safeLength);
     const promise=file.slice(0,safeLength).arrayBuffer().then(buffer=>new Uint8Array(buffer));
@@ -9281,8 +9740,154 @@ window.GPModules.register = function register(name,factory){
       const canvas=document.createElement("canvas");canvas.width=size;canvas.height=size;
       const context=canvas.getContext("2d",{alpha:false});
       context.drawImage(bitmap,sx,sy,side,side,0,0,size,size);bitmap.close?.();
-      return await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",.86));
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",.86));
+      canvas.width=0;canvas.height=0;
+      return blob;
     }catch(error){return null;}
+  }
+  const MAX_CACHED_THUMB_URLS=180;
+  const MAX_CACHED_COVER_URLS=48;
+  const thumbUrlCache=new Map();
+  const coverUrlCache=new Map();
+  const artworkInflight=new Map();
+  let artworkHydrationFrame=0;
+  const artworkHydrationHosts=new Set();
+  function touchArtworkLru(cache,key,entry){
+    cache.delete(key);cache.set(key,entry);
+  }
+  function evictArtworkLru(cache,maxSize,field){
+    const current=Array.isArray(playlist)?playlist[currentIndex]:null;
+    const activeKey=current?.contentKey||null;
+    for(const [key,entry] of cache){
+      if(cache.size<=maxSize)break;
+      if(key===activeKey)continue;
+      cache.delete(key);
+      if(entry.track&&entry.track[field]===entry.url)entry.track[field]=null;
+      if(typeof retireArtworkUrl==="function")retireArtworkUrl(entry.url);
+    }
+  }
+  function registerTrackArtworkUrl(track,kind,url){
+    if(!track?.contentKey||!url)return;
+    const cache=kind==="cover"?coverUrlCache:thumbUrlCache;
+    const field=kind==="cover"?"coverUrl":"thumbUrl";
+    const maxSize=kind==="cover"?MAX_CACHED_COVER_URLS:MAX_CACHED_THUMB_URLS;
+    const prev=cache.get(track.contentKey);
+    if(prev&&prev.url!==url&&typeof retireArtworkUrl==="function")retireArtworkUrl(prev.url);
+    touchArtworkLru(cache,track.contentKey,{url,track});
+    track[field]=url;
+    evictArtworkLru(cache,maxSize,field);
+  }
+  function releaseTrackArtworkCache(track){
+    const key=track?.contentKey;if(!key)return;
+    thumbUrlCache.delete(key);coverUrlCache.delete(key);
+  }
+  function ensureTrackArtwork(track,kind="thumb"){
+    if(!track)return Promise.resolve(null);
+    if(track.isStudyTrack)return ensureStudyTrackCover(track);
+    const wantCover=kind==="cover";
+    const field=wantCover?"coverUrl":"thumbUrl";
+    const cache=wantCover?coverUrlCache:thumbUrlCache;
+    const key=track.contentKey;
+    if(track[field]){
+      if(key&&cache.has(key))touchArtworkLru(cache,key,{url:track[field],track});
+      return Promise.resolve(track[field]);
+    }
+    if(!key||(wantCover?!track.hasCover&&!track.hasThumb:!track.hasThumb&&!track.hasCover))return Promise.resolve(null);
+    const cached=cache.get(key);
+    if(cached?.url){
+      track[field]=cached.url;touchArtworkLru(cache,key,{url:cached.url,track});
+      return Promise.resolve(cached.url);
+    }
+    const inflightKey=`${wantCover?"cover":"thumb"}:${key}`;
+    const existing=artworkInflight.get(inflightKey);
+    if(existing)return existing;
+    const task=(async()=>{
+      try{
+        const record=await GPDatabase.getTrackCache(key).catch(()=>null);
+        const blob=wantCover?(record?.coverBlob||record?.thumbBlob):(record?.thumbBlob||record?.coverBlob);
+        if(!(blob instanceof Blob)){
+          if(wantCover)track.hasCover=false;else track.hasThumb=false;
+          return null;
+        }
+        const url=URL.createObjectURL(blob);
+        registerTrackArtworkUrl(track,wantCover?"cover":"thumb",url);
+        if(!wantCover&&!record?.coverBlob)track.hasCover=false;
+        return url;
+      }catch(error){return null;}
+      finally{artworkInflight.delete(inflightKey);}
+    })();
+    artworkInflight.set(inflightKey,task);
+    return task;
+  }
+  function hydrateActiveTrackArtwork(track){
+    if(!track||track.isStudyTrack)return Promise.resolve(null);
+    const tasks=[];
+    if(!track.coverUrl&&(track.hasCover||track.hasThumb))tasks.push(ensureTrackArtwork(track,"cover"));
+    if(!track.thumbUrl&&(track.hasThumb||track.hasCover))tasks.push(ensureTrackArtwork(track,"thumb"));
+    if(!tasks.length)return Promise.resolve(null);
+    return Promise.all(tasks).then(()=>{
+      if(playlist[currentIndex]!==track)return null;
+      if(typeof updateArtDisplay==="function")updateArtDisplay();
+      if(typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
+      if(typeof updateAmbient==="function")updateAmbient();
+      if(typeof applyAdaptiveAccent==="function")applyAdaptiveAccent();
+      if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
+      return track.coverUrl||track.thumbUrl||null;
+    });
+  }
+  function applyHydratedPlaceholder(placeholder,url){
+    if(!placeholder?.isConnected||!url)return;
+    if(placeholder.tagName==="IMG"){
+      if(placeholder.getAttribute("src")!==url)placeholder.src=url;
+      placeholder.removeAttribute("data-art-idx");
+      return;
+    }
+    const img=document.createElement("img");
+    img.className=placeholder.classList.contains("podium-cover-fallback")?"podium-cover":"track-thumb";
+    img.loading="lazy";img.decoding="async";img.src=url;
+    placeholder.replaceWith(img);
+  }
+  function pumpVisibleArtworkHydration(){
+    artworkHydrationFrame=0;
+    const hosts=Array.from(artworkHydrationHosts);artworkHydrationHosts.clear();
+    const queue=[];
+    for(const host of hosts){
+      if(!host?.querySelectorAll)continue;
+      const nodes=host.querySelectorAll("[data-art-idx]");
+      for(let i=0;i<nodes.length;i++){
+        const node=nodes[i],idx=Number(node.dataset.artIdx),kind=node.dataset.artKind==="cover"?"cover":"thumb";
+        const track=playlist[idx];
+        if(!track)continue;
+        const ready=kind==="cover"?(track.coverUrl||track.thumbUrl):(track.thumbUrl||track.coverUrl);
+        if(ready){applyHydratedPlaceholder(node,ready);continue;}
+        queue.push({node,track,kind});
+      }
+    }
+    if(!queue.length)return;
+    let cursor=0;
+    const runWorker=async()=>{
+      while(cursor<queue.length){
+        const item=queue[cursor++];
+        if(!item.node.isConnected)continue;
+        const url=await ensureTrackArtwork(item.track,item.kind);
+        if(url)applyHydratedPlaceholder(item.node,url);
+      }
+    };
+    const count=Math.min(6,queue.length);
+    for(let i=0;i<count;i++)void runWorker();
+  }
+  function scheduleVisibleArtworkHydration(container){
+    if(!container)return;
+    artworkHydrationHosts.add(container);
+    if(!artworkHydrationFrame)artworkHydrationFrame=requestAnimationFrame(pumpVisibleArtworkHydration);
+  }
+  function stripCachedRecordBlobs(record){
+    if(!record||typeof record!=="object")return null;
+    const hasCover=Boolean(record.coverBlob instanceof Blob||record.hasCover);
+    const hasThumb=Boolean(record.thumbBlob instanceof Blob||record.hasThumb);
+    const slim=Object.assign({},record,{hasCover,hasThumb});
+    delete slim.coverBlob;delete slim.thumbBlob;
+    return slim;
   }
   function preloadArtworkUrl(url){
     if(!url)return Promise.resolve();
@@ -9430,7 +10035,8 @@ window.GPModules.register = function register(name,factory){
     };
     yieldWhenPlaybackAllows();
   });
-  let spectrumAnalysisQueue=Promise.resolve(),spectrumResumeAfter=0;
+  let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[];
+  const spectrumPendingQueue=[];
   const spectrumQueuedKeys=new Set();
   async function buildSpectrumEnvelope(audioBuffer){
     const envelopeRate=100,sampleRate=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels;
@@ -9555,10 +10161,11 @@ window.GPModules.register = function register(name,factory){
     const available=Math.max(0,audioBuffer.length-sourceFrameLength-2),frameCount=Math.max(1,Math.min(maxFrames,Math.floor(audioBuffer.duration*2)||1));
     const channels=Array.from({length:audioBuffer.numberOfChannels},(_,index)=>audioBuffer.getChannelData(index));
     const melBins=createMelFilterBins(targetRate,frameSize,nMels),vectors=[],frameRms=[];
+    const frame=new Float64Array(frameSize);
     let centroidTotal=0,flatnessTotal=0,rolloffTotal=0,bandwidthTotal=0,zcrTotal=0,bassTotal=0,midTotal=0,highTotal=0,fluxTotal=0,crestTotal=0,mfccDeltaTotal=0;
     let previousNormalizedPower=null,previousVector=null;
     for(let frameIndex=0;frameIndex<frameCount;frameIndex++){
-      const start=Math.floor(available*(frameIndex+.5)/frameCount),frame=new Float64Array(frameSize);let rmsSquare=0,peak=0,zcr=0,previousRaw=0;
+      const start=Math.floor(available*(frameIndex+.5)/frameCount);let rmsSquare=0,peak=0,zcr=0,previousRaw=0;
       for(let sample=0;sample<frameSize;sample++){
         const sourcePosition=start+sample*ratio,left=Math.floor(sourcePosition),mix=sourcePosition-left;let raw=0;
         for(const channel of channels)raw+=(channel[left]||0)*(1-mix)+(channel[left+1]||0)*mix;
@@ -9652,10 +10259,13 @@ window.GPModules.register = function register(name,factory){
     return {mfccSummary:{tone,motion},mood:motion,inferredGenre:genre,genreSecondary:secondary,
       genreScores:ranked.slice(0,3).map(([name,score])=>({name,score:Math.round(score*100)/100})),genreConfidence:confidence,genreSource:"spectrum-inference"};
   }
+  async function decodeTrackAudioBuffer(file){
+    const arrayBuffer=await file.arrayBuffer();
+    return decodeAudioBuffer(arrayBuffer);
+  }
   async function analyzeTrackSpectrum(track){
     if(!track?.file)throw new Error("Local audio file is required");
-    const arrayBuffer=await track.file.arrayBuffer();
-    const audioBuffer=await decodeAudioBuffer(arrayBuffer);
+    const audioBuffer=await decodeTrackAudioBuffer(track.file);
     const analysis=await buildSpectrumEnvelope(audioBuffer);
     const tempo=await detectBpmFromEnvelope(analysis.envelope,analysis.envelopeRate);
     const mfcc=await extractMfccFeatures(audioBuffer);
@@ -9677,13 +10287,13 @@ window.GPModules.register = function register(name,factory){
       waitUntilPlaybackIsIdle();
     });
   }
-  function queueSpectrumAnalysis(tracks,options={}){
-    const foreground=options.foreground===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
-    const eligible=tracks.filter(track=>track?.contentKey&&track.spectrumStatus!=="complete"&&!spectrumQueuedKeys.has(track.contentKey));
-    let completed=0;
-    eligible.forEach(track=>{
-      spectrumQueuedKeys.add(track.contentKey);track.spectrumStatus="queued";GP.performance.spectrum.queued++;
-      spectrumAnalysisQueue=spectrumAnalysisQueue.then(async()=>{
+  function drainSpectrumQueue(){
+    if(spectrumDrainRunning)return;
+    spectrumDrainRunning=true;
+    (async()=>{
+      while(spectrumPendingQueue.length){
+        const job=spectrumPendingQueue.shift();
+        const {track,foreground,batch}=job;
         if(!foreground)await waitForSpectrumWorkSlot();else await yieldImportFrame();
         track.spectrumStatus="analyzing";if(playlist[currentIndex]===track)updateTrackInfoCard(track);
         try{
@@ -9695,21 +10305,46 @@ window.GPModules.register = function register(name,factory){
           GP.performance.spectrum.completed++;
         }catch(error){track.spectrumStatus="failed";GP.performance.spectrum.failed++;}
         finally{
-          spectrumQueuedKeys.delete(track.contentKey);completed++;if(onProgress)onProgress(completed,eligible.length,track);
+          spectrumQueuedKeys.delete(track.contentKey);
+          batch.completed++;
+          if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
           if(playlist[currentIndex]===track)updateTrackInfoCard(track);
+          if(batch.completed>=batch.total){
+            if(!batch.foreground)scheduleDailyMixRefresh(40);
+            batch.resolve();
+          }
         }
-      });
+      }
+    })().finally(()=>{
+      spectrumDrainRunning=false;
+      if(spectrumPendingQueue.length)drainSpectrumQueue();
+      else{
+        const waiters=spectrumBatchWaiters;spectrumBatchWaiters=[];
+        waiters.forEach(resolve=>resolve());
+      }
     });
-    const completedBatch=spectrumAnalysisQueue;
-    if(!foreground)completedBatch.then(()=>{if(completedBatch===spectrumAnalysisQueue)scheduleDailyMixRefresh(40);});
-    return completedBatch;
+  }
+  function queueSpectrumAnalysis(tracks,options={}){
+    const foreground=options.foreground===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
+    const eligible=tracks.filter(track=>track?.contentKey&&track.spectrumStatus!=="complete"&&!spectrumQueuedKeys.has(track.contentKey));
+    if(!eligible.length)return Promise.resolve();
+    let resolveBatch;
+    const done=new Promise(resolve=>{resolveBatch=resolve;});
+    const batch={foreground,onProgress,completed:0,total:eligible.length,resolve:resolveBatch};
+    for(let i=0;i<eligible.length;i++){
+      const track=eligible[i];
+      spectrumQueuedKeys.add(track.contentKey);track.spectrumStatus="queued";GP.performance.spectrum.queued++;
+      spectrumPendingQueue.push({track,foreground,batch});
+    }
+    drainSpectrumQueue();
+    return done;
   }
   function trackFromCache(file,contentKey,url,record,recognition=null){
     const parsed=parseName(file.name),metadata=record?.metadata||{};
     const cachedArtist=cleanMetadataText(metadata.artist),cachedTitle=cleanMetadataText(metadata.title);
     const cachedAlbum=cleanMetadataText(metadata.album),cachedDate=cleanMetadataText(metadata.date),cachedGenre=cleanMetadataText(metadata.genre);
-    const coverBlob=record?.coverBlob instanceof Blob?record.coverBlob:null;
-    const thumbBlob=record?.thumbBlob instanceof Blob?record.thumbBlob:null;
+    const hasCover=Boolean(record?.coverBlob instanceof Blob||record?.hasCover);
+    const hasThumb=Boolean(record?.thumbBlob instanceof Blob||record?.hasThumb);
     return {
       id:idCounter++,name:file.name,artist:cachedArtist||parsed.artist,title:cachedTitle||parsed.title,album:cachedAlbum||null,date:cachedDate||null,url,
       duration:Number(metadata.duration)||0,file,sourceKey:songIdentity(cachedArtist||parsed.artist,cachedTitle||parsed.title),contentKey,
@@ -9717,7 +10352,7 @@ window.GPModules.register = function register(name,factory){
       audioEssenceKey:recognition?.audioEssenceKey||record?.audioEssenceKey||contentKey,recognition:recognition||record?.recognition||null,
       identityLinks:record?.identityLinks||null,
       legacyContentKeys:Array.isArray(record?.legacyContentKeys)?record.legacyContentKeys.slice():[],
-      coverUrl:coverBlob?URL.createObjectURL(coverBlob):null,thumbUrl:(thumbBlob||coverBlob)?URL.createObjectURL(thumbBlob||coverBlob):null,
+      coverUrl:null,thumbUrl:null,hasCover,hasThumb,
       genre:cachedGenre||null,genreSource:metadata.genreSource||(cachedGenre?"metadata":null),format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,addedAt:resolveTrackAddedAt(file,record),
       relativePath:file.webkitRelativePath||"",bitrateKbps:estimateTrackBitrate(file.size,metadata.duration),sampleRate:null,channels:null,
       peaks:null,energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,genreSecondary:null,genreScores:null,genreConfidence:null,spectrumStatus:null,spectrumVersion:null,cacheHit:true
@@ -9745,6 +10380,7 @@ window.GPModules.register = function register(name,factory){
       const coverBlob=await coverURLToBlob(coverTempUrl);
       const title=embeddedMetadata.title||parsed.title,artist=embeddedMetadata.artist||parsed.artist,genre=embeddedMetadata.genre||null;
       const thumbBlob=await createCoverThumbnailBlob(coverBlob);
+      const hasCover=Boolean(coverBlob),hasThumb=Boolean(thumbBlob);
       const record={
         contentKey,spectrumId:recognition?.spectrumId||contentKey,audioEssenceKey:recognition?.audioEssenceKey||contentKey,recognition:recognition||null,
         identityLinks:{spectrumId:recognition?.spectrumId||contentKey,canonicalArtistId:null,artistAliases:[artist].filter(Boolean),titleAliases:[title].filter(Boolean),genreIds:[genre].filter(Boolean)},legacyContentKeys:[],
@@ -9760,6 +10396,7 @@ window.GPModules.register = function register(name,factory){
       catch(error){
         if(error?.name!=="ConstraintError")stats.storageErrors++;
       }
+      record.coverBlob=null;record.thumbBlob=null;record.hasCover=hasCover;record.hasThumb=hasThumb;
       return restoreSpectrumRecord(trackFromCache(file,contentKey,url,record,recognition),stats,record);
     }catch(error){
       stats.parseErrors++;
@@ -9864,16 +10501,17 @@ window.GPModules.register = function register(name,factory){
         try{legacyRecord=await GPDatabase.getTrackCacheByFileIdentity(fileCacheIdentity(file));}catch(error){stats.storageErrors++;}
         if(legacyRecord)cachedRecord=await migrateLegacyRecognitionCache(legacyRecord,recognition,stats).catch(()=>legacyRecord);
       }
-      const candidate={file,contentKey:recognition.audioEssenceKey,cachedRecord,recognition};
+      const candidate={file,contentKey:recognition.audioEssenceKey,cachedRecord:stripCachedRecordBlobs(cachedRecord),recognition};
       identityCompleted++;updateImportProgress(identityCompleted/audioFiles.length*35,identityCompleted,audioFiles.length,"identity");
       return candidate;
     });
     candidates.forEach(({file,contentKey,cachedRecord,recognition})=>{
       const parsed=parseName(file.name);
       const key=songIdentity(parsed.artist,parsed.title);
-      if(reservedSongIdentities.has(key)||reservedAudioFingerprints.has(contentKey)){duplicates.push(file);return;}
+      if(reservedSongIdentities.has(key)||reservedAudioFingerprints.has(contentKey)){releaseFileProbeCache(file);duplicates.push(file);return;}
       reservedSongIdentities.add(key);reservedAudioFingerprints.add(contentKey);uniqueFiles.push({file,contentKey,cachedRecord,recognition});
     });
+    candidates.length=0;
     if(duplicates.length){
       stats.duplicates=duplicates.length;
       const firstTitle=parseName(duplicates[0].name).title;
@@ -9882,13 +10520,23 @@ window.GPModules.register = function register(name,factory){
     if(uniqueFiles.length===0){updateImportCommitProgress(99,"organize");await yieldImportFrame();await settleImportProgress(stats);return;}
 
     let dataCompleted=0;
-    const tracks=await mapWithConcurrency(uniqueFiles,6,async ({file,contentKey,cachedRecord,recognition})=>{
-      const track=await buildAndCacheTrack(file,contentKey,stats,cachedRecord,recognition);
-      dataCompleted++;updateImportProgress(35+dataCompleted/uniqueFiles.length*55,dataCompleted,uniqueFiles.length,"data");
-      return track;
-    });
-    updateImportCommitProgress(92,"render");await yieldImportFrame();
-    await mapWithConcurrency(tracks,4,preloadTrackArtwork);
+    const tracks=[];
+    const IMPORT_BATCH_SIZE=40;
+    for(let offset=0;offset<uniqueFiles.length;offset+=IMPORT_BATCH_SIZE){
+      const batch=uniqueFiles.slice(offset,offset+IMPORT_BATCH_SIZE);
+      const built=await mapWithConcurrency(batch,3,async ({file,contentKey,cachedRecord,recognition})=>{
+        try{
+          const track=await buildAndCacheTrack(file,contentKey,stats,cachedRecord,recognition);
+          dataCompleted++;updateImportProgress(35+dataCompleted/uniqueFiles.length*55,dataCompleted,uniqueFiles.length,"data");
+          return track;
+        }finally{
+          releaseFileProbeCache(file);
+        }
+      });
+      tracks.push(...built);
+      await yieldImportFrame();
+    }
+    uniqueFiles.length=0;
     updateImportCommitProgress(93,"commit");await yieldImportFrame();
     insertImportedTracksInLibrary(tracks);
     tracks.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));reservedAudioFingerprints.add(track.contentKey);});
@@ -9899,6 +10547,7 @@ window.GPModules.register = function register(name,factory){
       const startIndex=playMode==="shuffle"?Math.floor(Math.random()*playlist.length):0;
       loadTrack(startIndex,false);
     }
+    if(playlist[currentIndex])void hydrateActiveTrackArtwork(playlist[currentIndex]);
     await renderMiniQueue({instantPosition:true,incremental:true});
     updateImportCommitProgress(98,"organize");await yieldImportFrame();
     syncHistoryMetadataForPlaylist();persistHistoryStoreNow();
@@ -9969,21 +10618,30 @@ window.GPModules.register = function register(name,factory){
     const all=Array.from(fileList||[]);
     const audioFiles=all.filter(f=>f.type.startsWith("audio/")||/\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i.test(f.name));
     if(audioFiles.length===0)return;
-    const [folder,manifest,allCaches,allFeatures]=await Promise.all([
+    const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
+    const indexCacheRecord=rec=>{
+      if(!rec?.contentKey||!rec.metadata)return;
+      const slim={
+        contentKey:rec.contentKey,spectrumId:rec.spectrumId,audioEssenceKey:rec.audioEssenceKey,recognition:rec.recognition,
+        identityLinks:rec.identityLinks,legacyContentKeys:rec.legacyContentKeys,
+        fileName:rec.fileName,fileSize:rec.fileSize,fileLastModified:rec.fileLastModified,fileIdentity:rec.fileIdentity,
+        metadata:rec.metadata,technical:rec.technical,analysis:rec.analysis,addedAt:rec.addedAt,cachedAt:rec.cachedAt,
+        hasCover:Boolean(rec.coverBlob||rec.hasCover),hasThumb:Boolean(rec.thumbBlob||rec.hasThumb)
+      };
+      cacheByKey.set(slim.contentKey,slim);
+      if(slim.fileIdentity)cacheByFileId.set(slim.fileIdentity,slim);
+    };
+    const [folder,manifest,hasCacheRows,allFeatures]=await Promise.all([
       Promise.resolve(globalThis.glassAPI?.music?.get?.()).catch(()=>null),
       Promise.resolve(globalThis.glassAPI?.music?.getManifest?.()).catch(()=>null),
-      GPDatabase.getAllTrackCaches?.().catch(()=>null),
+      (typeof GPDatabase.iterateTrackCaches==="function"
+        ? GPDatabase.iterateTrackCaches(indexCacheRecord).then(count=>count>0)
+        : GPDatabase.getAllTrackCaches?.().then(rows=>{if(Array.isArray(rows))rows.forEach(indexCacheRecord);return Array.isArray(rows)&&rows.length>0;})
+      ).catch(()=>false),
       GPDatabase.getAllTrackFeatures?.().catch(()=>[])
     ]);
-    if(!Array.isArray(allCaches)||allCaches.length===0){
+    if(!hasCacheRows||cacheByKey.size===0){
       return addFiles(audioFiles,{quiet:true,pickTrack:options.pickTrack});
-    }
-    const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
-    for(let i=0;i<allCaches.length;i++){
-      const rec=allCaches[i];
-      if(!rec?.contentKey||!rec.metadata)continue;
-      cacheByKey.set(rec.contentKey,rec);
-      if(rec.fileIdentity)cacheByFileId.set(rec.fileIdentity,rec);
     }
     if(Array.isArray(allFeatures)){
       for(let i=0;i<allFeatures.length;i++){
@@ -10153,8 +10811,9 @@ window.GPModules.register = function register(name,factory){
     const oldUrls=new Set([track.coverUrl,track.thumbUrl].filter(url=>typeof url==="string"&&url.startsWith("blob:")));
     const nextCoverUrl=coverBlob?URL.createObjectURL(coverBlob):null;
     const nextThumbUrl=(thumbBlob||coverBlob)?URL.createObjectURL(thumbBlob||coverBlob):null;
-    track.coverUrl=nextCoverUrl;
-    track.thumbUrl=nextThumbUrl;
+    track.hasCover=Boolean(coverBlob);track.hasThumb=Boolean(thumbBlob||coverBlob);
+    if(nextCoverUrl)registerTrackArtworkUrl(track,"cover",nextCoverUrl);else track.coverUrl=null;
+    if(nextThumbUrl)registerTrackArtworkUrl(track,"thumb",nextThumbUrl);else track.thumbUrl=null;
     oldUrls.forEach(url=>{
       if(url!==nextCoverUrl&&url!==nextThumbUrl){
         retireArtworkUrl(url);
@@ -10170,6 +10829,7 @@ window.GPModules.register = function register(name,factory){
     if(!track?.file||!track.contentKey)throw new Error("Local file is unavailable");
     if(typeof bindHistoryIdentityBeforeMetadataChange==="function")bindHistoryIdentityBeforeMetadataChange(track);
     const file=track.file,parsed=parseName(file.name),previous=await GPDatabase.getTrackCache(track.contentKey).catch(()=>null);
+    try{
     const [embeddedMetadata,duration,coverTempUrl]=await Promise.all([
       extractFileMetadata(file),probeTrackDuration(track.url),extractEmbeddedCover(file)
     ]);
@@ -10201,9 +10861,13 @@ window.GPModules.register = function register(name,factory){
       coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,addedAt:track.addedAt,metadataRescannedAt:Date.now(),updatedAt:Date.now()
     });
     await GPDatabase.saveTrackCache(record);
+    record.coverBlob=null;record.thumbBlob=null;
     track.identityLinks=record.identityLinks;track.metadataVersions=metadataVersions;
     const after=JSON.stringify({title,artist,album:embeddedMetadata.album||null,date:embeddedMetadata.date||null,genre,duration:Math.round(track.duration*1000)});
     return {changed:before!==after,genreFound:Boolean(genre)};
+    }finally{
+      releaseFileProbeCache(file);
+    }
   }
   async function rescanImportedLibrary(onProgress){
     if(metadataRescanRunning)throw new Error("Metadata rescan already running");
@@ -10431,6 +11095,7 @@ window.GPModules.register = function register(name,factory){
     if(autoplay===false)queueAlignOnNextPlayback=true;
     const t = playlist[idx];
     if(t?.isStudyTrack&&!t.coverUrl&&typeof ensureStudyTrackCover==="function")ensureStudyTrackCover(t);
+    else if(typeof hydrateActiveTrackArtwork==="function")hydrateActiveTrackArtwork(t);
     audio.src = ensureTrackMediaURL(t);
     if(audioCtx)applyDeckNormalization(activeIdx,t);
     lastTimeMark = 0;
@@ -10452,6 +11117,7 @@ window.GPModules.register = function register(name,factory){
     const standby = decks[toIdx];
     const t = playlist[idx];
     if(t?.isStudyTrack&&!t.coverUrl&&typeof ensureStudyTrackCover==="function")ensureStudyTrackCover(t);
+    else if(typeof hydrateActiveTrackArtwork==="function")hydrateActiveTrackArtwork(t);
     ensureTrackMediaURL(t);
     const now = audioCtx.currentTime, dur = Number.isFinite(durationOverride)?Math.max(.018,durationOverride):crossfadeSeconds;
     const gFrom = deckGains[fromIdx], gTo = deckGains[toIdx];
@@ -10933,37 +11599,67 @@ window.GPModules.register = function register(name,factory){
   function trackHistoryIds(track){
     return new Set([spectrumHistoryKey(track),track?.spectrumId,track?.audioEssenceKey,track?.contentKey,...(track?.legacyContentKeys||[])].filter(Boolean));
   }
-  function findMatchingHistoryEntryKeys(store,track,ownedStableKeys=null,uniqueTitleOwners=null){
+  let historyLookupCache={revision:-1,songs:null,index:null};
+  function getHistoryLookupIndex(store){
     const songs=store?.songs||{};
-    const stable=spectrumHistoryKey(track),legacy=trackKey(track),trackIds=trackHistoryIds(track);
-    const candidates=historyIdentityCandidates(track,songs[stable]||null);
-    const matches=[];
-    const add=key=>{if(key&&Object.prototype.hasOwnProperty.call(songs,key)&&!matches.includes(key))matches.push(key);};
-    add(stable);add(legacy);
+    if(historyLookupCache.songs===songs&&historyLookupCache.revision===historyStoreRevision&&historyLookupCache.index)return historyLookupCache.index;
+    const byId=new Map(),byTitle=new Map(),metaByKey=new Map();
+    const addMap=(map,k,val)=>{if(!k)return;let list=map.get(k);if(!list){list=[];map.set(k,list);}list.push(val);};
     for(const [key,entry] of Object.entries(songs)){
-      if(!entry||matches.includes(key))continue;
+      if(!entry)continue;
       const identity=entry.identity||{};
       const entryIds=[key,identity.spectrumId,identity.audioEssenceKey,entry.spectrumId,...(identity.legacyContentKeys||[])].filter(Boolean);
-      if(entryIds.some(id=>trackIds.has(id))){add(key);continue;}
-      const ownedByOther=ownedStableKeys&&key!==stable&&(ownedStableKeys.has(key)||(identity.spectrumId&&ownedStableKeys.has(identity.spectrumId)&&!trackIds.has(identity.spectrumId)));
-      if(ownedByOther)continue;
       const keyParts=key.includes("||")?key.split("||"):[];
       const rawEntryArtists=[entry.artist,keyParts[0],...(identity.artistAliases||[])].filter(Boolean);
       const rawEntryTitles=[entry.title,keyParts.slice(1).join("||"),...(identity.titleAliases||[])].filter(Boolean);
       const entryArtists=Array.from(new Set(rawEntryArtists.flatMap(historyArtistTokens)));
       const entryTitles=Array.from(new Set(rawEntryTitles.flatMap(historyTitleTokens)));
-      if(!entryTitles.some(title=>candidates.titles.has(title)))continue;
-      const entryHasVersion=rawEntryTitles.some(historyHasDistinctVersionTag);
-      if(entryHasVersion!==candidates.hasVersionTag)continue;
-      if(artistsCompatible(candidates.artists,entryArtists)){add(key);continue;}
-      const durationOk=!(Number(entry.duration)>0&&Number(track?.duration)>0)||Math.abs(Number(entry.duration)-Number(track.duration))<=5;
-      if(uniqueTitleOwners&&durationOk&&entryTitles.some(title=>uniqueTitleOwners.get(title)===stable))add(key);
+      const meta={key,entry,spectrumId:identity.spectrumId||entry.spectrumId||null,entryArtists,entryTitles,hasVersionTag:rawEntryTitles.some(historyHasDistinctVersionTag),duration:Number(entry.duration)||0};
+      metaByKey.set(key,meta);
+      entryIds.forEach(id=>addMap(byId,id,key));
+      entryTitles.forEach(title=>addMap(byTitle,title,key));
+    }
+    const index={byId,byTitle,metaByKey};
+    historyLookupCache={revision:historyStoreRevision,songs,index};
+    return index;
+  }
+  function findMatchingHistoryEntryKeys(store,track,ownedStableKeys=null,uniqueTitleOwners=null,lookupIndex=null,precomputedCandidates=null){
+    const songs=store?.songs||{};
+    const stable=spectrumHistoryKey(track),legacy=trackKey(track),trackIds=trackHistoryIds(track);
+    const candidates=precomputedCandidates||historyIdentityCandidates(track,songs[stable]||null);
+    const matches=[],matchSet=new Set();
+    const add=key=>{if(key&&Object.prototype.hasOwnProperty.call(songs,key)&&!matchSet.has(key)){matchSet.add(key);matches.push(key);}};
+    add(stable);add(legacy);
+    const index=lookupIndex||getHistoryLookupIndex(store);
+    const candidateKeys=new Set();
+    for(const id of trackIds){
+      const hit=index.byId.get(id);
+      if(hit)for(let i=0;i<hit.length;i++)candidateKeys.add(hit[i]);
+    }
+    for(const title of candidates.titles){
+      const hit=index.byTitle.get(title);
+      if(hit)for(let i=0;i<hit.length;i++)candidateKeys.add(hit[i]);
+    }
+    for(const key of candidateKeys){
+      if(matchSet.has(key))continue;
+      const meta=index.metaByKey.get(key);
+      if(!meta)continue;
+      const entry=meta.entry,identity=entry.identity||{};
+      const entryIds=[key,identity.spectrumId,identity.audioEssenceKey,entry.spectrumId,...(identity.legacyContentKeys||[])].filter(Boolean);
+      if(entryIds.some(id=>trackIds.has(id))){add(key);continue;}
+      const ownedByOther=ownedStableKeys&&key!==stable&&(ownedStableKeys.has(key)||(meta.spectrumId&&ownedStableKeys.has(meta.spectrumId)&&!trackIds.has(meta.spectrumId)));
+      if(ownedByOther)continue;
+      if(!meta.entryTitles.some(title=>candidates.titles.has(title)))continue;
+      if(meta.hasVersionTag!==candidates.hasVersionTag)continue;
+      if(artistsCompatible(candidates.artists,meta.entryArtists)){add(key);continue;}
+      const durationOk=!(meta.duration>0&&Number(track?.duration)>0)||Math.abs(meta.duration-Number(track.duration))<=5;
+      if(uniqueTitleOwners&&durationOk&&meta.entryTitles.some(title=>uniqueTitleOwners.get(title)===stable))add(key);
     }
     return matches;
   }
-  function findHistoryEntryKey(store,track){
+  function findHistoryEntryKey(store,track,lookupIndex=null){
     const stable=spectrumHistoryKey(track),legacy=trackKey(track);if(store.songs[stable])return stable;if(store.songs[legacy])return legacy;
-    return findMatchingHistoryEntryKeys(store,track)[0]||null;
+    return findMatchingHistoryEntryKeys(store,track,null,null,lookupIndex)[0]||null;
   }
   function mergeHistoryEntries(target,source){
     if(!source||target===source)return target;
@@ -11034,19 +11730,26 @@ window.GPModules.register = function register(name,factory){
   function syncHistoryMetadataForPlaylist(){
     const store=loadHistoryStore();let changed=false;
     const ownedStableKeys=new Set(),uniqueTitleOwners=new Map();
-    playlist.forEach(t=>{
-      const stable=spectrumHistoryKey(t);if(!stable)return;
+    const lookupIndex=getHistoryLookupIndex(store);
+    const trackCandidates=new Array(playlist.length);
+    for(let i=0;i<playlist.length;i++){
+      const t=playlist[i];
+      const stable=spectrumHistoryKey(t);if(!stable)continue;
       ownedStableKeys.add(stable);
-      const {titles}=historyIdentityCandidates(t,store.songs?.[stable]||null);
-      titles.forEach(title=>{
+      const candidates=historyIdentityCandidates(t,store.songs?.[stable]||null);
+      trackCandidates[i]=candidates;
+      candidates.titles.forEach(title=>{
         if(!uniqueTitleOwners.has(title))uniqueTitleOwners.set(title,stable);
         else if(uniqueTitleOwners.get(title)!==stable)uniqueTitleOwners.set(title,null);
       });
-    });
-    playlist.forEach(t=>{
-      const key=spectrumHistoryKey(t),matchedKeys=findMatchingHistoryEntryKeys(store,t,ownedStableKeys,uniqueTitleOwners);
-      if(!matchedKeys.length)return;
-      const before=JSON.stringify(store.songs[key]||null);
+    }
+    for(let i=0;i<playlist.length;i++){
+      const t=playlist[i];
+      const key=spectrumHistoryKey(t),matchedKeys=findMatchingHistoryEntryKeys(store,t,ownedStableKeys,uniqueTitleOwners,lookupIndex,trackCandidates[i]);
+      if(!matchedKeys.length)continue;
+      const existing=store.songs[key];
+      if(matchedKeys.length===1&&matchedKeys[0]===key&&existing&&existing.daily&&Number.isFinite(Number(existing.legacyUndatedPlayCount))&&existing.artist===t.artist&&existing.title===t.title&&(existing.album||null)===(t.album||existing.album||null)&&(existing.genre||null)===(t.genre||existing.genre||null))continue;
+      const before=JSON.stringify(existing||null);
       matchedKeys.forEach(sourceKey=>{
         if(sourceKey===key)return;
         if(store.songs[key])mergeHistoryEntries(store.songs[key],store.songs[sourceKey]);
@@ -11057,8 +11760,9 @@ window.GPModules.register = function register(name,factory){
       const entry=ensureSongEntry(store,key,t);
       entry.artist=t.artist;entry.title=t.title;entry.album=t.album||entry.album||null;entry.genre=t.genre||entry.genre||null;
       if(before!==JSON.stringify(entry))changed=true;
-    });
+    }
     if(changed){
+      historyLookupCache={revision:-1,songs:null,index:null};
       invalidateHistoryTrackIndex();
       saveHistoryStore(store,true);
       if($(".view[data-view=\"history\"]")?.classList.contains("active"))scheduleHistoryRender();
@@ -11332,15 +12036,16 @@ window.GPModules.register = function register(name,factory){
     return dated+(legacySeconds>0?(duration>0?Math.max(1,Math.floor(legacySeconds/(duration*.75))):1):0);
   }
   function getLibraryPlayCounts(){
-    const store=loadHistoryStore(),counts=new Map();
-    playlist.forEach(track=>{
-      const key=findHistoryEntryKey(store,track),entry=key?store.songs[key]:null;
+    const store=loadHistoryStore(),lookupIndex=getHistoryLookupIndex(store),counts=new Map();
+    for(let i=0;i<playlist.length;i++){
+      const track=playlist[i];
+      const key=findHistoryEntryKey(store,track,lookupIndex),entry=key?store.songs[key]:null;
       counts.set(track.id,entry?sumPlayCountRange(entry,null,Number(track.duration)||Number(entry.duration)||0):0);
-    });
+    }
     return counts;
   }
   let historyTrackIndex=null;
-  function invalidateHistoryTrackIndex(){historyTrackIndex=null;historyRenderedSignatures.clear();}
+  function invalidateHistoryTrackIndex(){historyTrackIndex=null;historyLookupCache={revision:-1,songs:null,index:null};historyRenderedSignatures.clear();}
   function getHistoryTrackIndex(){
     if(historyTrackIndex)return historyTrackIndex;
     const byKey=new Map(),byAlias=new Map(),coverByKey=new Map();
@@ -11420,16 +12125,18 @@ window.GPModules.register = function register(name,factory){
     let topArtist="—",topArtistSeconds=0;artistTotals.forEach((seconds,name)=>{if(seconds>topArtistSeconds){topArtistSeconds=seconds;topArtist=name;}});
     const topArtistEl=$("#historyStatTopArtist");if(topArtistEl)topArtistEl.textContent=topArtist;
     const historyIndex=getHistoryTrackIndex(),fallback=`<svg class="single-alpha-icon rounded-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="18" r="3"/><path d="M9 17V5l12-2v12"/><circle cx="18" cy="16" r="3"/></svg>`;
-    const coverFor=s=>{const normalized=normalizeHistoryArtistToken(s.artist)+"||"+normalizeHistoryExactToken(s.title);return historyIndex.coverByKey.get(s.historyKey)||historyIndex.coverByKey.get(normalized)||s.track?.thumbUrl||s.track?.coverUrl||null;};
+    const coverFor=s=>{if(s.track)return s.track.thumbUrl||s.track.coverUrl||null;const normalized=normalizeHistoryArtistToken(s.artist)+"||"+normalizeHistoryExactToken(s.title);return historyIndex.coverByKey.get(s.historyKey)||historyIndex.coverByKey.get(normalized)||null;};
     const top3=ranked.slice(0,3),ranks4to10=ranked.slice(3,10),ranks11to50=ranked.slice(10,50),maxSec=ranked[0].rangeSeconds||1,podiumOrder=[top3[1],top3[0],top3[2]];
-    const podium=`<div class="podium">${podiumOrder.map(s=>{if(!s)return `<div class="podium-item podium-empty"></div>`;const rank=s===top3[0]?1:s===top3[1]?2:3,cover=coverFor(s);return `<div class="podium-item rank${rank}"><div class="podium-cover-wrap">${cover?`<img src="${cover}" class="podium-cover" loading="lazy" decoding="async">`:`<div class="podium-cover-fallback">${fallback}</div>`}<div class="podium-medal">${rank}</div></div><div class="podium-name">${escapeHtml(s.title)}</div><div class="podium-artist">${escapeHtml(s.artist)}</div><div class="podium-time">${fmtDuration(s.rangeSeconds)}</div></div>`;}).join("")}</div>`;
-    const rankRows=(items,startRank)=>items.map((s,i)=>{const cover=coverFor(s);return `<div class="top-row"><div class="top-rank">${startRank+i}</div><div class="top-row-main">${cover?`<img src="${cover}" class="track-thumb" loading="lazy" decoding="async">`:`<div class="track-thumb">${fallback}</div>`}<div class="top-info"><div class="t-title">${escapeHtml(s.title)}</div><div class="t-artist">${escapeHtml(s.artist)}</div></div></div><div class="top-row-metrics"><div class="top-bar-wrap"><div class="top-bar-fill" style="width:${(s.rangeSeconds/maxSec*100).toFixed(0)}%"></div></div><div class="top-meta"><span>${fmtDuration(s.rangeSeconds)}</span></div></div></div>`;}).join("");
+    const artAttrFor=(s,kind)=>{const idx=s.track?playlist.indexOf(s.track):-1;return idx>=0&&(s.track.hasThumb||s.track.hasCover)?` data-art-idx="${idx}" data-art-kind="${kind}"`:"";};
+    const podium=`<div class="podium">${podiumOrder.map(s=>{if(!s)return `<div class="podium-item podium-empty"></div>`;const rank=s===top3[0]?1:s===top3[1]?2:3,cover=coverFor(s);return `<div class="podium-item rank${rank}"><div class="podium-cover-wrap">${cover?`<img src="${cover}" class="podium-cover" loading="lazy" decoding="async">`:`<div class="podium-cover-fallback"${artAttrFor(s,"cover")}>${fallback}</div>`}<div class="podium-medal">${rank}</div></div><div class="podium-name">${escapeHtml(s.title)}</div><div class="podium-artist">${escapeHtml(s.artist)}</div><div class="podium-time">${fmtDuration(s.rangeSeconds)}</div></div>`;}).join("")}</div>`;
+    const rankRows=(items,startRank)=>items.map((s,i)=>{const cover=coverFor(s);return `<div class="top-row"><div class="top-rank">${startRank+i}</div><div class="top-row-main">${cover?`<img src="${cover}" class="track-thumb" loading="lazy" decoding="async">`:`<div class="track-thumb"${artAttrFor(s,"thumb")}>${fallback}</div>`}<div class="top-info"><div class="t-title">${escapeHtml(s.title)}</div><div class="t-artist">${escapeHtml(s.artist)}</div></div></div><div class="top-row-metrics"><div class="top-bar-wrap"><div class="top-bar-fill" style="width:${(s.rangeSeconds/maxSec*100).toFixed(0)}%"></div></div><div class="top-meta"><span>${fmtDuration(s.rangeSeconds)}</span></div></div></div>`;}).join("");
     const rankHeading=`<div class="history-ranks-heading"><span>${tr("歌曲","Song")}</span><span>${tr("时长","Duration")}</span></div>`;
     const leftMarkup=`<div class="history-ranking-kicker"><span class="history-kicker-wide">${tr("Top 10","Top 10")}</span><span class="history-kicker-narrow">${tr("Top 50","Top 50")}</span></div>${podium}`;
     const leftRows=rankRows(ranks4to10,4),rightRows=rankRows(ranks11to50,11);
     const leftRanksMarkup=`${rankHeading}<div class="history-rank-rows">${leftRows||`<div class="history-ranking-caption">${tr("暂无更多歌曲","No more songs in this range")}</div>`}</div>`;
     const rightRanksMarkup=`<div class="history-ranking-kicker">${tr("11–50","11–50")}</div>${rankHeading}<div class="history-rank-rows">${rightRows||`<div class="history-ranking-caption">${tr("暂无更多歌曲","No more songs in this range")}</div>`}</div>`;
     setBatchedScrollHTML(topList,`<div class="history-ranking-grid"><div class="history-ranking-left" id="historyRankingLeft" data-gp-sse><section class="history-top10" id="historyTop3">${leftMarkup}</section><section class="history-left-ranks" id="historyRanks4to10">${leftRanksMarkup}</section></div><section class="history-ranks-list" id="historyRanks11to50" data-gp-sse>${rightRanksMarkup}</section></div>`);
+    if(typeof scheduleVisibleArtworkHydration==="function")scheduleVisibleArtworkHydration(topList);
   }
   function chooseNeuralWindow(store){
     const candidates=[7,14,21,30,45],thresholds={7:[1200,2],14:[1800,3],21:[2400,4],30:[3000,5],45:[3600,6]};
@@ -13666,7 +14373,7 @@ window.GPModules.register = function register(name,factory){
   });
   const engines=Object.freeze({audio:audioEngine,bionic:bionicEngine,recognition:recognitionEngine,spectrum:spectrumAnalyzer,spatial:spatialRuntime,motion:motionEngine});
   const context=GPModules.createAppContext({store,bus,actions,selectors,contracts,adapters,engines,services});
-  const publicFacade=Object.freeze({generation:8,version:"8.1.3",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
+  const publicFacade=Object.freeze({generation:8,version:"8.2.0",architecture:"Peregrine Lake",genreRelations:GP.genreRelations,engines:Object.freeze({core:"GP Core 4.3 — Kinetic Runtime",bionic:"GP Bionic Engine 1.0 — Intelligence Core",fusion:`GP Fusion Engine ${GP_FUSION_ENGINE_VERSION} — Playlist Flow`,motion:"GP Motion Engine 4.2 — Kinetic Motion",spatial:"GP Spatial Engine 1.1 — Room",spectrum:`GP Spectrum Engine ${GP_SPECTRUM_ENGINE_VERSION} — Signal`,neural:`GP Neural Engine ${GP_NEURAL_ENGINE_VERSION} — Listening DNA`}),commands:Object.freeze({play:playbackService.play,pause:playbackService.pause,next:playbackService.next,previous:playbackService.previous,chooseDefaultMusicFolder,chooseDefaultStudyFolder,setStudyMode,toggleStudyMode:()=>setStudyMode(!studyModeActive,{interactive:true}),isStudyMode:()=>studyModeActive}),selectors,getState:store.getState});
   window.GP=publicFacade;
   /* Resume where you left off, paused (as CinemaX does): the song and the place in it, the manual queue, the page and the side
      panel. Saved as you go under glassPlayerSession; songs are found again by their audio identity (contentKey), as track ids

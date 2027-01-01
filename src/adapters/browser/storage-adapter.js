@@ -69,7 +69,33 @@
     }
     get(storeName,key){return this.run(storeName,"readonly",store=>store.get(key));}
     getByIndex(storeName,indexName,key){return this.run(storeName,"readonly",store=>store.index(indexName).get(key));}
+    getAllByIndex(storeName,indexName,key){return this.run(storeName,"readonly",store=>store.index(indexName).getAll(key));}
     getAll(storeName){return this.run(storeName,"readonly",store=>store.getAll());}
+    getAllKeys(storeName){return this.run(storeName,"readonly",store=>store.getAllKeys());}
+    count(storeName){return this.run(storeName,"readonly",store=>store.count());}
+    async iterate(storeName,mode,onRow,options={}){
+      const db=await this.open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction(storeName,mode);
+        const store=transaction.objectStore(storeName);
+        const source=options.indexName?store.index(options.indexName):store;
+        const limit=Number.isFinite(options.limit)&&options.limit>0?options.limit:Infinity;
+        let seen=0,settled=false;
+        const finish=()=>{if(!settled){settled=true;resolve(seen);}};
+        const request=source.openCursor(options.range??null,options.direction||"next");
+        request.onsuccess=()=>{
+          const cursor=request.result;
+          if(!cursor){finish();return;}
+          let keepGoing;
+          try{keepGoing=onRow(cursor.value,cursor.key,cursor.primaryKey);}catch(error){transaction.abort();if(!settled){settled=true;reject(error);}return;}
+          seen++;
+          if(keepGoing===false||seen>=limit){finish();return;}
+          cursor.continue();
+        };
+        request.onerror=()=>{if(!settled){settled=true;reject(request.error||new Error("IndexedDB cursor failed"));}};
+        transaction.onabort=()=>{if(!settled){settled=true;reject(transaction.error||new Error("IndexedDB transaction aborted"));}};
+      });
+    }
     async putMany(storeName,rows){
       const db=await this.open();
       return new Promise((resolve,reject)=>{
@@ -92,7 +118,8 @@
     getTrackFeatures(contentKey){return this.requireAdapter().get("trackFeatures",contentKey);},
     saveTrackFeatures(record){return this.requireAdapter().put("trackFeatures",record);},
     deleteTrackFeatures(contentKey){return this.requireAdapter().delete("trackFeatures",contentKey);},
-    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},getAllTrackCaches(){return this.requireAdapter().getAll("trackCache");},getAllTrackFeatures(){return this.requireAdapter().getAll("trackFeatures");},
+    getTrackCache(contentKey){return this.requireAdapter().get("trackCache",contentKey);},getAllTrackCaches(){return this.requireAdapter().getAll("trackCache");},getAllTrackCacheKeys(){return this.requireAdapter().getAllKeys("trackCache");},iterateTrackCaches(onRow){return this.requireAdapter().iterate("trackCache","readonly",onRow);},getAllTrackFeatures(){return this.requireAdapter().getAll("trackFeatures");},
+    countStore(storeName){return this.requireAdapter().count(storeName);},
     getTrackCacheByFileIdentity(fileIdentity){return this.requireAdapter().getByIndex("trackCache","fileIdentity",fileIdentity);},
     getTrackCacheByEssenceKey(audioEssenceKey){return this.requireAdapter().getByIndex("trackCache","audioEssenceKey",audioEssenceKey);},
     getTrackCacheBySpectrumId(spectrumId){return this.requireAdapter().getByIndex("trackCache","spectrumId",spectrumId);},
@@ -101,6 +128,21 @@
     saveTrackCache(record){return this.requireAdapter().put("trackCache",record);},
     addBehaviorEvent(event){return this.requireAdapter().put("behaviorEvents",event);},
     getBehaviorEvents(){return this.requireAdapter().getAll("behaviorEvents");},
+    getBehaviorEventsByType(type){return this.requireAdapter().getAllByIndex("behaviorEvents","type",type);},
+    async getRecentBehaviorEvents(minTimestamp=0,limit=12000){
+      const ad=this.requireAdapter();
+      if(typeof ad.iterate!=="function"){
+        const all=await ad.getAll("behaviorEvents")||[];
+        return all.filter(ev=>(Number(ev?.timestamp)||0)>=minTimestamp).sort((a,b)=>(Number(a?.timestamp)||0)-(Number(b?.timestamp)||0)).slice(-limit);
+      }
+      const range=(typeof IDBKeyRange!=="undefined"&&minTimestamp>0)?IDBKeyRange.lowerBound(minTimestamp):null;
+      const rows=[];
+      await ad.iterate("behaviorEvents","readonly",value=>{
+        if(value&&(Number(value.timestamp)||0)>=minTimestamp)rows.push(value);
+      },{indexName:"timestamp",range,direction:"prev",limit});
+      rows.reverse();
+      return rows;
+    },
     saveUserModel(model){return this.requireAdapter().put("userModel",model);},
     getUserModel(id){return this.requireAdapter().get("userModel",id||"default");},
     saveRecommendations(record){return this.requireAdapter().put("recommendations",record);},
@@ -289,7 +331,14 @@
       return{
         async add(row,size=0){
           if(row.folderHandle)return;   // a folder's permission belongs to the browser it was granted in
-          local??=new Map((await adapter().getAll(store)).map(item=>[item[keyPath],stamp(item)]));
+          if(!local){
+            local=new Map();
+            if(typeof adapter().iterate==="function"){
+              await adapter().iterate(store,"readonly",item=>{if(item)local.set(item[keyPath],stamp(item));});
+            }else{
+              (await adapter().getAll(store)).forEach(item=>local.set(item[keyPath],stamp(item)));
+            }
+          }
           const known=local.get(row[keyPath]);
           if(!replace&&known!==undefined&&known>=stamp(row))return;
           batch.push(row);bytes+=size;
@@ -299,9 +348,12 @@
       };
     }
     async function localIsEmpty(){
-      const [tracks,events]=await Promise.all([adapter().getAll("trackCache"),adapter().getAll("behaviorEvents")]);
+      const ad=adapter();
+      const [trackCount,eventCount]=typeof ad.count==="function"
+        ? await Promise.all([ad.count("trackCache"),ad.count("behaviorEvents")])
+        : await Promise.all([ad.getAll("trackCache").then(r=>r.length),ad.getAll("behaviorEvents").then(r=>r.length)]);
       const history=parseLocal(HISTORY);
-      return !tracks.length&&!events.length&&!Object.keys(history?.songs||{}).length;
+      return !trackCount&&!eventCount&&!Object.keys(history?.songs||{}).length;
     }
     async function pullFromDisk(manifest,replace){
       const total=weigh(manifest.counts||{});
@@ -321,8 +373,11 @@
     }
     // What came back, for the message once the page has reloaded
     async function summary(){
-      const [tracks,events]=await Promise.all([adapter().getAll("trackCache"),adapter().getAll("behaviorEvents")]);
-      return{tracks:tracks.length,events:events.length,songs:Object.keys(parseLocal(HISTORY)?.songs||{}).length};
+      const ad=adapter();
+      const [trackCount,eventCount]=typeof ad.count==="function"
+        ? await Promise.all([ad.count("trackCache"),ad.count("behaviorEvents")])
+        : await Promise.all([ad.getAll("trackCache").then(r=>r.length),ad.getAll("behaviorEvents").then(r=>r.length)]);
+      return{tracks:trackCount,events:eventCount,songs:Object.keys(parseLocal(HISTORY)?.songs||{}).length};
     }
     async function markFinished(){sessionStorage.setItem(FINISHED,JSON.stringify(await summary()));}
     function takeFinished(){
@@ -356,28 +411,44 @@
       }else if(base&&base!==knownRevision()){setState("conflict");return false;}
       if(!base&&await localIsEmpty())return false;
       if(!coverRefs)await loadCoverRefs();
-      const docs={},counts={};
+      const counts={},files={};
+      const encoder=new TextEncoder();
+      let changed=!base;
+      const flushDoc=async(name,text)=>{
+        files[name]=await hashOf(encoder.encode(text));
+        if(files[name]===manifest?.files?.[name])return;
+        await writeDisk(name,text);
+        changed=true;
+      };
+      const ad=adapter();
       for(const store of Object.keys(STORES)){
-        const rows=(await adapter().getAll(store)).filter(row=>!row.folderHandle);
+        if(store==="trackCache"&&typeof ad.getAllKeys==="function"){
+          const keys=await ad.getAllKeys(store),parts=[];
+          for(let index=0;index<keys.length;index++){
+            const row=await ad.get(store,keys[index]);
+            if(!row||row.folderHandle)continue;
+            row.coverBlob=await coverRef(row,"coverBlob");row.thumbBlob=await coverRef(row,"thumbBlob");
+            parts.push(JSON.stringify(row));
+            if(!(index%10))progress(index/Math.max(1,keys.length)*100,"disk",index,keys.length);
+          }
+          counts[store]=parts.length;
+          await flushDoc(`${store}.json`,`[\n${parts.join(",\n")}\n]`);
+          parts.length=0;
+          continue;
+        }
+        const rows=(await ad.getAll(store)).filter(row=>!row.folderHandle);
         if(store==="trackCache")for(let index=0;index<rows.length;index++){
           const row=rows[index];
           row.coverBlob=await coverRef(row,"coverBlob");row.thumbBlob=await coverRef(row,"thumbBlob");
           if(!(index%10))progress(index/rows.length*100,"disk",index,rows.length);
         }
-        docs[`${store}.json`]=docText(rows);counts[store]=rows.length;
+        counts[store]=rows.length;
+        await flushDoc(`${store}.json`,docText(rows));
       }
       if(!diskLocal&&base)diskLocal=await readDisk("local.json").catch(()=>null);
       const localPayload={...(diskLocal&&typeof diskLocal==="object"?diskLocal:{}),[HISTORY]:GPBrowserStorage.getLocal(HISTORY),[PREFS]:GPBrowserStorage.getLocal(PREFS),[SIDEBAR]:GPBrowserStorage.getLocal(SIDEBAR)};
       for(const key of [PLAYLISTS,FAVORITES]){const val=GPBrowserStorage.getLocal(key);if(val!=null)localPayload[key]=val;}
-      docs["local.json"]=JSON.stringify(localPayload);
-      const files={};
-      let changed=!base;
-      for(const [name,text] of Object.entries(docs)){
-        files[name]=await hashOf(new TextEncoder().encode(text));
-        if(files[name]===manifest?.files?.[name])continue;
-        await writeDisk(name,text);
-        changed=true;
-      }
+      await flushDoc("local.json",JSON.stringify(localPayload));
       if(!changed)return false;
       const next={format:1,revision:base+1,savedAt:Date.now(),files,counts};
       try{
@@ -448,22 +519,35 @@
     }
     // One record to a line, in parts, so the size of a library never hits the limit on one string. It's still ordinary JSON
     async function exportFile(onProgress){
-      const local={};
-      const rowsByStore={};
-      for(const store of Object.keys(STORES))rowsByStore[store]=await adapter().getAll(store);
-      const total=weigh(Object.fromEntries(Object.entries(rowsByStore).map(([store,rows])=>[store,rows.length])));
-      const rowTotal=Object.values(rowsByStore).reduce((sum,rows)=>sum+rows.length,0);
+      const local={},ad=adapter();
+      const storeNames=Object.keys(STORES);
+      const countMap={};
+      for(const store of storeNames){
+        countMap[store]=typeof ad.count==="function"?await ad.count(store):(await ad.getAll(store)).length;
+      }
+      const total=weigh(countMap);
+      const rowTotal=Object.values(countMap).reduce((sum,len)=>sum+len,0);
       let done=0,count=0;
       for(const key of [HISTORY,PREFS,SIDEBAR]){const value=GPBrowserStorage.getLocal(key);if(value!=null)local[key]=value;}
       const parts=[`{"format":"${FORMAT}","version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"localStorage":${JSON.stringify(local)},"indexedDB":{"${DB_NAME}":{"version":${DB_VERSION},"stores":{\n`];
       let firstStore=true;
-      for(const store of Object.keys(STORES)){
+      for(const store of storeNames){
         parts.push(`${firstStore?"":",\n"}"${store}":[\n`);firstStore=false;
-        const rows=rowsByStore[store];
-        for(let index=0;index<rows.length;index++){
-          parts.push(`${index?",\n":""}${JSON.stringify(await encode(rows[index]))}`);
-          done+=rowWeight(store);count++;
-          if(!(count%10)){onProgress?.({percent:done/total*100,phase:"export",completed:count,total:rowTotal});await nextPaint();}
+        if(typeof ad.getAllKeys==="function"){
+          const keys=await ad.getAllKeys(store);
+          for(let index=0;index<keys.length;index++){
+            const row=await ad.get(store,keys[index]);
+            parts.push(`${index?",\n":""}${JSON.stringify(await encode(row))}`);
+            done+=rowWeight(store);count++;
+            if(!(count%10)){onProgress?.({percent:done/total*100,phase:"export",completed:count,total:rowTotal});await nextPaint();}
+          }
+        }else{
+          const rows=await ad.getAll(store);
+          for(let index=0;index<rows.length;index++){
+            parts.push(`${index?",\n":""}${JSON.stringify(await encode(rows[index]))}`);
+            done+=rowWeight(store);count++;
+            if(!(count%10)){onProgress?.({percent:done/total*100,phase:"export",completed:count,total:rowTotal});await nextPaint();}
+          }
         }
         parts.push("\n]");
       }

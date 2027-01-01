@@ -647,6 +647,7 @@ input[type="range"]:not(.eq-slider).dragging::-webkit-slider-thumb{ margin-top:-
   .track-list{ max-height:none; flex:1; min-height:0; overflow-y:auto; }
   #trackList>.track-item{ content-visibility:auto; contain:layout paint style; contain-intrinsic-size:auto 56px; }
   #miniQueueList>.track-item{ contain:layout paint style; }
+  .gp-vspacer{ display:block; width:100%; flex:0 0 auto; grid-column:1/-1; min-height:0; pointer-events:none; margin:0; padding:0; }
   .empty-state{ text-align:center; padding:50px 20px; color:var(--text-tertiary); }
   .empty-state svg{ width:42px; height:42px; margin-bottom:10px; opacity:.5; }
   .empty-state p{ margin:0; font-size:.9em; line-height:1.6; }

@@ -1011,6 +1011,135 @@ function testLibraryPlayCountSortAndLiveSyncRefresh() {
   assert.match(historySrc, /async function ctNodeFlushOutbox/, "background 30m CT Node sync outbox must remain intact");
 }
 
+async function testLargeLibraryScaleGuardsAndVersion820() {
+  // 1. Active version stays on 8.2.0 (Gen 8) while Gen 9 CT Music lives in changelog only
+  const mainSrc = source("src/bootstrap/main.js");
+  const bionicSrc = source("src/engines/bionic-engine.js");
+  const i18nSrc = source("src/data/i18n.js");
+  const indexSrc = source("index.html");
+  const releasesSrc = source("src/data/releases.js");
+  assert.match(mainSrc, /generation:8,version:"8\.2\.0"/, "main.js facade must report Gen 8 / 8.2.0");
+  assert.match(bionicSrc, /generation:8,\s*version:"8\.2\.0"/, "bionic-engine.js must report Gen 8 / 8.2.0");
+  assert.match(indexSrc, /版本 8\.2\.0/, "Settings About card must show 8.2.0");
+  assert.match(indexSrc, /当前版本 8\.2\.0 — LIGHTWEIGHT/, "Changelog badge must show 8.2.0 — LIGHTWEIGHT");
+  assert.match(indexSrc, /build\/app\.js\?v=8\.2\.0-r1/, "index.html must cache-bust build/app.js for 8.2.0");
+  assert.match(i18nSrc, /"当前版本 8\.2\.0 — LIGHTWEIGHT":"Current Version 8\.2\.0 — LIGHTWEIGHT"/, "i18n must translate 8.2.0 header");
+  assert.doesNotMatch(releasesSrc, /8\.1\.2 — CLEAN HISTORY|8\.1\.2 CLEAN HISTORY\.txt/, "stale 8.1.2 export labels must be updated to 8.2.0");
+  assert.match(releasesSrc, /const activeVersion=String\(window\.GP\?\.version\|\|"8\.2\.0"\)/, "renderChangelog must derive active selection from GP.version (8.2.0)");
+  assert.match(releasesSrc, /const activeIndex=releases\.findIndex\(r=>r\.version===activeVersion\);/, "renderChangelog must select 8.2.0 by default, not Gen 9");
+  for (const ver of ["9.0.0", "9.1.0", "9.2.0", "9.3.0", "9.4.0", "8.2.0"]) {
+    assert.match(releasesSrc, new RegExp(`version:"${ver.replace(/\./g, "\\.")}"`), `releases.js must contain ${ver}`);
+  }
+  assert.match(releasesSrc, /Gen 9 · CT Music/, "changelog tree must label Gen 9 as CT Music");
+
+  // 2. Storage, neural, audio & library scale invariants
+  const storageSrc = source("src/adapters/browser/storage-adapter.js");
+  assert.match(storageSrc, /getBehaviorEventsByType\(type\)/, "GPDatabase must expose indexed behavior lookup by type");
+  assert.match(storageSrc, /getRecentBehaviorEvents\(minTimestamp=0,limit=12000\)/, "GPDatabase must expose cursor-bounded recent behavior query");
+  assert.match(storageSrc, /iterateTrackCaches\(onRow\)/, "GPDatabase must expose cursor iteration for trackCache");
+  assert.doesNotMatch(section(storageSrc, "    async function localIsEmpty(){", "\n    async function pullFromDisk"), /getAll\("trackCache"\),adapter\(\)\.getAll\("behaviorEvents"\)/, "localIsEmpty must use count(), not full getAll()");
+
+  const neuralSrc = source("src/services/neural-runtime.js");
+  assert.match(neuralSrc, /GPDatabase\.getRecentBehaviorEvents\(cutoff,12000\)/, "buildUserPreferenceModel must bound reads with reverse timestamp cursor");
+
+  const audioSrc = source("src/engines/audio-engine.js");
+  assert.doesNotMatch(audioSrc, /Math\.max\(\.\.\.playlist\.map/, "trackNormalizationDb must loop instead of spreading large playlists");
+
+  const libSrc = source("src/services/library-runtime.js");
+  assert.match(libSrc, /const FILE_PROBE_PREFIX_CACHE_MAX=512\*1024;/, "fileProbeChunkCache prefix cache must be capped");
+  assert.match(libSrc, /releaseFileProbeCache\(file\)/, "addFiles and rescanTrackMetadata must release fileProbeChunkCache");
+  assert.doesNotMatch(section(libSrc, "  async function addFiles(", "\n  function saveMusicManifestFromPlaylist"), /mapWithConcurrency\(tracks,\d+,preloadTrackArtwork\)/, "addFiles must not eagerly decode all imported track artworks");
+  assert.match(libSrc, /const spectrumPendingQueue=\[\];/, "spectrum analysis must use a flat queue instead of recursive promise chaining");
+
+  // 3. LRU artwork cache bounds and eviction behavior
+  const lruStart = libSrc.indexOf("  const MAX_CACHED_THUMB_URLS=180;");
+  const lruEnd = libSrc.indexOf("\n  function stripCachedRecordBlobs");
+  const retired = [];
+  const lruTracks = Array.from({ length: 200 }, (_, i) => ({ id: i, contentKey: `k-${i}`, hasThumb: true, hasCover: true, thumbUrl: null, coverUrl: null }));
+  const lruSandbox = {
+    Map, Set, Promise, Array, Blob: class FakeBlob {},
+    playlist: lruTracks, currentIndex: 0,
+    URL: { createObjectURL: () => `blob:art-${retired.length}-${Math.random().toString(36).slice(2, 6)}` },
+    retireArtworkUrl: url => retired.push(url),
+    GPDatabase: { getTrackCache: async () => ({ thumbBlob: new lruSandbox.Blob(), coverBlob: new lruSandbox.Blob() }) },
+    ensureStudyTrackCover: async () => null,
+    requestAnimationFrame: () => 1
+  };
+  vm.runInNewContext(`${libSrc.slice(lruStart, lruEnd)}\nglobalThis.ensureArt=ensureTrackArtwork;\nglobalThis.thumbCache=thumbUrlCache;`, lruSandbox, { filename: "artwork-lru.js" });
+  for (let i = 0; i < 200; i++) await lruSandbox.ensureArt(lruTracks[i], "thumb");
+  assert.equal(lruSandbox.thumbCache.size, 180, "thumbnail LRU cache must stay capped at 180 URLs");
+  assert.equal(retired.length, 20, "oldest 20 thumbnail URLs must be retired on eviction");
+  assert.ok(lruTracks[0].thumbUrl, "currently active track thumbnail must never be evicted");
+  assert.equal(lruTracks[1].thumbUrl, null, "evicted non-active track must clear thumbUrl so it re-hydrates cleanly");
+
+  // 4. Virtual windowing on 3,476 tracks renders <= 40 rows and clamps on search shrink
+  const queueSrc = source("src/services/queue-runtime.js");
+  assert.match(queueSrc, /GPDatabase\.getBehaviorEventsByType\("like"\)/, "refreshLikedKeys must query the indexed like events");
+  const virtStart = queueSrc.indexOf("  const LIB_VIRTUAL_OVERSCAN_ROWS=10");
+  const virtEnd = queueSrc.indexOf("\n  function render(filterText){");
+  let insertedCount = 0;
+  const makeSpacer = name => ({ dataset: { vspacer: name }, style: {}, insertAdjacentHTML(_pos, html) { insertedCount = (html.match(/class="library-row"/g) || []).length; } });
+  const topSpacer = makeSpacer("top"), bottomSpacer = makeSpacer("bottom");
+  const listEl = {
+    clientHeight: 700, scrollTop: 50000,
+    querySelector: sel => sel.includes("'top'") ? topSpacer : sel.includes("'bottom'") ? bottomSpacer : null,
+    querySelectorAll: () => [],
+    prepend() {}, append() {}
+  };
+  const bigPlaylist = Array.from({ length: 3476 }, (_, i) => ({ id: i + 1, title: `Track ${i}`, artist: `Artist ${i % 100}` }));
+  const virtSandbox = {
+    Map, Set, Math, Number, String, Array, window: { innerWidth: 1440, innerHeight: 900 },
+    playlist: bigPlaylist, libraryGridView: false,
+    getComputedStyle: () => ({ zoom: "1", rowGap: "0", gridTemplateColumns: "" }),
+    $: sel => sel === "#trackList" ? listEl : null,
+    trackRowHTML: (t, idx) => `<div class="library-row" data-idx="${idx}">${t.title}</div>`,
+    scheduleVisibleArtworkHydration() {}
+  };
+  vm.runInNewContext(`${queueSrc.slice(virtStart, virtEnd)}\nglobalThis.vstate=libraryVirtualState;\nglobalThis.paint=paintLibraryWindow;`, virtSandbox, { filename: "virtual-library.js" });
+  virtSandbox.vstate.indices = bigPlaylist.map((_, i) => i);
+  virtSandbox.vstate.playCounts = new Map();
+  virtSandbox.paint(true);
+  assert.ok(insertedCount > 0 && insertedCount <= 40, `virtual window must render <= 40 rows for 3,476 tracks (got ${insertedCount})`);
+  // Search shrinks 3,476 -> 3 while scrollTop is still stale at 50000: clamp must still display all 3 rows!
+  virtSandbox.vstate.indices = [0, 1, 2];
+  virtSandbox.vstate.start = -1;
+  virtSandbox.paint(true);
+  assert.equal(insertedCount, 3, "virtual window must clamp startRow when filtered results shrink below stale scrollTop");
+
+  // 5. History lookup index keeps 3,476-track sync & play-count lookup O(N) fast
+  const historySrc = source("src/services/history-service.js");
+  const sharedSrc = source("src/ui/shared-controls.js");
+  const perfCode = [
+    section(sharedSrc, "  function parseName(", "\n  function escapeHtml"),
+    section(sharedSrc, "  function trackKey(", "\n  function todayKey"),
+    section(historySrc, "  let historyStoreCache=null", "\n  function flushHistory"),
+    section(historySrc, "  function sumPlayCountInRange(", "\n  setInterval(flushHistory"),
+    section(historySrc, "  function dayKeyInRange(", "\n  let historyTrackIndex=null;")
+  ].join("\n");
+  const scalePlaylist = Array.from({ length: 3476 }, (_, i) => ({
+    id: i + 1, spectrumId: `gpsid:v1:t-${i}`, artist: `Artist ${i % 80}`, title: `Song ${i}`, duration: 210, name: `Artist ${i % 80} - Song ${i}.flac`
+  }));
+  const scaleSongs = {};
+  for (let i = 0; i < 3476; i++) {
+    scaleSongs[`gpsid:v1:t-${i}`] = { artist: `Artist ${i % 80}`, title: `Song ${i}`, duration: 210, playCount: i % 5, totalSeconds: 210 * (i % 5), daily: { "2026-12-30": 210 }, dailyPlays: { "2026-12-30": i % 5 }, legacyUndatedPlayCount: 0 };
+  }
+  const perfRaw = JSON.stringify({ songs: scaleSongs, daily: {} });
+  const perfSandbox = {
+    Array, Date, Map, Math, Number, Object, Set, String, JSON,
+    window: {}, clearTimeout() {}, setTimeout: () => 1,
+    GPBrowserStorage: { getLocal: () => perfRaw, setLocal() {} },
+    historyRenderedSignatures: new Map(), scheduleVisibleHistoryRefresh() {}, invalidateHistoryTrackIndex() {}, scheduleHistoryRender() {},
+    $: () => null, playlist: scalePlaylist
+  };
+  vm.runInNewContext(`${perfCode}\nglobalThis.sync=syncHistoryMetadataForPlaylist;\nglobalThis.counts=getLibraryPlayCounts;`, perfSandbox, { filename: "history-scale.js" });
+  const t0 = performance.now();
+  perfSandbox.sync();
+  const cMap = perfSandbox.counts();
+  const elapsedMs = performance.now() - t0;
+  assert.equal(cMap.size, 3476);
+  assert.ok(elapsedMs < 1500, `3,476-track history sync + play-count lookup must stay fast (took ${elapsedMs.toFixed(1)}ms)`);
+}
+
 (async () => {
   testCollectionConsumesSelectedTrackAndKeepsQueueMode();
   testLegacyUndatedSecondsStayInAllTimeTotals();
@@ -1026,6 +1155,7 @@ function testLibraryPlayCountSortAndLiveSyncRefresh() {
   await testStudyTrackCoverExtractionUpdatesUIOnce();
   testLibrarySortByDateAddedOrdersNewestFirstAndPrefersBirthtime();
   testLibraryPlayCountSortAndLiveSyncRefresh();
+  await testLargeLibraryScaleGuardsAndVersion820();
   console.log("PASS service regression tests");
 })().catch(error => {
   console.error(error.stack || error);

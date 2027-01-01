@@ -26,14 +26,18 @@
     return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));
   }
   const FILE_PROBE_CHUNK_BYTES=256*1024;
+  const FILE_PROBE_PREFIX_CACHE_MAX=512*1024;
   const fileProbeChunkCache=new WeakMap();
+  function releaseFileProbeCache(file){if(file)fileProbeChunkCache.delete(file);}
   function getFileProbeCache(file){
     let cache=fileProbeChunkCache.get(file);
     if(!cache){cache={prefix:null,prefixPromise:null,prefixLength:0,chunks:new Map()};fileProbeChunkCache.set(file,cache);}
     return cache;
   }
   async function readFilePrefix(file,length){
-    const safeLength=Math.max(0,Math.min(file.size,Math.floor(length)||0)),cache=getFileProbeCache(file);
+    const safeLength=Math.max(0,Math.min(file.size,Math.floor(length)||0));
+    if(safeLength>FILE_PROBE_PREFIX_CACHE_MAX)return new Uint8Array(await file.slice(0,safeLength).arrayBuffer());
+    const cache=getFileProbeCache(file);
     if(cache.prefix&&cache.prefix.length>=safeLength)return cache.prefix.slice(0,safeLength);
     if(cache.prefixPromise&&cache.prefixLength>=safeLength)return (await cache.prefixPromise).slice(0,safeLength);
     const promise=file.slice(0,safeLength).arrayBuffer().then(buffer=>new Uint8Array(buffer));
@@ -259,8 +263,154 @@
       const canvas=document.createElement("canvas");canvas.width=size;canvas.height=size;
       const context=canvas.getContext("2d",{alpha:false});
       context.drawImage(bitmap,sx,sy,side,side,0,0,size,size);bitmap.close?.();
-      return await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",.86));
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",.86));
+      canvas.width=0;canvas.height=0;
+      return blob;
     }catch(error){return null;}
+  }
+  const MAX_CACHED_THUMB_URLS=180;
+  const MAX_CACHED_COVER_URLS=48;
+  const thumbUrlCache=new Map();
+  const coverUrlCache=new Map();
+  const artworkInflight=new Map();
+  let artworkHydrationFrame=0;
+  const artworkHydrationHosts=new Set();
+  function touchArtworkLru(cache,key,entry){
+    cache.delete(key);cache.set(key,entry);
+  }
+  function evictArtworkLru(cache,maxSize,field){
+    const current=Array.isArray(playlist)?playlist[currentIndex]:null;
+    const activeKey=current?.contentKey||null;
+    for(const [key,entry] of cache){
+      if(cache.size<=maxSize)break;
+      if(key===activeKey)continue;
+      cache.delete(key);
+      if(entry.track&&entry.track[field]===entry.url)entry.track[field]=null;
+      if(typeof retireArtworkUrl==="function")retireArtworkUrl(entry.url);
+    }
+  }
+  function registerTrackArtworkUrl(track,kind,url){
+    if(!track?.contentKey||!url)return;
+    const cache=kind==="cover"?coverUrlCache:thumbUrlCache;
+    const field=kind==="cover"?"coverUrl":"thumbUrl";
+    const maxSize=kind==="cover"?MAX_CACHED_COVER_URLS:MAX_CACHED_THUMB_URLS;
+    const prev=cache.get(track.contentKey);
+    if(prev&&prev.url!==url&&typeof retireArtworkUrl==="function")retireArtworkUrl(prev.url);
+    touchArtworkLru(cache,track.contentKey,{url,track});
+    track[field]=url;
+    evictArtworkLru(cache,maxSize,field);
+  }
+  function releaseTrackArtworkCache(track){
+    const key=track?.contentKey;if(!key)return;
+    thumbUrlCache.delete(key);coverUrlCache.delete(key);
+  }
+  function ensureTrackArtwork(track,kind="thumb"){
+    if(!track)return Promise.resolve(null);
+    if(track.isStudyTrack)return ensureStudyTrackCover(track);
+    const wantCover=kind==="cover";
+    const field=wantCover?"coverUrl":"thumbUrl";
+    const cache=wantCover?coverUrlCache:thumbUrlCache;
+    const key=track.contentKey;
+    if(track[field]){
+      if(key&&cache.has(key))touchArtworkLru(cache,key,{url:track[field],track});
+      return Promise.resolve(track[field]);
+    }
+    if(!key||(wantCover?!track.hasCover&&!track.hasThumb:!track.hasThumb&&!track.hasCover))return Promise.resolve(null);
+    const cached=cache.get(key);
+    if(cached?.url){
+      track[field]=cached.url;touchArtworkLru(cache,key,{url:cached.url,track});
+      return Promise.resolve(cached.url);
+    }
+    const inflightKey=`${wantCover?"cover":"thumb"}:${key}`;
+    const existing=artworkInflight.get(inflightKey);
+    if(existing)return existing;
+    const task=(async()=>{
+      try{
+        const record=await GPDatabase.getTrackCache(key).catch(()=>null);
+        const blob=wantCover?(record?.coverBlob||record?.thumbBlob):(record?.thumbBlob||record?.coverBlob);
+        if(!(blob instanceof Blob)){
+          if(wantCover)track.hasCover=false;else track.hasThumb=false;
+          return null;
+        }
+        const url=URL.createObjectURL(blob);
+        registerTrackArtworkUrl(track,wantCover?"cover":"thumb",url);
+        if(!wantCover&&!record?.coverBlob)track.hasCover=false;
+        return url;
+      }catch(error){return null;}
+      finally{artworkInflight.delete(inflightKey);}
+    })();
+    artworkInflight.set(inflightKey,task);
+    return task;
+  }
+  function hydrateActiveTrackArtwork(track){
+    if(!track||track.isStudyTrack)return Promise.resolve(null);
+    const tasks=[];
+    if(!track.coverUrl&&(track.hasCover||track.hasThumb))tasks.push(ensureTrackArtwork(track,"cover"));
+    if(!track.thumbUrl&&(track.hasThumb||track.hasCover))tasks.push(ensureTrackArtwork(track,"thumb"));
+    if(!tasks.length)return Promise.resolve(null);
+    return Promise.all(tasks).then(()=>{
+      if(playlist[currentIndex]!==track)return null;
+      if(typeof updateArtDisplay==="function")updateArtDisplay();
+      if(typeof syncMediaSessionMetadata==="function")syncMediaSessionMetadata(track,true);
+      if(typeof updateAmbient==="function")updateAmbient();
+      if(typeof applyAdaptiveAccent==="function")applyAdaptiveAccent();
+      if(typeof syncTraditionalPiP==="function"&&document.pictureInPictureElement)syncTraditionalPiP(true);
+      return track.coverUrl||track.thumbUrl||null;
+    });
+  }
+  function applyHydratedPlaceholder(placeholder,url){
+    if(!placeholder?.isConnected||!url)return;
+    if(placeholder.tagName==="IMG"){
+      if(placeholder.getAttribute("src")!==url)placeholder.src=url;
+      placeholder.removeAttribute("data-art-idx");
+      return;
+    }
+    const img=document.createElement("img");
+    img.className=placeholder.classList.contains("podium-cover-fallback")?"podium-cover":"track-thumb";
+    img.loading="lazy";img.decoding="async";img.src=url;
+    placeholder.replaceWith(img);
+  }
+  function pumpVisibleArtworkHydration(){
+    artworkHydrationFrame=0;
+    const hosts=Array.from(artworkHydrationHosts);artworkHydrationHosts.clear();
+    const queue=[];
+    for(const host of hosts){
+      if(!host?.querySelectorAll)continue;
+      const nodes=host.querySelectorAll("[data-art-idx]");
+      for(let i=0;i<nodes.length;i++){
+        const node=nodes[i],idx=Number(node.dataset.artIdx),kind=node.dataset.artKind==="cover"?"cover":"thumb";
+        const track=playlist[idx];
+        if(!track)continue;
+        const ready=kind==="cover"?(track.coverUrl||track.thumbUrl):(track.thumbUrl||track.coverUrl);
+        if(ready){applyHydratedPlaceholder(node,ready);continue;}
+        queue.push({node,track,kind});
+      }
+    }
+    if(!queue.length)return;
+    let cursor=0;
+    const runWorker=async()=>{
+      while(cursor<queue.length){
+        const item=queue[cursor++];
+        if(!item.node.isConnected)continue;
+        const url=await ensureTrackArtwork(item.track,item.kind);
+        if(url)applyHydratedPlaceholder(item.node,url);
+      }
+    };
+    const count=Math.min(6,queue.length);
+    for(let i=0;i<count;i++)void runWorker();
+  }
+  function scheduleVisibleArtworkHydration(container){
+    if(!container)return;
+    artworkHydrationHosts.add(container);
+    if(!artworkHydrationFrame)artworkHydrationFrame=requestAnimationFrame(pumpVisibleArtworkHydration);
+  }
+  function stripCachedRecordBlobs(record){
+    if(!record||typeof record!=="object")return null;
+    const hasCover=Boolean(record.coverBlob instanceof Blob||record.hasCover);
+    const hasThumb=Boolean(record.thumbBlob instanceof Blob||record.hasThumb);
+    const slim=Object.assign({},record,{hasCover,hasThumb});
+    delete slim.coverBlob;delete slim.thumbBlob;
+    return slim;
   }
   function preloadArtworkUrl(url){
     if(!url)return Promise.resolve();
@@ -408,7 +558,8 @@
     };
     yieldWhenPlaybackAllows();
   });
-  let spectrumAnalysisQueue=Promise.resolve(),spectrumResumeAfter=0;
+  let spectrumResumeAfter=0,spectrumDrainRunning=false,spectrumBatchWaiters=[];
+  const spectrumPendingQueue=[];
   const spectrumQueuedKeys=new Set();
   async function buildSpectrumEnvelope(audioBuffer){
     const envelopeRate=100,sampleRate=audioBuffer.sampleRate,channels=audioBuffer.numberOfChannels;
@@ -533,10 +684,11 @@
     const available=Math.max(0,audioBuffer.length-sourceFrameLength-2),frameCount=Math.max(1,Math.min(maxFrames,Math.floor(audioBuffer.duration*2)||1));
     const channels=Array.from({length:audioBuffer.numberOfChannels},(_,index)=>audioBuffer.getChannelData(index));
     const melBins=createMelFilterBins(targetRate,frameSize,nMels),vectors=[],frameRms=[];
+    const frame=new Float64Array(frameSize);
     let centroidTotal=0,flatnessTotal=0,rolloffTotal=0,bandwidthTotal=0,zcrTotal=0,bassTotal=0,midTotal=0,highTotal=0,fluxTotal=0,crestTotal=0,mfccDeltaTotal=0;
     let previousNormalizedPower=null,previousVector=null;
     for(let frameIndex=0;frameIndex<frameCount;frameIndex++){
-      const start=Math.floor(available*(frameIndex+.5)/frameCount),frame=new Float64Array(frameSize);let rmsSquare=0,peak=0,zcr=0,previousRaw=0;
+      const start=Math.floor(available*(frameIndex+.5)/frameCount);let rmsSquare=0,peak=0,zcr=0,previousRaw=0;
       for(let sample=0;sample<frameSize;sample++){
         const sourcePosition=start+sample*ratio,left=Math.floor(sourcePosition),mix=sourcePosition-left;let raw=0;
         for(const channel of channels)raw+=(channel[left]||0)*(1-mix)+(channel[left+1]||0)*mix;
@@ -630,10 +782,13 @@
     return {mfccSummary:{tone,motion},mood:motion,inferredGenre:genre,genreSecondary:secondary,
       genreScores:ranked.slice(0,3).map(([name,score])=>({name,score:Math.round(score*100)/100})),genreConfidence:confidence,genreSource:"spectrum-inference"};
   }
+  async function decodeTrackAudioBuffer(file){
+    const arrayBuffer=await file.arrayBuffer();
+    return decodeAudioBuffer(arrayBuffer);
+  }
   async function analyzeTrackSpectrum(track){
     if(!track?.file)throw new Error("Local audio file is required");
-    const arrayBuffer=await track.file.arrayBuffer();
-    const audioBuffer=await decodeAudioBuffer(arrayBuffer);
+    const audioBuffer=await decodeTrackAudioBuffer(track.file);
     const analysis=await buildSpectrumEnvelope(audioBuffer);
     const tempo=await detectBpmFromEnvelope(analysis.envelope,analysis.envelopeRate);
     const mfcc=await extractMfccFeatures(audioBuffer);
@@ -655,13 +810,13 @@
       waitUntilPlaybackIsIdle();
     });
   }
-  function queueSpectrumAnalysis(tracks,options={}){
-    const foreground=options.foreground===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
-    const eligible=tracks.filter(track=>track?.contentKey&&track.spectrumStatus!=="complete"&&!spectrumQueuedKeys.has(track.contentKey));
-    let completed=0;
-    eligible.forEach(track=>{
-      spectrumQueuedKeys.add(track.contentKey);track.spectrumStatus="queued";GP.performance.spectrum.queued++;
-      spectrumAnalysisQueue=spectrumAnalysisQueue.then(async()=>{
+  function drainSpectrumQueue(){
+    if(spectrumDrainRunning)return;
+    spectrumDrainRunning=true;
+    (async()=>{
+      while(spectrumPendingQueue.length){
+        const job=spectrumPendingQueue.shift();
+        const {track,foreground,batch}=job;
         if(!foreground)await waitForSpectrumWorkSlot();else await yieldImportFrame();
         track.spectrumStatus="analyzing";if(playlist[currentIndex]===track)updateTrackInfoCard(track);
         try{
@@ -673,21 +828,46 @@
           GP.performance.spectrum.completed++;
         }catch(error){track.spectrumStatus="failed";GP.performance.spectrum.failed++;}
         finally{
-          spectrumQueuedKeys.delete(track.contentKey);completed++;if(onProgress)onProgress(completed,eligible.length,track);
+          spectrumQueuedKeys.delete(track.contentKey);
+          batch.completed++;
+          if(batch.onProgress)batch.onProgress(batch.completed,batch.total,track);
           if(playlist[currentIndex]===track)updateTrackInfoCard(track);
+          if(batch.completed>=batch.total){
+            if(!batch.foreground)scheduleDailyMixRefresh(40);
+            batch.resolve();
+          }
         }
-      });
+      }
+    })().finally(()=>{
+      spectrumDrainRunning=false;
+      if(spectrumPendingQueue.length)drainSpectrumQueue();
+      else{
+        const waiters=spectrumBatchWaiters;spectrumBatchWaiters=[];
+        waiters.forEach(resolve=>resolve());
+      }
     });
-    const completedBatch=spectrumAnalysisQueue;
-    if(!foreground)completedBatch.then(()=>{if(completedBatch===spectrumAnalysisQueue)scheduleDailyMixRefresh(40);});
-    return completedBatch;
+  }
+  function queueSpectrumAnalysis(tracks,options={}){
+    const foreground=options.foreground===true,onProgress=typeof options.onProgress==="function"?options.onProgress:null;
+    const eligible=tracks.filter(track=>track?.contentKey&&track.spectrumStatus!=="complete"&&!spectrumQueuedKeys.has(track.contentKey));
+    if(!eligible.length)return Promise.resolve();
+    let resolveBatch;
+    const done=new Promise(resolve=>{resolveBatch=resolve;});
+    const batch={foreground,onProgress,completed:0,total:eligible.length,resolve:resolveBatch};
+    for(let i=0;i<eligible.length;i++){
+      const track=eligible[i];
+      spectrumQueuedKeys.add(track.contentKey);track.spectrumStatus="queued";GP.performance.spectrum.queued++;
+      spectrumPendingQueue.push({track,foreground,batch});
+    }
+    drainSpectrumQueue();
+    return done;
   }
   function trackFromCache(file,contentKey,url,record,recognition=null){
     const parsed=parseName(file.name),metadata=record?.metadata||{};
     const cachedArtist=cleanMetadataText(metadata.artist),cachedTitle=cleanMetadataText(metadata.title);
     const cachedAlbum=cleanMetadataText(metadata.album),cachedDate=cleanMetadataText(metadata.date),cachedGenre=cleanMetadataText(metadata.genre);
-    const coverBlob=record?.coverBlob instanceof Blob?record.coverBlob:null;
-    const thumbBlob=record?.thumbBlob instanceof Blob?record.thumbBlob:null;
+    const hasCover=Boolean(record?.coverBlob instanceof Blob||record?.hasCover);
+    const hasThumb=Boolean(record?.thumbBlob instanceof Blob||record?.hasThumb);
     return {
       id:idCounter++,name:file.name,artist:cachedArtist||parsed.artist,title:cachedTitle||parsed.title,album:cachedAlbum||null,date:cachedDate||null,url,
       duration:Number(metadata.duration)||0,file,sourceKey:songIdentity(cachedArtist||parsed.artist,cachedTitle||parsed.title),contentKey,
@@ -695,7 +875,7 @@
       audioEssenceKey:recognition?.audioEssenceKey||record?.audioEssenceKey||contentKey,recognition:recognition||record?.recognition||null,
       identityLinks:record?.identityLinks||null,
       legacyContentKeys:Array.isArray(record?.legacyContentKeys)?record.legacyContentKeys.slice():[],
-      coverUrl:coverBlob?URL.createObjectURL(coverBlob):null,thumbUrl:(thumbBlob||coverBlob)?URL.createObjectURL(thumbBlob||coverBlob):null,
+      coverUrl:null,thumbUrl:null,hasCover,hasThumb,
       genre:cachedGenre||null,genreSource:metadata.genreSource||(cachedGenre?"metadata":null),format:audioFormatFromName(file.name),fileSize:file.size,mimeType:file.type||"",fileLastModified:file.lastModified||0,addedAt:resolveTrackAddedAt(file,record),
       relativePath:file.webkitRelativePath||"",bitrateKbps:estimateTrackBitrate(file.size,metadata.duration),sampleRate:null,channels:null,
       peaks:null,energy:null,energyDb:null,loudnessDb:null,bpm:null,bpmConfidence:null,mfcc:null,mfccSummary:null,mood:null,inferredGenre:null,genreSecondary:null,genreScores:null,genreConfidence:null,spectrumStatus:null,spectrumVersion:null,cacheHit:true
@@ -723,6 +903,7 @@
       const coverBlob=await coverURLToBlob(coverTempUrl);
       const title=embeddedMetadata.title||parsed.title,artist=embeddedMetadata.artist||parsed.artist,genre=embeddedMetadata.genre||null;
       const thumbBlob=await createCoverThumbnailBlob(coverBlob);
+      const hasCover=Boolean(coverBlob),hasThumb=Boolean(thumbBlob);
       const record={
         contentKey,spectrumId:recognition?.spectrumId||contentKey,audioEssenceKey:recognition?.audioEssenceKey||contentKey,recognition:recognition||null,
         identityLinks:{spectrumId:recognition?.spectrumId||contentKey,canonicalArtistId:null,artistAliases:[artist].filter(Boolean),titleAliases:[title].filter(Boolean),genreIds:[genre].filter(Boolean)},legacyContentKeys:[],
@@ -738,6 +919,7 @@
       catch(error){
         if(error?.name!=="ConstraintError")stats.storageErrors++;
       }
+      record.coverBlob=null;record.thumbBlob=null;record.hasCover=hasCover;record.hasThumb=hasThumb;
       return restoreSpectrumRecord(trackFromCache(file,contentKey,url,record,recognition),stats,record);
     }catch(error){
       stats.parseErrors++;
@@ -842,16 +1024,17 @@
         try{legacyRecord=await GPDatabase.getTrackCacheByFileIdentity(fileCacheIdentity(file));}catch(error){stats.storageErrors++;}
         if(legacyRecord)cachedRecord=await migrateLegacyRecognitionCache(legacyRecord,recognition,stats).catch(()=>legacyRecord);
       }
-      const candidate={file,contentKey:recognition.audioEssenceKey,cachedRecord,recognition};
+      const candidate={file,contentKey:recognition.audioEssenceKey,cachedRecord:stripCachedRecordBlobs(cachedRecord),recognition};
       identityCompleted++;updateImportProgress(identityCompleted/audioFiles.length*35,identityCompleted,audioFiles.length,"identity");
       return candidate;
     });
     candidates.forEach(({file,contentKey,cachedRecord,recognition})=>{
       const parsed=parseName(file.name);
       const key=songIdentity(parsed.artist,parsed.title);
-      if(reservedSongIdentities.has(key)||reservedAudioFingerprints.has(contentKey)){duplicates.push(file);return;}
+      if(reservedSongIdentities.has(key)||reservedAudioFingerprints.has(contentKey)){releaseFileProbeCache(file);duplicates.push(file);return;}
       reservedSongIdentities.add(key);reservedAudioFingerprints.add(contentKey);uniqueFiles.push({file,contentKey,cachedRecord,recognition});
     });
+    candidates.length=0;
     if(duplicates.length){
       stats.duplicates=duplicates.length;
       const firstTitle=parseName(duplicates[0].name).title;
@@ -860,13 +1043,23 @@
     if(uniqueFiles.length===0){updateImportCommitProgress(99,"organize");await yieldImportFrame();await settleImportProgress(stats);return;}
 
     let dataCompleted=0;
-    const tracks=await mapWithConcurrency(uniqueFiles,6,async ({file,contentKey,cachedRecord,recognition})=>{
-      const track=await buildAndCacheTrack(file,contentKey,stats,cachedRecord,recognition);
-      dataCompleted++;updateImportProgress(35+dataCompleted/uniqueFiles.length*55,dataCompleted,uniqueFiles.length,"data");
-      return track;
-    });
-    updateImportCommitProgress(92,"render");await yieldImportFrame();
-    await mapWithConcurrency(tracks,4,preloadTrackArtwork);
+    const tracks=[];
+    const IMPORT_BATCH_SIZE=40;
+    for(let offset=0;offset<uniqueFiles.length;offset+=IMPORT_BATCH_SIZE){
+      const batch=uniqueFiles.slice(offset,offset+IMPORT_BATCH_SIZE);
+      const built=await mapWithConcurrency(batch,3,async ({file,contentKey,cachedRecord,recognition})=>{
+        try{
+          const track=await buildAndCacheTrack(file,contentKey,stats,cachedRecord,recognition);
+          dataCompleted++;updateImportProgress(35+dataCompleted/uniqueFiles.length*55,dataCompleted,uniqueFiles.length,"data");
+          return track;
+        }finally{
+          releaseFileProbeCache(file);
+        }
+      });
+      tracks.push(...built);
+      await yieldImportFrame();
+    }
+    uniqueFiles.length=0;
     updateImportCommitProgress(93,"commit");await yieldImportFrame();
     insertImportedTracksInLibrary(tracks);
     tracks.forEach(track=>{reservedSongIdentities.add(songIdentity(track.artist,track.title));reservedAudioFingerprints.add(track.contentKey);});
@@ -877,6 +1070,7 @@
       const startIndex=playMode==="shuffle"?Math.floor(Math.random()*playlist.length):0;
       loadTrack(startIndex,false);
     }
+    if(playlist[currentIndex])void hydrateActiveTrackArtwork(playlist[currentIndex]);
     await renderMiniQueue({instantPosition:true,incremental:true});
     updateImportCommitProgress(98,"organize");await yieldImportFrame();
     syncHistoryMetadataForPlaylist();persistHistoryStoreNow();
@@ -947,21 +1141,30 @@
     const all=Array.from(fileList||[]);
     const audioFiles=all.filter(f=>f.type.startsWith("audio/")||/\.(mp3|wav|m4a|flac|ogg|aac|wma|opus)$/i.test(f.name));
     if(audioFiles.length===0)return;
-    const [folder,manifest,allCaches,allFeatures]=await Promise.all([
+    const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
+    const indexCacheRecord=rec=>{
+      if(!rec?.contentKey||!rec.metadata)return;
+      const slim={
+        contentKey:rec.contentKey,spectrumId:rec.spectrumId,audioEssenceKey:rec.audioEssenceKey,recognition:rec.recognition,
+        identityLinks:rec.identityLinks,legacyContentKeys:rec.legacyContentKeys,
+        fileName:rec.fileName,fileSize:rec.fileSize,fileLastModified:rec.fileLastModified,fileIdentity:rec.fileIdentity,
+        metadata:rec.metadata,technical:rec.technical,analysis:rec.analysis,addedAt:rec.addedAt,cachedAt:rec.cachedAt,
+        hasCover:Boolean(rec.coverBlob||rec.hasCover),hasThumb:Boolean(rec.thumbBlob||rec.hasThumb)
+      };
+      cacheByKey.set(slim.contentKey,slim);
+      if(slim.fileIdentity)cacheByFileId.set(slim.fileIdentity,slim);
+    };
+    const [folder,manifest,hasCacheRows,allFeatures]=await Promise.all([
       Promise.resolve(globalThis.glassAPI?.music?.get?.()).catch(()=>null),
       Promise.resolve(globalThis.glassAPI?.music?.getManifest?.()).catch(()=>null),
-      GPDatabase.getAllTrackCaches?.().catch(()=>null),
+      (typeof GPDatabase.iterateTrackCaches==="function"
+        ? GPDatabase.iterateTrackCaches(indexCacheRecord).then(count=>count>0)
+        : GPDatabase.getAllTrackCaches?.().then(rows=>{if(Array.isArray(rows))rows.forEach(indexCacheRecord);return Array.isArray(rows)&&rows.length>0;})
+      ).catch(()=>false),
       GPDatabase.getAllTrackFeatures?.().catch(()=>[])
     ]);
-    if(!Array.isArray(allCaches)||allCaches.length===0){
+    if(!hasCacheRows||cacheByKey.size===0){
       return addFiles(audioFiles,{quiet:true,pickTrack:options.pickTrack});
-    }
-    const cacheByKey=new Map(),cacheByFileId=new Map(),featuresByKey=new Map();
-    for(let i=0;i<allCaches.length;i++){
-      const rec=allCaches[i];
-      if(!rec?.contentKey||!rec.metadata)continue;
-      cacheByKey.set(rec.contentKey,rec);
-      if(rec.fileIdentity)cacheByFileId.set(rec.fileIdentity,rec);
     }
     if(Array.isArray(allFeatures)){
       for(let i=0;i<allFeatures.length;i++){
@@ -1131,8 +1334,9 @@
     const oldUrls=new Set([track.coverUrl,track.thumbUrl].filter(url=>typeof url==="string"&&url.startsWith("blob:")));
     const nextCoverUrl=coverBlob?URL.createObjectURL(coverBlob):null;
     const nextThumbUrl=(thumbBlob||coverBlob)?URL.createObjectURL(thumbBlob||coverBlob):null;
-    track.coverUrl=nextCoverUrl;
-    track.thumbUrl=nextThumbUrl;
+    track.hasCover=Boolean(coverBlob);track.hasThumb=Boolean(thumbBlob||coverBlob);
+    if(nextCoverUrl)registerTrackArtworkUrl(track,"cover",nextCoverUrl);else track.coverUrl=null;
+    if(nextThumbUrl)registerTrackArtworkUrl(track,"thumb",nextThumbUrl);else track.thumbUrl=null;
     oldUrls.forEach(url=>{
       if(url!==nextCoverUrl&&url!==nextThumbUrl){
         retireArtworkUrl(url);
@@ -1148,6 +1352,7 @@
     if(!track?.file||!track.contentKey)throw new Error("Local file is unavailable");
     if(typeof bindHistoryIdentityBeforeMetadataChange==="function")bindHistoryIdentityBeforeMetadataChange(track);
     const file=track.file,parsed=parseName(file.name),previous=await GPDatabase.getTrackCache(track.contentKey).catch(()=>null);
+    try{
     const [embeddedMetadata,duration,coverTempUrl]=await Promise.all([
       extractFileMetadata(file),probeTrackDuration(track.url),extractEmbeddedCover(file)
     ]);
@@ -1179,9 +1384,13 @@
       coverBlob:coverBlob||null,thumbBlob:thumbBlob||null,addedAt:track.addedAt,metadataRescannedAt:Date.now(),updatedAt:Date.now()
     });
     await GPDatabase.saveTrackCache(record);
+    record.coverBlob=null;record.thumbBlob=null;
     track.identityLinks=record.identityLinks;track.metadataVersions=metadataVersions;
     const after=JSON.stringify({title,artist,album:embeddedMetadata.album||null,date:embeddedMetadata.date||null,genre,duration:Math.round(track.duration*1000)});
     return {changed:before!==after,genreFound:Boolean(genre)};
+    }finally{
+      releaseFileProbeCache(file);
+    }
   }
   async function rescanImportedLibrary(onProgress){
     if(metadataRescanRunning)throw new Error("Metadata rescan already running");

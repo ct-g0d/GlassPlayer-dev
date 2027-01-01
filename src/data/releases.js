@@ -2,17 +2,186 @@
   const RELEASES = [
     {
       version:"Unreleased", date:"待定", kind:"ideas",
-      summary:"GP Gen 8–9+ 产品路线：继续完善基于缓存声学特征的推荐体验；Electron Lake 与 EXE 迁移正式顺延至 Gen 9+。",
+      summary:"GP 产品路线图：桌面端继续停留在 Gen 8（当前 8.2.0），Gen 9（9.0–9.4）已于 CT Node 网站端发布 CT Music；后续计划聚焦独立打包 Glass Player ↔ CinemaX、逐词歌词精修与更稳定的跨端同步。",
       sections:[
-        {title:"Gen 8 — Recommendation Quality",items:[
-          "继续用缓存的 MFCC、BPM 与离线风格关系优化每日推荐与随机播放的连贯性，同时保留新鲜度、多样性与随机性。",
-          "MFCC、BPM 与分析结果继续写入 IndexedDB，歌曲未变化时不重复分析。"
+        {title:"Gen 8 — Desktop Stability & Scale",items:[
+          "持续以 8.2.0 LIGHTWEIGHT 为桌面端稳定基线，跟踪 3,000+ 至 10,000+ 曲库下的内存峰值、滚动流畅度与推荐质量。",
+          "结合缓存的 MFCC、BPM 与离线风格关系优化每日推荐与随机播放连贯性，保留新鲜度与多样性。"
         ]},
-        {title:"Gen 9+ — Electron Lake",items:[
-          "Electron Lake、SQLite和从单文件HTML迁移为桌面EXE的计划由原Gen 5+正式推迟至Gen 9及以后。",
-          "届时仍保持 Core / UI / Storage 边界，以 storage/sqlite.js 替换 storage/indexeddb.js，避免重写播放器界面、Neural模型和上层业务。"
+        {title:"Standalone Packaging & Future",items:[
+          "规划将 Glass Player 与 CinemaX 精简为独立启动体验，逐步退役其余 Nexus 桌面模块，同时保留现有数据目录与 CT Node 同步兼容。",
+          "继续完善逐词/Enhanced LRC 歌词同步、离线听歌统计归并与多设备无感同步。"
         ]}
-      ]
+      ],english:{summary:"GP roadmap: Desktop remains on Gen 8 (8.2.0), while Gen 9 (9.0–9.4) already ships CT Music on CT Node. Next up: standalone Glass Player / CinemaX packaging, word-level lyrics refinement, and tighter multi-device sync.",sections:[
+        {title:"Gen 8 — Desktop Stability & Scale",items:[
+          "Maintain 8.2.0 LIGHTWEIGHT as the desktop baseline, tracking peak RAM, scrolling smoothness, and recommendation quality at 3,000–10,000+ tracks.",
+          "Keep improving Daily Mix and shuffle continuity using cached MFCC, BPM, and offline genre relations without sacrificing variety."
+        ]},
+        {title:"Standalone Packaging & Future",items:[
+          "Graduate Glass Player and CinemaX into a lean standalone shell and retire the rest of Nexus while preserving existing data directories and CT Node sync.",
+          "Refine Enhanced LRC / word-level lyrics sync, offline listening-history unification, and seamless multi-device playback sync."
+        ]}
+      ]}
+    },
+    {
+      version:"9.4.0", date:"2026-12-31", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：新增 D 盘零裁剪永久归档与非阻塞后台回填，实现繁简与中英文艺人别名自动统一及 SQLite play_events 对账，并修复 Enhanced LRC 逐词时间戳显示。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"永久归档与后台回填（ctnode #107, #108）",items:[
+          "在 D:\\ctnode\\data\\ctnode-archive.sqlite 建立 WAL 模式永久归档库，移除所有破坏性的历史数量/天数截断上限。",
+          "将历史数据回填改为带水位线的非阻塞后台任务，避免启动时全表扫描拖慢服务。"
+        ]},
+        {title:"历史记录统一与歌词解析（ctnode #110, #111, #112）",items:[
+          "新增共享繁简转换与中英文艺人别名归一化模块，启动、同步和重扫时自动合并旧别名并事务级对账 SQLite play_events。",
+          "规范化扫描回退文件艺人名并在 resolver 中优先匹配已入库曲目，解决如 Jay Chou 与 周杰伦 拆分的问题。",
+          "在 parseLyricsText() 中清理 Enhanced LRC 内嵌 <mm:ss.xx> 逐词时间戳，恢复正常逐行同步歌词显示。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Adds zero-prune permanent archiving on D: with non-blocking worker backfill, Traditional/English artist-alias auto-unification with SQLite play_events reconciliation, and Enhanced LRC timestamp cleanup. (Desktop stays on 8.2.0.)",sections:[
+        {title:"Permanent Archive & Backfill (ctnode #107, #108)",items:[
+          "Added WAL-mode permanent SQLite archiving at D:\\ctnode\\data\\ctnode-archive.sqlite and removed destructive age/count pruning caps.",
+          "Moved historical backfill onto a watermarked non-blocking worker so restarts never stall the HTTP event loop."
+        ]},
+        {title:"History Unification & Lyrics (ctnode #110, #111, #112)",items:[
+          "Added shared Traditional-to-Simplified and English/Chinese artist alias normalization across glassplayer-state.json, music-accounts.sqlite, and per-user stores with transactional play_events reconciliation.",
+          "Canonicalized scanned fallback artists and preferred cataloged tracks inside buildTrackResolver(), eliminating splits such as Jay Chou vs 周杰伦.",
+          "Stripped inline Enhanced LRC <mm:ss.xx> word/syllable timestamps in parseLyricsText() so synced lyrics render cleanly."
+        ]}
+      ]}
+    },
+    {
+      version:"9.3.0", date:"2026-12-29", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：PC 网页版全面升级，新增低/高/FLAC 三档音质切换、Spotify 风格样条均衡器、液体填充音量胶囊、RAM-LRU 并发音频流缓存与全端视觉对比度打磨。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"PC 网页体验与音质档位（ctnode #84, #86, #87, #89, #93）",items:[
+          "独立 /music 网页端支持 Low（192 kbps AAC）、High（320 kbps AAC）与 FLAC 原生无损三档实时切换，并统一归并 pre-sync 历史至 Nexus Desktop。",
+          "新增 iOS 控制中心风格液体填充竖向音量胶囊、HiDPI 直接拖拽样条均衡器（20Hz–20kHz）以及自适应无限播放 Personal Radio。",
+          "修复 Cloudflare CDN 缓存旧 HTML 问题，并完善设备吊销与邀请码重新启用等后台管理能力。"
+        ]},
+        {title:"性能、安全与跨端打磨（ctnode #77–#83, #85, #94, #95, #98–#101）",items:[
+          "新增 RAM-LRU 音频流缓存降低多设备并发读取 HDD 抖动；修复子目录库缓存失效、封面 CDN 隐私缓存头与异步歌词压缩。",
+          "将 /musicmobile 接入真实 Apple WebKit 27.2 视觉校验，统一修复 Light/Dark/Dimmed 主题对比度、英雄页侧栏停靠与缺曲列表简体中文匹配。",
+          "在多艺人合作标签与歌名调整后保留完整播放历史归属。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Full PC web overhaul with Low/High/FLAC quality switching, Spotify-style spline EQ, liquid-fill volume capsule, RAM-LRU streaming cache, and cross-viewport visual polish. (Desktop stays on 8.2.0.)",sections:[
+        {title:"PC Web & Quality Tiers (ctnode #84, #86, #87, #89, #93)",items:[
+          "Standalone /music web player with live Low (192 kbps AAC), High (320 kbps AAC), and lossless FLAC quality switching, plus pre-sync history rolled cleanly into Nexus Desktop.",
+          "Added an enlarging iOS Control Center-style liquid-fill volume capsule, a HiDPI direct-drag spline EQ (20Hz–20kHz), and adaptive endless Personal Radio.",
+          "Fixed stale CDN-cached HTML delivery and added device revocation plus invite re-activation controls."
+        ]},
+        {title:"Performance, Security & Cross-Viewport Polish (ctnode #77–#83, #85, #94, #95, #98–#101)",items:[
+          "Added RAM-LRU audio streaming cache for concurrent listeners, subfolder library cache invalidation, cover CDN privacy headers, and async lyrics compression.",
+          "Wired real Apple WebKit 27.2 checks into /musicmobile and fixed Light/Dark/Dimmed contrast, flush hero-rail docking, and Simplified Chinese Missing Tracks matching.",
+          "Preserved play history across multi-artist tag updates and title normalizations."
+        ]}
+      ]}
+    },
+    {
+      version:"9.2.0", date:"2026-12-27", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：上线独立 SQLite 账号隔离、10 人上限与邮箱验证邀请注册，推出定制 C+圆盘图标、iOS 26/27 毛玻璃动效、Apple Music 风格全出血页面、162 组动态歌单与 /musicmobile 模拟器。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"账号隔离与多设备同步（ctnode #54–#56, #58–#62）",items:[
+          "为每位非管理员成员分配独立 SQLite 数据库（data/music-users/<accountId>.sqlite），严格隔离歌单、喜欢与历史，实施原子 10 人账号上限与 HttpOnly 会话鉴权。",
+          "上线邀请制注册与可选 6 位邮箱验证码校验，定制 C+黑胶圆盘 CT Music 图标及双色调欢迎页图标。"
+        ]},
+        {title:"Apple Music 页面、双语与 iOS PWA（ctnode #53, #63–#76）",items:[
+          "重构 /musicmobile 为真实 WebKit 已安装 PWA 模拟环境，修复 iOS 主屏底部黑条与后台音频中断。",
+          "引入 iOS 26/27 浮动毛玻璃底栏与 120fps 纯合成器动效（移除高开销 SVG 折射滤镜），上线全出血专辑/歌单/艺人页。",
+          "新增实时 English/中文 切换、162 组动态推荐歌单、多设备听歌统计与地区商店缺曲查询回退。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Launches per-user SQLite isolation, a 10-account cap, invite-gated email verification, custom C+disk branding, iOS 26/27 Liquid Glass motion, Apple Music-style hero pages, 162 mixes, and /musicmobile emulation. (Desktop stays on 8.2.0.)",sections:[
+        {title:"Accounts & Multi-Device Sync (ctnode #54–#56, #58–#62)",items:[
+          "Isolated each member into its own WAL SQLite database (data/music-users/<accountId>.sqlite) with an atomic 10-user cap and HttpOnly session auth.",
+          "Added invite-gated onboarding with optional 6-digit email verification plus the custom C+vinyl disk CT Music logo and duotone glyphs."
+        ]},
+        {title:"Apple Music Pages, Bilingual UI & iOS PWA (ctnode #53, #63–#76)",items:[
+          "Upgraded /musicmobile to true WebKit installed PWA emulation and fixed iOS Home Screen bottom gaps and background audio.",
+          "Shipped the floating frosted-glass dock refined to 120fps compositor-only motion alongside full-bleed Album, Playlist, and Artist pages.",
+          "Added a live English/中文 switch, 162 dynamic Home mixes, multi-device listening attribution, and regional storefront lookup fallbacks."
+        ]}
+      ]}
+    },
+    {
+      version:"9.1.0", date:"2026-12-26", kind:"minor",
+      summary:"CT Music（CT Node 网页端 Gen 9）：采用 YesPlayMusic v3 灵感界面与黑胶书架，接入 320k/48kHz 串流、实时滚动歌词、专辑缺曲 API、原生 iPhone 播放体验与渐进式封面网格。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"界面重构与串流音质（ctnode #40, #45–#48）",items:[
+          "落地 YesPlayMusic v3 风格界面：Slim 侧栏、Home Bento 卡片、黑胶书脊书架、双栏专辑详情与 60fps 虚拟化曲库。",
+          "升级 320 kbps / 48 kHz AAC 音频流与原始发行年份元数据，新增专辑缺曲对比 API 与高速封面缓存。"
+        ]},
+        {title:"实时歌词与移动端体验（ctnode #49, #50）",items:[
+          "上线内嵌实时同步歌词播放、独立 standalone 模式与原生 iPhone 滑动迷你播放器。",
+          "改为渐进式专辑网格加载以消除连接池拥堵，大幅降低冷启动 TTFB。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9): Brings a YesPlayMusic v3-inspired frontend with Vinyl Spine Bookshelf, 320k/48kHz streaming, live synced lyrics, album missing-tracks API, native iPhone standalone mode, and progressive grids. (Desktop stays on 8.2.0.)",sections:[
+        {title:"UI Redesign & Streaming (ctnode #40, #45–#48)",items:[
+          "Shipped the YesPlayMusic v3-inspired layout with slim rail, Home bento, Vinyl Spine Bookshelf, 2-column Album Detail, and 60fps virtualized Library.",
+          "Upgraded to 320 kbps / 48 kHz AAC streaming with original release-year metadata, missing-tracks API, and instant cover caching."
+        ]},
+        {title:"Synced Lyrics & Mobile (ctnode #49, #50)",items:[
+          "Added live embedded synced lyrics, standalone mode, and native iPhone swipe mini-player ergonomics.",
+          "Switched to progressive album grids to prevent connection-pool saturation and cut cold TTFB significantly."
+        ]}
+      ]}
+    },
+    {
+      version:"9.0.0", date:"2026-12-25", kind:"major",
+      summary:"CT Music（CT Node 网页端 Gen 9）正式发布：将 Glass Player 音乐库接入公网 /music 与 38472 Primer 主服务，并锁定 Vault 写入鉴权、防止听歌历史重复计数。（桌面端仍停留在 8.2.0）",
+      sections:[
+        {title:"公网发布与 Primer 主服务（ctnode #33, #35–#38）",items:[
+          "上线公网 /music 入口与高速缩略图服务，接入 Glass Player 曲库并挂载 Vault 接口。",
+          "将 Primer UI 晋升为 38472 官方主服务，大幅加快页面加载并降低后台 CPU/RAM 占用。"
+        ]},
+        {title:"数据安全与一致性（ctnode #39）",items:[
+          "收紧 GP Vault PUT 写入鉴权，防止未授权请求伪造或覆盖桌面端数据。",
+          "修复听歌历史重复计数并安全合并跨端歌单与喜欢状态。"
+        ]}
+      ],english:{summary:"CT Music (CT Node Web Gen 9) debuts public /music backed by Glass Player's library on the official 38472 Primer server, locking down Vault PUT authentication and preventing history double-counting. (Desktop stays on 8.2.0.)",sections:[
+        {title:"Launch & Primer Server (ctnode #33, #35–#38)",items:[
+          "Launched public /music with fast thumbnails, Glass Player library integration, and Vault proxy endpoints.",
+          "Promoted the Primer UI to the official 38472 server with faster loads and lower CPU/RAM usage."
+        ]},
+        {title:"Security & Data Integrity (ctnode #39)",items:[
+          "Locked down GP Vault PUT authentication so unauthenticated requests cannot tamper with desktop data.",
+          "Eliminated listening-history double-counting and safely merged playlists and likes."
+        ]}
+      ]}
+    },
+    {
+      version:"8.2.0", date:"2027-01-01", kind:"minor",
+      summary:"LIGHTWEIGHT：针对 3,000+ 曲库全面根治内存暴涨（9 GB 峰值）与 CPU 占用飙升。音乐库与队列改为可视区域虚拟滚动，封面与缩略图改为有界 LRU 按需加载，启动改为游标读取并消除历史统计 O(N²) 扫描与后台分析长链；所有视觉布局、样式、动效与交互保持原样。",
+      sections:[
+        {title:"封面与内存释放",items:[
+          "移除导入阶段对全部曲目原图与缩略图的强制预解码（preloadTrackArtwork），不再一次性将数千张高分辨率位图塞入渲染进程内存。",
+          "建立有界 LRU 按需封面缓存（缩略图 180 张 / 封面 48 张），播放曲目、可视列表/网格与历史榜单按需从 IndexedDB 读取并在淘汰时自动回收 Blob URL。",
+          "文件探测分块缓存（fileProbeChunkCache）限制前缀上限 512 KB 并在识别/扫描结束后立即释放；缩略图 canvas 完成后即时清零释放显存。"
+        ]},
+        {title:"虚拟滚动与启动瘦身",items:[
+          "音乐库列表/网格视图与右侧「歌单顺序」队列启用可视区域虚拟滚动，保留原有网格列数、间距、动画、滚轮与滚动条表现，将 3,400+ 行 DOM 节点降至仅渲染当前视口。",
+          "启动水合改为 IndexedDB 游标流式扫描并在内存中立即丢弃 coverBlob/thumbBlob；导入改为每批 40 首、并发 3，并改用扁平队列执行频谱分析。",
+          "GPDataVault 磁盘保存、导出与空库检测改用 count() 与逐条键读取，不再同时把全部 5 个仓库的 JSON 与封面常驻内存。"
+        ]},
+        {title:"CPU 热点与索引查询",items:[
+          "refreshLikedKeys() 改用 IndexedDB type 索引查询喜欢事件，不再全量读取 36,000+ 条行为日志；buildUserPreferenceModel() 改用 timestamp 索引反向游标读取近 270 天最多 12,000 条。",
+          "为历史记录建立按修订号缓存的索引，将 syncHistoryMetadataForPlaylist() 与 getLibraryPlayCounts() 从 O(N²) 降至接近 O(N)，并消除响度归一化的巨型数组展开。",
+          "更新日志新增 CT Node Gen 9（9.0–9.4，CT Music 网页线）记录；桌面端当前版本保持为 8.2.0 LIGHTWEIGHT，默认打开 8.2.0。"
+        ]}
+      ],english:{summary:"LIGHTWEIGHT eliminates the 9 GB RAM spike and CPU thrash on 3,000+-track libraries via virtualized Library and Queue rendering, bounded LRU on-demand artwork, cursor-based startup/vault I/O, indexed behavior queries, and O(N) history lookups—while preserving the exact visual layout, styling, motion, and UX.",sections:[
+        {title:"Artwork & Memory Release",items:[
+          "Stopped eagerly decoding full-res artwork and thumbnails for every imported track inside addFiles().",
+          "Added a bounded LRU on-demand artwork cache (180 thumbnails / 48 full covers) that loads from IndexedDB only for visible rows, History Top 50, and the active track, revoking evicted Blob URLs safely.",
+          "Capped fileProbeChunkCache prefix retention at 512 KB, released file probe caches right after recognition/rescan, and zeroed temporary thumbnail canvases immediately after export."
+        ]},
+        {title:"Virtual Scrolling & Lean Startup",items:[
+          "Virtualized both Library list/grid views and the default Library Order queue with exact geometry, spacing, scrollbars, and animations—cutting 3,400+ rows down to the visible viewport window.",
+          "Switched hydrateStartupLibrary() to a synchronous IndexedDB cursor that strips coverBlob/thumbBlob immediately, batched addFiles() (40/batch, concurrency 3), and replaced the recursive spectrum promise chain with a flat drain queue.",
+          "Updated GPDataVault empty/summary checks to count() and streamed saveToDisk()/exportFile() one store/row at a time instead of buffering all stores in RAM simultaneously."
+        ]},
+        {title:"CPU Hotspots & Indexed Queries",items:[
+          "Scoped refreshLikedKeys() to the IndexedDB type index and buildUserPreferenceModel() to a bounded reverse timestamp cursor (270d, max 12,000 rows) instead of reading all 36,000+ behaviorEvents.",
+          "Cached an inverted history lookup index per revision so syncHistoryMetadataForPlaylist() and getLibraryPlayCounts() run in ~O(N) instead of O(N²), and replaced Math.max(...playlist.map(...)) in trackNormalizationDb() with a loop.",
+          "Added CT Node Gen 9 (9.0–9.4, CT Music web line) to the changelog tree while keeping desktop Glass Player on 8.2.0 LIGHTWEIGHT and selected by default."
+        ]}
+      ]}
     },
     {
       version:"8.1.3", date:"2026-12-31", kind:"patch",
@@ -2815,7 +2984,14 @@
   ];
 
   const RELEASE_EN={
-    "Unreleased":"GP Gen 8–9+ roadmap: cached acoustic features continue to improve recommendations before the Electron, SQLite and EXE migration in Gen 9+.",
+    "Unreleased":"Desktop stays on Gen 8 (8.2.0) while Gen 9 (9.0–9.4) ships CT Music on CT Node; next up are standalone Glass Player / CinemaX packaging, word-level lyrics refinement, and tighter multi-device sync.",
+    "9.4.0":"CT Music (CT Node Web Gen 9): zero-prune permanent archive on D: with non-blocking backfill, Traditional/English artist-alias unification with SQLite play_events reconciliation, and Enhanced LRC cleanup.",
+    "9.3.0":"CT Music (CT Node Web Gen 9): PC web overhaul with Low/High/FLAC quality picker, Spotify-style spline EQ, liquid-fill volume capsule, RAM-LRU streaming cache, and cross-viewport contrast fixes.",
+    "9.2.0":"CT Music (CT Node Web Gen 9): isolated per-user SQLite accounts (10-user cap), invite-gated email verification, custom C+disk logo, iOS 26/27 frosted-glass motion, Apple Music hero pages, 162 mixes, and /musicmobile.",
+    "9.1.0":"CT Music (CT Node Web Gen 9): YesPlayMusic v3-inspired UI with Vinyl Spine Bookshelf, 320k/48kHz streaming, live synced lyrics, album missing-tracks API, and native iPhone standalone mode.",
+    "9.0.0":"CT Music (CT Node Web Gen 9): launches public /music on the 38472 Primer server with fast thumbnails, locked-down Vault PUT auth, and history double-count prevention.",
+    "8.2.0":"LIGHTWEIGHT fixes the 9 GB RAM spike and CPU thrash on 3,000+-track libraries with virtualized Library/Queue rendering, bounded LRU on-demand artwork, cursor startup/vault I/O, indexed behavior queries, and O(N) history lookups.",
+    "8.1.3":"ONE NAME adds Traditional-to-Simplified CJK normalization and English/Chinese artist-alias unification so renamed or re-tagged songs automatically merge their listening history.",
     "8.1.2":"CLEAN HISTORY removes the Listening by Device / Recent Synced Plays card from Listening History while keeping silent 30-minute background multi-device sync intact.",
     "8.1.1":"LIVE INDEX adds Date Added and Play Count (High–Low / Low–High) Library sorting with persistence, and keeps Library play counts updated live across local plays and cross-device syncs without restarting.",
     "8.1.0":"QUIET HOURS adds an isolated Study Mode with lazy cover art, Inter as the default font, dark-cover History contrast fixes, mid-song queue resume fixes, and split Ctrl+S / Ctrl+Shift+S shortcuts.",
@@ -4273,15 +4449,21 @@
       if(!generations.has(generation))generations.set(generation,new Map());
       const minors=generations.get(generation);if(!minors.has(minor))minors.set(minor,[]);minors.get(minor).push({release,i});
     });
+    const activeVersion=String(window.GP?.version||"8.2.0");
+    const activeMatch=/^(\d+)\.(\d+)\.(\d+)$/.exec(activeVersion);
+    const activeGen=activeMatch?activeMatch[1]:"8";
+    const activeMinor=activeMatch?`${activeMatch[1]}.${activeMatch[2]}`:"8.2";
     const releaseButton=({release,i})=>`<button class="release-button ripple-target" data-release-index="${i}"><strong>${escapeHTML(release.version)}</strong></button>`;
-    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation==="8"?"open":""}><summary>Gen ${generation}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor==="8.1"?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
+    const genLabel=generation=>generation==="9"?"Gen 9 · CT Music":`Gen ${generation}`;
+    const tree=[...generations.entries()].map(([generation,minors])=>`<details class="release-generation" ${generation===activeGen?"open":""}><summary>${escapeHTML(genLabel(generation))}</summary><div class="release-generation-body">${[...minors.entries()].map(([minor,items])=>`<details class="release-minor" ${minor===activeMinor?"open":""}><summary>${escapeHTML(minor)}</summary><div class="release-minor-body">${items.map(releaseButton).join("")}</div></details>`).join("")}</div></details>`).join("");
     index.innerHTML = `<div class="release-index-label">${tr("选择版本","Select Version")}</div>${direct.map(releaseButton).join("")}${tree}`;
     if(!index.dataset.wired){index.addEventListener("click", e => {const summary=e.target.closest("summary");if(summary&&index.contains(summary)){e.preventDefault();toggleReleaseBranch(summary.parentElement);return;}const button = e.target.closest(".release-button");if(button)selectRelease(Number(button.dataset.releaseIndex),true);});index.dataset.wired="1";}
-    selectRelease(1,false);
+    const activeIndex=releases.findIndex(r=>r.version===activeVersion);
+    selectRelease(activeIndex>=0?activeIndex:1,false);
   }
   function buildChangelogText(){
     const english=uiLanguage!=="zh";
-    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.1.2 — CLEAN HISTORY`,""];
+    const lines=[`Glass Player ${english?"Complete Changelog":"完整更新日志"}`,`${english?"Current Version":"当前版本"}: 8.2.0 — LIGHTWEIGHT`,""];
     GP.changelog.getReleases().forEach(release=>{
       const date=english&&release.date==="待定"?"TBD":release.date;
       const englishDetail=english?(release.english||RELEASE_EN_DETAIL[release.version]):null;
@@ -4296,7 +4478,7 @@
   function exportChangelog(){
     const blob=new Blob(["\uFEFF",buildChangelogText()],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Glass Player Changelog 8.1.2 CLEAN HISTORY.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+    link.href=url;link.download="Glass Player Changelog 8.2.0 LIGHTWEIGHT.txt";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
     showToast(tr("完整更新日志已导出","Complete changelog exported"));
   }
     function cloneRelease(release){if(!release)return null;return Object.freeze({...release,sections:Object.freeze(release.sections.map(section=>Object.freeze({...section,items:Object.freeze([...section.items])})))});}
